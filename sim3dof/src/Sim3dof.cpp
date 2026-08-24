@@ -75,8 +75,15 @@ void Model::derivative(const Vec3 &position, const Vec3 &velocity, const Command
     const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0;
     const double mach = speed / sound;
 
-    const double drag = qbar * profile_.referenceArea * profile_.dragCoefficient(mach);
-    const double lift = qbar * profile_.referenceArea * profile_.liftCoefficient(mach);
+    // The commanded angle of attack is assumed to be held exactly; attitude
+    // dynamics are the adapter's problem, not this model's.
+    const double refArea = profile_.referenceArea;
+    const double extraArea = command.speedbrake * profile_.speedbrakeDragArea +
+                             (command.gearDown ? profile_.gearDragArea : 0.0);
+
+    const double drag =
+        qbar * (refArea * profile_.aero.drag(mach, command.aoa) + extraArea);
+    const double lift = qbar * refArea * profile_.aero.lift(mach, command.aoa);
 
     const Vec3 forward = unit(velocity);
     const Vec3 radial = unit(position);
@@ -139,9 +146,13 @@ void Model::refreshObservables(const Command &command) {
   // Reported as accelerations, matching what the adapter measures in Orbiter
   // from the vessel force vectors.
   if (mass_ > 0.0) {
-    const double qs = state_.dynPressure * profile_.referenceArea;
-    state_.dragAccel = qs * profile_.dragCoefficient(state_.mach) / mass_;
-    state_.liftAccel = qs * profile_.liftCoefficient(state_.mach) / mass_;
+    const double extraArea = command.speedbrake * profile_.speedbrakeDragArea +
+                             (command.gearDown ? profile_.gearDragArea : 0.0);
+    const double q = state_.dynPressure;
+    const double qs = q * profile_.referenceArea;
+    state_.dragAccel =
+        (qs * profile_.aero.drag(state_.mach, command.aoa) + q * extraArea) / mass_;
+    state_.liftAccel = qs * profile_.aero.lift(state_.mach, command.aoa) / mass_;
   } else {
     state_.dragAccel = 0.0;
     state_.liftAccel = 0.0;

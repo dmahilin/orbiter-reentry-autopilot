@@ -3,10 +3,17 @@ add_executable(deorb_tests
   TestMain.cpp
   NavTests.cpp
   VehicleProfileTests.cpp
+  DeltaGliderProfileTests.cpp
 )
 
 target_include_directories(deorb_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(deorb_tests PRIVATE deorb::core)
+
+# The shipped profile is test data, so the tests read the real file rather than
+# a copy that can drift away from it.
+target_compile_definitions(deorb_tests PRIVATE
+  DEORB_DELTAGLIDER_PROFILE="${CMAKE_SOURCE_DIR}/config/vehicles/DeltaGlider.cfg"
+)
 
 set_target_properties(deorb_tests PROPERTIES FOLDER tests)
 

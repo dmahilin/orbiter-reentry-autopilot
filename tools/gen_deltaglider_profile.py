@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""Generates the DeltaGlider vehicle profile from Orbiter's own vessel source.
+
+DeltaGlider ships as an SDK sample, so its aerodynamic coefficients are not
+something to measure with a stopwatch: they are literal tables and formulas in
+Orbitersdk/samples/DeltaGlider/DeltaGlider.cpp, evaluated by the same Orbiter
+core that flies the vessel. This script reproduces those formulas exactly so the
+profile can be regenerated and checked rather than trusted.
+
+Provenance of every input is cited inline. Nothing here is estimated.
+
+Usage:
+    python tools/gen_deltaglider_profile.py > config/vehicles/DeltaGlider.cfg
+"""
+
+import math
+
+# --- Inputs transcribed from Orbiter 2024, build 2024-12-31 -------------------
+
+# DeltaGlider.cpp:1052
+#   hwing = CreateAirfoil3(LIFT_VERTICAL, _V(0,0,-0.3), VLiftCoeff, 0, 5, 90, 1.5)
+# VesselAPI.h documents the trailing arguments as chord, wing area, aspect ratio.
+WING_AREA = 90.0
+WING_ASPECT = 1.5
+
+# DeltaGlider.cpp:1055
+#   CreateAirfoil3(LIFT_HORIZONTAL, _V(0,0,-4), HLiftCoeff, 0, 5, 15, 1.5)
+FIN_AREA = 15.0
+FIN_ASPECT = 1.5
+
+# DeltaGlider.cpp:107-127, VLiftCoeff
+VLIFT_AOA_DEG = [-180.0, -60.0, -30.0, -2.0, 15.0, 20.0, 25.0, 60.0, 180.0]
+VLIFT_CL = [0.0, 0.0, -0.4, 0.0, 0.7, 1.0, 0.8, 0.0, 0.0]
+VLIFT_PROFILE_DRAG_BASE = 0.015
+VLIFT_PROFILE_DRAG_SIN2 = 0.4
+VLIFT_EFFICIENCY = 0.7  # oapiGetInducedDrag(*cl, 1.5, 0.7)
+
+# DeltaGlider.cpp:132-149, HLiftCoeff. At zero sideslip the fin lift is zero, so
+# only its zero-lift profile drag and wave drag survive.
+HLIFT_PROFILE_DRAG = 0.015
+
+# Wave drag parameters, identical for both airfoils:
+#   oapiGetWaveDrag(M, 0.75, 1.0, 1.1, 0.04)
+WAVE_M1, WAVE_M2, WAVE_M3, WAVE_CMAX = 0.75, 1.0, 1.1, 0.04
+
+# DeltaGlider.cpp:1065-1069, CreateVariableDragElement scale factors. The drag
+# force is d * factor * dynamic pressure, so the factor has units of area.
+AIRBRAKE_DRAG_AREA = 4.0
+GEAR_DRAG_AREA = 0.8
+
+# DeltaGlider.h:133-139, damage parameters enforced by the vessel itself.
+MAX_WING_LOAD = 16e3   # [N/m^2]
+MAX_DYN_PRESSURE = 300e3  # [Pa]
+
+# DeltaGlider.h:33, standard (non-scramjet) configuration.
+EMPTY_MASS = 11000.0
+
+# Reference landing mass used only to turn the stall speed into an approach
+# speed. Empty mass plus a residual propellant load.
+REFERENCE_LANDING_MASS = 13000.0
+SEA_LEVEL_DENSITY = 1.225  # Earth, Orbiter's own atmosphere model at h = 0
+
+# --- Grid --------------------------------------------------------------------
+
+# The angle of attack axis includes every VLiftCoeff breakpoint in range, so the
+# piecewise-linear lift curve is reproduced exactly between grid points rather
+# than smoothed across a corner. It extends below zero because DeltaGlider trims
+# at a slightly negative angle of attack in cruising flight, measured at -2 to
+# -5 deg in the aero check run; a table starting at zero would clamp there and
+# report lift the vessel is not producing.
+AOA_DEG = [-10, -8, -6, -4, -2, 0, 2, 5, 8, 10, 12, 15, 18, 20, 22, 25,
+           30, 35, 40, 45, 50, 55, 60]
+
+# The Mach axis includes the wave drag breakpoints for the same reason.
+MACH = [0.2, 0.5, 0.75, 0.9, 1.0, 1.05, 1.1, 1.2, 1.4, 1.7, 2.0, 3.0, 4.0, 6.0,
+        8.0, 12.0, 16.0, 20.0, 25.0]
+
+
+def interpolate(xs, ys, x):
+  """Reproduces the lookup in VLiftCoeff, including its end-of-table clamp."""
+  n = len(xs)
+  i = 0
+  while i < n - 1 and xs[i + 1] < x:
+    i += 1
+  if i < n - 1:
+    f = (x - xs[i]) / (xs[i + 1] - xs[i])
+    return ys[i] + (ys[i + 1] - ys[i]) * f
+  return ys[n - 1]
+
+
+def induced_drag(cl, aspect, efficiency):
+  """oapiGetInducedDrag: cd_i = cl^2 / (pi * A * e). OrbiterAPI.h:3512."""
+  return cl * cl / (math.pi * aspect * efficiency)
+
+
+def wave_drag(mach, m1, m2, m3, cmax):
+  """oapiGetWaveDrag, the piecewise model documented at OrbiterAPI.h:3549."""
+  if mach < m1:
+    return 0.0
+  if mach < m2:
+    return cmax * (mach - m1) / (m2 - m1)
+  if mach < m3:
+    return cmax
+  return cmax * math.sqrt(m3 * m3 - 1.0) / math.sqrt(mach * mach - 1.0)
+
+
+def coefficients(mach, aoa_deg):
+  """Total lift and drag coefficients referenced to WING_AREA."""
+  aoa = math.radians(aoa_deg)
+
+  cl = interpolate([math.radians(a) for a in VLIFT_AOA_DEG], VLIFT_CL, aoa)
+
+  sin_aoa = math.sin(aoa)
+  profile = VLIFT_PROFILE_DRAG_BASE + VLIFT_PROFILE_DRAG_SIN2 * sin_aoa * sin_aoa
+  cd_wing = (profile
+             + induced_drag(cl, WING_ASPECT, VLIFT_EFFICIENCY)
+             + wave_drag(mach, WAVE_M1, WAVE_M2, WAVE_M3, WAVE_CMAX))
+
+  # The fin carries no vertical lift, but its drag acts on the vehicle all the
+  # same. Rescale it to the common reference area.
+  cd_fin = HLIFT_PROFILE_DRAG + wave_drag(mach, WAVE_M1, WAVE_M2, WAVE_M3, WAVE_CMAX)
+
+  return cl, cd_wing + cd_fin * FIN_AREA / WING_AREA
+
+
+def stall_speed(mass):
+  cl_max = max(VLIFT_CL)
+  return math.sqrt(2.0 * mass * 9.81 / (SEA_LEVEL_DENSITY * WING_AREA * cl_max))
+
+
+def main():
+  vs = stall_speed(REFERENCE_LANDING_MASS)
+
+  print("# DeltaGlider profile for the reentry autopilot.")
+  print("#")
+  print("# GENERATED FILE. Regenerate with:")
+  print("#   python tools/gen_deltaglider_profile.py > config/vehicles/DeltaGlider.cfg")
+  print("#")
+  print("# Provenance of every value is one of:")
+  print("#   SOURCE    transcribed from Orbitersdk/samples/DeltaGlider, the vessel")
+  print("#             implementation Orbiter itself flies")
+  print("#   DERIVED   computed from SOURCE values by a stated rule")
+  print("#   CANDIDATE a design choice that has NOT been flown yet. Every")
+  print("#             CANDIDATE is a placeholder until the harness has scored it.")
+  print("#")
+  print("# The aero table was checked against Orbiter's own GetLift and GetDrag")
+  print("# in flight: lift agrees to 1.2e-4, drag to 4.5 per cent with the table")
+  print("# slightly pessimistic. See doc/aero-verification.md.")
+  print()
+  print("name = DeltaGlider")
+  print()
+  print("# SOURCE  DeltaGlider.cpp:1052, CreateAirfoil3 wing area argument.")
+  print("reference_area = %.1f" % WING_AREA)
+  print()
+  print("# SOURCE  DeltaGlider.h:138, DYNP_MAX, the vessel's own damage limit.")
+  print("max_dynamic_pressure = %.0f" % MAX_DYN_PRESSURE)
+  print("# SOURCE  DeltaGlider.h:134, WINGLOAD_MAX, the vessel's own damage limit.")
+  print("max_wing_load = %.0f" % MAX_WING_LOAD)
+  print()
+  print("# SOURCE  DeltaGlider.cpp:1069 and 1065, CreateVariableDragElement")
+  print("#         scale factors, which have units of area.")
+  print("speedbrake_drag_area = %.1f" % AIRBRAKE_DRAG_AREA)
+  print("gear_drag_area = %.1f" % GEAR_DRAG_AREA)
+  print()
+  print("# CANDIDATE  Entry attitude. Not flown. 40 deg is the Shuttle value and")
+  print("#            gives DeltaGlider L/D %.2f at Mach 20, which is enough lift"
+        % (lambda c: c[0] / c[1])(coefficients(20.0, 40.0)))
+  print("#            for range control. Validate against sim3dof before trusting.")
+  print("entry_aoa_deg = 40.0")
+  print("entry_aoa_end_mach = 3.0")
+  print("taem_aoa_deg = 10.0")
+  print()
+  print("# CANDIDATE  Bank authority. Neither limit has been measured against the")
+  print("#            vessel's actual roll response. Placeholders.")
+  print("max_bank_deg = 70.0")
+  print("max_bank_rate_dps = 5.0")
+  print()
+  print("# DERIVED  Stall speed at CLmax = %.1f, reference landing mass %.0f kg" %
+        (max(VLIFT_CL), REFERENCE_LANDING_MASS))
+  print("#          and sea level density %.3f kg/m3 is %.1f m/s. Approach uses" %
+        (SEA_LEVEL_DENSITY, vs))
+  print("#          the conventional 1.3 stall margin, touchdown 1.15.")
+  print("approach_speed = %.1f" % (1.30 * vs))
+  print("touchdown_speed = %.1f" % (1.15 * vs))
+  print()
+  print("# CANDIDATE  Terminal area geometry. None of this has been flown.")
+  print("outer_glide_slope_deg = 18.0")
+  print("inner_glide_slope_deg = 3.0")
+  print("flare_altitude = 300.0")
+  print("hac_radius = 5000.0")
+  print("gear_down_altitude = 200.0")
+  print()
+  print("# SOURCE  Evaluated from VLiftCoeff and HLiftCoeff (DeltaGlider.cpp:107")
+  print("#         and 132) with oapiGetInducedDrag and oapiGetWaveDrag as")
+  print("#         documented in OrbiterAPI.h. Coefficients are referenced to")
+  print("#         reference_area and include the fin drag contribution.")
+  print("#         Sideslip is assumed zero, which is what the autopilot flies.")
+  print("[aero]")
+  print("# mach   aoa_deg      cl        cd")
+  for aoa_deg in AOA_DEG:
+    for mach in MACH:
+      cl, cd = coefficients(mach, aoa_deg)
+      print("%6.2f   %6.1f   %8.5f  %8.5f" % (mach, aoa_deg, cl, cd))
+
+
+if __name__ == "__main__":
+  main()

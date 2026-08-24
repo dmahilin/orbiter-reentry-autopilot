@@ -26,3 +26,15 @@ foreach(cfg IN ITEMS DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
     RUNTIME_OUTPUT_DIRECTORY_${cfg} "${Orbiter_ROOT_DIR}/Modules/Plugin"
   )
 endforeach()
+
+# Vehicle profiles live next to the simulator, not next to the DLL, because
+# users are expected to add their own. Copying on every build keeps the
+# installed copy from drifting away from the repository during development.
+file(GLOB DEORB_VEHICLE_PROFILES "${CMAKE_SOURCE_DIR}/config/vehicles/*.cfg")
+add_custom_command(TARGET DeorbMFD POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${Orbiter_ROOT_DIR}/Config/DeorbMFD"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DEORB_VEHICLE_PROFILES}
+          "${Orbiter_ROOT_DIR}/Config/DeorbMFD"
+  COMMENT "Installing vehicle profiles into ${Orbiter_ROOT_DIR}/Config/DeorbMFD"
+  VERBATIM
+)

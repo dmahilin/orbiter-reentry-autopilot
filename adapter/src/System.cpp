@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "Orbitersdk.h"
+#include "deorb/adapter/Install.h"
 #include "deorb/adapter/OrbiterAdapter.h"
 
 namespace deorb {
@@ -19,6 +20,19 @@ VesselContext &System::context(VESSEL *vessel) {
 
   VesselContext &ctx = contexts_[vessel];
   ctx.vessel = vessel;
+
+  const char *className = vessel->GetClassName();
+  ctx.vesselClass = className ? className : "";
+
+  VehicleProfile profile;
+  if (loadProfileForClass(ctx.vesselClass, profile, ctx.profileError)) {
+    ctx.autopilot.setProfile(profile);
+    oapiWriteLogV("DeorbMFD: loaded profile for vessel class %s", ctx.vesselClass.c_str());
+  } else {
+    oapiWriteLogV("DeorbMFD: %s", ctx.profileError.c_str());
+  }
+
+  ctx.aeroCheck.start(ctx.vesselClass);
   refreshEnvironment(ctx);
   return ctx;
 }
@@ -67,12 +81,19 @@ void System::step(double simt, double simdt) {
     ctx.stateValid = adapter::readVehicleState(ctx.vessel, ctx.autopilot.planet(), simt, ctx.state);
     if (!ctx.stateValid) continue;
 
+    ctx.aeroCheck.sample(ctx.vessel, ctx.autopilot.profile(), simt);
+
     ctx.command = ctx.autopilot.update(ctx.state, simdt);
 
     // Nothing is written back to the vessel yet: the effector mapping and the
     // guidance strategies are not implemented, and a half-connected autopilot
     // that moves control surfaces would be worse than one that does not.
   }
+}
+
+void System::attachFocusVessel() {
+  VESSEL *focus = oapiGetFocusInterface();
+  if (focus) context(focus);
 }
 
 void System::removeVessel(OBJHANDLE hVessel) {

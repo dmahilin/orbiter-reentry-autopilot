@@ -11,6 +11,7 @@
 #include <map>
 #include <string>
 
+#include "deorb/adapter/AeroCheck.h"
 #include "deorb/core/Autopilot.h"
 #include "deorb/core/Types.h"
 
@@ -29,8 +30,12 @@ struct VesselContext {
 
   OBJHANDLE referenceBody = nullptr;
   std::string targetName;
+  std::string vesselClass;
+  std::string profileError;  // empty when a profile was loaded
   std::string lastError;
   bool stateValid = false;
+
+  AeroCheck aeroCheck;
 };
 
 class System {
@@ -42,6 +47,11 @@ class System {
 
   // Advances every live context. Called from clbkPreStep.
   void step(double simt, double simdt);
+
+  // Creates a context for the vessel that currently has input focus. Called at
+  // session start so headless runs collect telemetry without anyone opening
+  // the MFD first.
+  void attachFocusVessel();
 
   void removeVessel(OBJHANDLE hVessel);
   void clear();

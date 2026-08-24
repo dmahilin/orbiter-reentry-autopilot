@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include "Orbitersdk.h"
+#include "deorb/adapter/Install.h"
 #include "deorb/adapter/System.h"
 #include "deorb/ui/ReentryMFD.h"
 
@@ -19,6 +20,11 @@ int g_mfdMode = 0;
 class ReentryModule : public oapi::Module {
  public:
   explicit ReentryModule(HINSTANCE hDLL) : oapi::Module(hDLL) {}
+
+  void clbkSimulationStart(RenderMode mode) override {
+    (void)mode;
+    deorb::adapter::System::instance().attachFocusVessel();
+  }
 
   void clbkPreStep(double simt, double simdt, double mjd) override {
     (void)mjd;
@@ -35,6 +41,7 @@ class ReentryModule : public oapi::Module {
 }  // namespace
 
 DLLCLBK void InitModule(HINSTANCE hDLL) {
+  deorb::adapter::setModuleHandle(hDLL);
   oapiRegisterModule(new ReentryModule(hDLL));
 
   static char name[] = "Reentry AP";

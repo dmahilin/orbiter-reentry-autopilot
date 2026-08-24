@@ -16,32 +16,63 @@
 
 namespace deorb {
 
-// One row of the tabulated aerodynamics. Values are measured in the simulator
-// or read from the vessel configuration, never assumed.
-struct AeroPoint {
-  double mach = 0.0;
-  double aoa = 0.0;  // angle of attack the row was measured at [rad]
-  double cl = 0.0;
-  double cd = 0.0;
+// Aerodynamic coefficients on a rectangular Mach by angle-of-attack grid.
+//
+// Two dimensions rather than one because entry guidance changes both: the
+// vehicle decelerates from hypersonic to subsonic while the angle of attack
+// bleeds off from the entry value to the approach value. A table indexed by
+// Mach alone would silently assume one fixed angle of attack.
+//
+// Outside the measured grid the edge values hold. Extrapolating aerodynamic
+// coefficients invents data.
+class AeroTable {
+ public:
+  // Both axes must be strictly ascending and cl/cd must have exactly
+  // mach.size() * aoa.size() entries, indexed as aoaIndex * mach.size() +
+  // machIndex. Returns false and fills error otherwise.
+  bool set(std::vector<double> mach, std::vector<double> aoa, std::vector<double> cl,
+           std::vector<double> cd, std::string &error);
+
+  bool empty() const { return mach_.empty() || aoa_.empty(); }
+
+  const std::vector<double> &machAxis() const { return mach_; }
+  const std::vector<double> &aoaAxis() const { return aoa_; }
+
+  double lift(double mach, double aoa) const;
+  double drag(double mach, double aoa) const;
+  double liftToDrag(double mach, double aoa) const;
+
+ private:
+  double sample(const std::vector<double> &values, double mach, double aoa) const;
+
+  std::vector<double> mach_;
+  std::vector<double> aoa_;  // [rad]
+  std::vector<double> cl_;
+  std::vector<double> cd_;
 };
 
 struct VehicleProfile {
   std::string name;
 
-  // Geometry and mass
+  // Geometry
   double referenceArea = 0.0;  // wing reference area [m^2], key: reference_area
 
-  // Entry attitude schedule. v1 flies a fixed high-alpha entry, so a single
-  // trim angle plus the Mach at which it starts bleeding off is enough.
-  double entryAoa = 0.0;        // key: entry_aoa_deg
-  double entryAoaEndMach = 0.0; // key: entry_aoa_end_mach
-  double taemAoa = 0.0;         // key: taem_aoa_deg
+  // Entry attitude schedule
+  double entryAoa = 0.0;         // key: entry_aoa_deg
+  double entryAoaEndMach = 0.0;  // key: entry_aoa_end_mach
+  double taemAoa = 0.0;          // key: taem_aoa_deg
 
-  // Structural and thermal envelope
-  double maxDynPressure = 0.0;  // key: max_dynamic_pressure
-  double maxLoadFactor = 0.0;   // key: max_load_factor
+  // Structural envelope
+  double maxDynPressure = 0.0;  // key: max_dynamic_pressure [Pa]
+  double maxWingLoad = 0.0;     // key: max_wing_load [N/m^2]
   double maxBankAngle = 0.0;    // key: max_bank_deg
   double maxBankRate = 0.0;     // key: max_bank_rate_dps
+
+  // Extra drag areas, referenced to the same free stream dynamic pressure as
+  // the aerodynamic table. Divide by referenceArea to get a drag coefficient
+  // increment.
+  double speedbrakeDragArea = 0.0;  // key: speedbrake_drag_area [m^2]
+  double gearDragArea = 0.0;        // key: gear_drag_area [m^2]
 
   // Terminal area
   double approachSpeed = 0.0;    // key: approach_speed
@@ -52,14 +83,7 @@ struct VehicleProfile {
   double hacRadius = 0.0;        // key: hac_radius
   double gearDownAltitude = 0.0; // key: gear_down_altitude
 
-  // Tabulated aerodynamics, sorted by Mach on load. Section: [aero]
-  std::vector<AeroPoint> aero;
-
-  // Lift-to-drag ratio at a Mach number, linearly interpolated and clamped at
-  // the table ends. Returns 0 for an empty table.
-  double liftToDrag(double mach) const;
-  double dragCoefficient(double mach) const;
-  double liftCoefficient(double mach) const;
+  AeroTable aero;  // section: [aero]
 
   // Appends the names of unset or unusable keys to missing. Returns true when
   // the profile is complete enough to fly.
@@ -73,11 +97,15 @@ struct VehicleProfile {
 //   reference_area = 90.0
 //   [aero]
 //   # mach  aoa_deg  cl      cd
-//   0.5     10.0     0.42    0.061
+//   0.5     10.0     0.494   0.101
 //
-// Returns false and fills error on a syntax error. Unknown keys are a hard
-// error rather than a warning: a typo in a profile must not silently leave a
-// field unset and stop the autopilot from engaging with no explanation.
+// The [aero] rows must form a complete rectangular grid: every Mach value that
+// appears must appear at every angle of attack. A ragged table is a hard error,
+// because the alternative is guessing what the missing corner should be.
+//
+// Returns false and fills error on any problem. Unknown keys are a hard error
+// rather than a warning: a typo must not silently leave a field unset and then
+// stop the autopilot from engaging with no explanation.
 bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &error);
 
 }  // namespace deorb

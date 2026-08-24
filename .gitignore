@@ -20,3 +20,6 @@ CMakeUserPresets.json
 telemetry/
 *.csv
 Orbiter.log
+
+# Aero check output, written into the Orbiter tree
+deorb_aerocheck_*.csv

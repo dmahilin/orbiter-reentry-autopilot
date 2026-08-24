@@ -1,6 +1,10 @@
 add_library(deorb_adapter STATIC
+  include/deorb/adapter/AeroCheck.h
+  include/deorb/adapter/Install.h
   include/deorb/adapter/OrbiterAdapter.h
   include/deorb/adapter/System.h
+  src/AeroCheck.cpp
+  src/Install.cpp
   src/OrbiterAdapter.cpp
   src/System.cpp
 )
