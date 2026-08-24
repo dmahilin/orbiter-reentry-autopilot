@@ -6,6 +6,7 @@ add_executable(deorb_tests
   DeltaGliderProfileTests.cpp
   DragProfileTests.cpp
   KeplerTests.cpp
+  RunwayTests.cpp
 )
 
 target_include_directories(deorb_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
