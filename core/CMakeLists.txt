@@ -15,6 +15,7 @@ add_library(deorb_core STATIC
   include/deorb/core/guidance/IGuidance.h
   include/deorb/core/nav/Kepler.h
   include/deorb/core/nav/Nav.h
+  include/deorb/core/nav/Wind.h
   include/deorb/core/terminal/ITerminal.h
   include/deorb/core/terminal/TaemTerminal.h
   src/Autopilot.cpp
@@ -26,6 +27,7 @@ add_library(deorb_core STATIC
   src/nav/Kepler.cpp
   src/terminal/TaemTerminal.cpp
   src/nav/Nav.cpp
+  src/nav/Wind.cpp
 )
 
 add_library(deorb::core ALIAS deorb_core)

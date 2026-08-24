@@ -111,6 +111,16 @@ struct VehicleProfile {
   // altitude used to live here as four invented numbers. They are now derived
   // by the terminal phase from the drag polar, the speedbrake area and the turn
   // the vehicle can hold, so only the speeds and one procedural choice remain.
+  // Ground contact limits, from the vessel's own touchdown point geometry
+  // rather than from judgement. Rotating nose up about the main gear, the
+  // first point to reach the ground sets the pitch limit; rolling about the
+  // down-going wheel, the first point to reach it sets the bank limit.
+  //
+  // These bind only near the ground, and they bind hard: the entry bank
+  // limit is 90 degrees and the wingtip clearance limit is a quarter of it.
+  double maxLandingPitch = 0.0;  // key: max_landing_pitch_deg
+  double maxLandingBank = 0.0;   // key: max_landing_bank_deg
+
   double approachSpeed = 0.0;     // key: approach_speed
   double touchdownSpeed = 0.0;    // key: touchdown_speed
   double gearDownAltitude = 0.0;  // key: gear_down_altitude

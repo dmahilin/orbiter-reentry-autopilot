@@ -40,19 +40,23 @@ double DragProfile::liftToDragAt(double speed) const {
   // the vehicle is in the loop, such as footprint reports.
   const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0;
   const double aoa = mass_ > 0.0 ? aoa_ : vehicle_.entryAoa;
-  return vehicle_.aero.liftToDrag(speed / sound, aoa);
+  const double mach = mach_ > 0.0 ? mach_ : speed / sound;
+  return vehicle_.aero.liftToDrag(mach, aoa);
 }
 
-void DragProfile::setFlightCondition(double mass, double aoa) {
+void DragProfile::setFlightCondition(double mass, double aoa, double mach) {
   mass_ = mass;
   aoa_ = aoa;
+  mach_ = mach;
 }
 
 double DragProfile::dragCeiling(double speed) const {
   if (mass_ <= 0.0) return 1e30;
 
+  // Falls back to deriving Mach from the profile speed only when no flight
+  // condition has been given, which is the still-air case anyway.
   const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0;
-  const double mach = std::max(speed, kMinSpeed) / sound;
+  const double mach = mach_ > 0.0 ? mach_ : std::max(speed, kMinSpeed) / sound;
   const double g0 = planet_.meanRadius > 0.0
                         ? planet_.mu / (planet_.meanRadius * planet_.meanRadius)
                         : 9.81;

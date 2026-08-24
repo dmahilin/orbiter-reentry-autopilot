@@ -36,6 +36,8 @@ aileron_roll_torque_per_pa = 6.0
 effector_handover_dynp = 5000.0
 speedbrake_drag_area = 4.0
 gear_drag_area = 0.8
+max_landing_pitch_deg = 20.0
+max_landing_bank_deg = 24.0
 approach_speed = 150.0
 touchdown_speed = 100.0
 gear_down_altitude = 300.0
@@ -203,7 +205,7 @@ TEST(EmptyProfileNamesEveryMissingKey) {
 
   std::vector<std::string> missing;
   CHECK(!profile.validate(missing));
-  CHECK(missing.size() >= 27);
+  CHECK(missing.size() >= 29);
   CHECK(missing.front() == "name");
 }
 

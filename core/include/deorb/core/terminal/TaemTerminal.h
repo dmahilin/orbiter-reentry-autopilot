@@ -1,20 +1,42 @@
 // Terminal area energy management, heading alignment and landing.
 //
-// The v1 implementation of ITerminal, and the only one. It takes the vehicle
-// from the terminal interface, roughly Mach 2 and 30 km, to wheel stop.
+// Structure follows NASA TM-104744, "Space Shuttle Entry Terminal Area Energy
+// Management", Moore 1991, which documents the flown Shuttle design. The parts
+// taken from it are named below so the code can be checked against the source.
 //
-// Geometry, following the Shuttle scheme: the vehicle flies to a circle tangent
-// to the extended runway centreline, turns around it until it is pointing down
-// the runway, rolls out onto the centreline, descends a steep outer glide slope
-// with the speedbrake managing energy, flares onto a shallow inner slope, and
-// touches down.
+//   Phases 0 to 3: S-turn, heading alignment acquisition, alignment turn,
+//     pre-final approach. Section 3.9.
 //
-// Nothing here is scheduled by hand. The glide slopes come from the vehicle's
-// own lift-to-drag ratio with and without speedbrake, the heading alignment
-// radius from the turn the vehicle can hold at the terminal interface speed,
-// and the flare altitude from the pull-up radius needed to change flight path
-// angle from the outer slope to the inner one. Those were four invented numbers
-// and are now four derived ones.
+//   Vertical control is on ALTITUDE, not energy. Section 2.1 records that the
+//     Shuttle started with an energy controller and changed to an altitude
+//     controller, because firm energy control in a headwind biases altitude low
+//     and dynamic pressure high, which is the opposite of what flying into that
+//     headwind needs. Energy appears instead as a pair of constraint
+//     controllers either side of the altitude one.
+//
+//   The commanded vertical acceleration is a second order controller whose
+//     gains come from a chosen natural frequency and damping ratio rather than
+//     from tuning. Section 3.10 specifies damping just under critical, 0.9.
+//
+//   Constraints combine by median selection, so the nominal altitude command
+//     governs until a bound is violated and the violated bound takes over with
+//     no mode switch and no discontinuity. Section 3.1.
+//
+//   The alignment path is a spiral, not a circle: RTURN = RF + R1 psi.
+//     Section 3.7. A constant radius is the pre-1982 design.
+//
+//   Speedbrake is proportional plus integral on dynamic pressure error.
+//     Section 3.11.
+//
+//   Bank per phase: S-turn at the limit, acquisition proportional to the
+//     heading error to the tangent, alignment turn on radius and radius rate
+//     with a centrifugal feed forward, pre-final on lateral offset and its
+//     rate. Section 3.12.
+//
+// What is NOT taken from the Shuttle is any number describing a vehicle. The
+// glide slopes, the alignment radius, the flare altitude and the approach
+// attitude are computed from this vehicle's own drag polar, speedbrake area and
+// turn performance.
 
 #ifndef DEORB_CORE_TERMINAL_TAEMTERMINAL_H
 #define DEORB_CORE_TERMINAL_TAEMTERMINAL_H
@@ -24,24 +46,40 @@
 namespace deorb {
 namespace terminal {
 
-// Everything the terminal phase works out for itself from the vehicle, exposed
-// so the MFD and the harness can show it and the tests can check it.
+// Everything the terminal phase works out for itself from the vehicle.
 struct DerivedGeometry {
-  double outerGlideSlope = 0.0;  // [rad], positive magnitude of a descent
-  double innerGlideSlope = 0.0;  // [rad]
-  double hacRadius = 0.0;        // [m]
+  double outerGlideSlope = 0.0;  // steep reference, speedbrake out [rad]
+  double innerGlideSlope = 0.0;  // shallow reference, flown decelerating [rad]
+  double hacRadius = 0.0;        // spiral radius at rollout, RF [m]
+  double hacRadiusGain = 0.0;    // R1 in RTURN = RF + R1 psi [m/rad]
   double flareAltitude = 0.0;    // above the runway [m]
-  double finalDistance = 0.0;    // centreline distance from threshold to the
-                                 // heading alignment tangency point [m]
+  double finalDistance = 0.0;    // threshold to alignment tangency [m]
   double approachSpeed = 0.0;    // [m/s]
   double touchdownSpeed = 0.0;   // [m/s]
   double bestGlideAoa = 0.0;     // attitude of best lift-to-drag [rad]
   double bestLiftToDrag = 0.0;
+  double referenceDynPressure = 0.0;  // held on the outer slope [Pa]
 
-  // The ground range this phase consumes between the terminal interface and
-  // touchdown. The entry range control aims to arrive with exactly this much
-  // left, so it has to be measured rather than assumed.
+  // Ground range this phase consumes. The entry aims to arrive with this much
+  // still to fly, and asks for it rather than being told.
   double consumedRange = 0.0;  // [m]
+};
+
+// What the guidance is doing right now, for display and for the harness.
+struct TerminalState {
+  double predictedRange = 0.0;    // around the spiral to the runway [m]
+  double referenceAltitude = 0.0;
+  double altitudeError = 0.0;
+  double referenceEnergy = 0.0;   // energy over weight [m]
+  double energyError = 0.0;
+  double maxEnergy = 0.0;
+  double minEnergy = 0.0;
+  double turnRadius = 0.0;        // current spiral radius [m]
+  double turnAngle = 0.0;         // remaining alignment turn [rad]
+  double lateralError = 0.0;      // from the extended centreline [m]
+  bool energyHigh = false;        // above the upper bound, S-turn territory
+  bool energyLow = false;         // below the lower bound, nothing left to spend
+  const char *limiter = "";       // which constraint won the median selection
 };
 
 class TaemTerminal : public ITerminal {
@@ -66,46 +104,61 @@ class TaemTerminal : public ITerminal {
   const Diagnostics &diagnostics() const override { return diagnostics_; }
 
   const DerivedGeometry &geometry() const { return geometry_; }
+  const TerminalState &terminalState() const { return terminal_; }
 
-  // Which leg of the terminal phase is being flown. Exposed for display; the
-  // Phase enum is coarser because it is shared with the entry guidance.
-  enum class Leg { Acquire, Hac, Final, Flare, Rollout, Stopped };
+  // TM-104744 phase numbering, kept so the code reads against the document.
+  enum class Leg { STurn = 0, Acquire = 1, HacTurn = 2, Prefinal = 3, Flare, Rollout, Stopped };
   Leg leg() const { return leg_; }
   static const char *legName(Leg leg);
 
  private:
-  // Position in the runway frame: origin at the threshold, x along the landing
-  // direction so an approaching vehicle has negative x, y to the right.
   struct RunwayFrame {
-    double x = 0.0;
-    double y = 0.0;
-    double distanceToThreshold = 0.0;
-    double headingError = 0.0;  // vehicle heading minus runway heading [rad]
+    double x = 0.0;  // along the landing direction, negative on approach
+    double y = 0.0;  // right of the centreline
+    double range = 0.0;
+    double headingError = 0.0;
   };
 
   RunwayFrame runwayFrame(const VehicleState &state, const Target &target) const;
 
-  // Reference altitude above the runway at a given distance out on final.
-  double glideSlopeAltitude(double distanceToThreshold) const;
+  // Ground track predictor of section 3.7: range to the runway the long way,
+  // around the alignment spiral. Everything downstream is a function of this
+  // and not of straight line distance, which is what makes the reference
+  // profiles hold through the turn.
+  double predictedRange(const RunwayFrame &frame, const VehicleState &state,
+                        double &turnAngle, double &turnRadius) const;
 
-  // Angle of attack that produces the lift needed to hold a commanded flight
-  // path angle. This is the force balance, not a gain.
-  // Angle of attack that holds a reference airspeed. Pitch holds speed and
-  // the speedbrake holds the path, which is how a steep-approach glider is
-  // flown and is stable where the reverse assignment is not.
-  double aoaForSpeed(const VehicleState &state, double referenceSpeed) const;
+  double referenceAltitude(double predicted) const;
+  double referenceAltitudeRate(double predicted, double speed) const;
+  double referenceEnergy(double predicted) const;
 
-  double bankForHeading(const VehicleState &state, double desiredHeading) const;
+  // Second order controller, gains from the natural frequency and damping
+  // ratio rather than tuned separately. Returns commanded vertical
+  // acceleration.
+  double verticalCommand(double error, double rateError) const;
+
+  // Commanded vertical acceleration turned into an attitude through the force
+  // relation of section 3.10, not through a gain.
+  double aoaForVerticalAccel(const VehicleState &state, double verticalAccel,
+                             double bank) const;
+
+  double spiralRadius(double turnAngle) const;
 
   VehicleProfile vehicle_;
   PlanetModel planet_;
   DerivedGeometry geometry_;
+  TerminalState terminal_;
+
+  // Controller design constants, chosen once from a natural frequency and a
+  // damping ratio instead of being tuned individually.
+  double verticalFrequency_ = 0.0;  // [rad/s]
+  double verticalDamping_ = 0.0;
 
   Phase phase_ = Phase::Taem;
   Leg leg_ = Leg::Acquire;
-  int hacSide_ = 1;  // +1 when the alignment circle lies right of the centreline
+  int hacSide_ = 1;
   bool stopped_ = false;
-  double touchdownTime_ = -1.0;
+  double speedbrakeIntegral_ = 0.0;
 
   Diagnostics diagnostics_;
 };

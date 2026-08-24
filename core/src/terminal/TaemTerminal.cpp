@@ -1,6 +1,7 @@
 #include "deorb/core/terminal/TaemTerminal.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -10,41 +11,73 @@ namespace terminal {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-
-// Bank held around the heading alignment circle. A choice, but a mild one: it
-// sets how tight the turn is and therefore how much room the approach needs.
-// Steeper costs energy and passenger comfort, shallower needs a bigger circle.
-constexpr double kHacBank = 35.0 * kPi / 180.0;
-
-// Normal load factor used to size the flare. The pull-up radius that changes
-// flight path angle from the outer slope to the inner one follows from it.
-constexpr double kFlareLoadFactor = 1.5;
-
-// How far down the centreline the vehicle rolls out of the alignment turn,
-// expressed in alignment radii. Far enough to settle on the centreline and
-// capture the glide slope before the flare.
-constexpr double kFinalDistanceInRadii = 2.0;
-
-// Lateral capture gains. These are gains and they are placeholders until
-// flown: heading demand per unit of cross-track error, and bank per unit of
-// heading error.
-constexpr double kCrossTrackGain = 3.0e-4;  // [rad per m]
-constexpr double kHeadingGain = 2.0;        // [rad of bank per rad of heading]
-constexpr double kHacCaptureGain = 2.0;     // [rad per unit radius error]
-
-// Altitude above the reference profile feeds the speedbrake: being high is an
-// energy excess and the speedbrake is what spends it. Placeholder gain.
-constexpr double kAltitudeToSpeedbrake = 2.0e-3;  // [fraction per m]
-
 constexpr double kMinSpeed = 1.0;
+
+// --- What transfers from TM-104744 and what does not -------------------------
+//
+// The Shuttle document supplies two kinds of number. Dimensionless shape
+// constants describe the response you want and carry over to any vehicle.
+// Dimensional constants describe the Shuttle and carry over to nothing.
+//
+// Everything below is of the first kind. Everything of the second kind is
+// derived in configure() from this vehicle's own limits.
+
+// Damping of the vertical controller. Section 3.10 works out 0.9, just under
+// critical, and explains that the gain ratio is held constant so the damping
+// stays put as the frequency is scheduled.
+constexpr double kVerticalDamping = 0.9;
+
+// Damping of the alignment turn controller. Section 3.12 gives 1.5,
+// deliberately overdamped: overshooting the spiral throws the vehicle off the
+// centreline at the point where there is least room to recover.
+constexpr double kTurnDamping = 1.5;
+
+// Bank commanded per unit heading error while acquiring the alignment path,
+// section 3.12. Dimensionless, so the resulting time constant follows from the
+// vehicle's own speed: tau = V / (k g cos gamma).
+constexpr double kAcquireHeadingGain = 2.5;
+
+// Bank per unit lateral offset and per unit lateral rate on pre-final,
+// expressed against the alignment radius so they scale with the vehicle rather
+// than with the Shuttle. Section 3.12 gives the structure, not these values.
+constexpr double kPrefinalOffsetGain = 1.2;
+constexpr double kPrefinalRateGain = 2.5;
+
+// Largest altitude error the vertical loop is asked to remove at full
+// authority. Sizing the loop against this and the load factor limit is what
+// turns the natural frequency into a derived quantity.
+constexpr double kSizingAltitudeError = 2000.0;  // [m]
+
+// Speedbrake controller, proportional plus integral on dynamic pressure error,
+// section 3.11. Normalised by the reference pressure so the gains are
+// dimensionless.
+constexpr double kSpeedbrakeProportional = 1.5;
+constexpr double kSpeedbrakeIntegral = 0.10;
+
+// Bank limits by phase, section 3.12. Fractions of the vehicle's own limit
+// rather than the Shuttle's degrees.
+constexpr double kBankLimitSTurn = 0.55;
+constexpr double kBankLimitAcquire = 0.55;
+constexpr double kBankLimitTurn = 0.70;
+constexpr double kBankLimitPrefinal = 0.35;
+
+// The alignment turn is entered when the vehicle is within ten per cent of the
+// turn radius, section 3.9. Earlier gives a bank sign reversal, later an
+// overshoot of the spiral.
+constexpr double kTurnEntryMargin = 1.1;
+
+double median(double a, double b, double c) {
+  return std::max(std::min(a, b), std::min(std::max(a, b), c));
+}
 
 }  // namespace
 
 const char *TaemTerminal::legName(Leg leg) {
   switch (leg) {
+    case Leg::STurn: return "S-TURN";
     case Leg::Acquire: return "ACQUIRE";
-    case Leg::Hac: return "HAC";
-    case Leg::Final: return "FINAL";
+    case Leg::HacTurn: return "HAC TURN";
+    case Leg::Prefinal: return "PREFINAL";
     case Leg::Flare: return "FLARE";
     case Leg::Rollout: return "ROLLOUT";
     case Leg::Stopped: return "STOPPED";
@@ -76,19 +109,8 @@ bool TaemTerminal::configure(const VehicleProfile &profile, const PlanetModel &p
   geometry_.approachSpeed = profile.approachSpeed;
   geometry_.touchdownSpeed = profile.touchdownSpeed;
 
-  // Glide slopes, from the vehicle's own drag polar at the approach attitude.
-  //
-  // An unpowered vehicle in equilibrium descends at the angle whose tangent is
-  // the inverse of its lift-to-drag ratio. Clean, that is the shallowest it can
-  // fly, which is the inner slope. With the speedbrake out it is steeper, and
-  // that is the outer slope: the extra drag is exactly the energy control the
-  // approach needs.
+  // Approach attitude: the one that glides best, searched for in the table.
   const double approachMach = profile.approachSpeed / sound;
-
-  // Approach attitude is the one that glides best, found by searching the
-  // table. Using the terminal angle of attack instead put DeltaGlider at
-  // lift-to-drag 4.8 and a 12 degree final approach, when the same vehicle
-  // reaches 7 a few degrees lower.
   geometry_.bestLiftToDrag = 0.0;
   geometry_.bestGlideAoa = profile.taemAoa;
   for (double candidate : profile.aero.aoaAxis()) {
@@ -99,50 +121,88 @@ bool TaemTerminal::configure(const VehicleProfile &profile, const PlanetModel &p
       geometry_.bestGlideAoa = candidate;
     }
   }
-  const double aoa = geometry_.bestGlideAoa;
-  const double cl = profile.aero.lift(approachMach, aoa);
-  const double cdClean = profile.aero.drag(approachMach, aoa);
+
+  const double cl = profile.aero.lift(approachMach, geometry_.bestGlideAoa);
+  const double cdClean = profile.aero.drag(approachMach, geometry_.bestGlideAoa);
   if (cl <= 0.0 || cdClean <= 0.0) {
-    error = "vehicle produces no lift at the terminal attitude";
+    error = "vehicle produces no lift at the approach attitude";
     return false;
   }
 
+  // Outer glide slope: the equilibrium descent with the speedbrake out. That
+  // extra drag is the energy control the approach runs on.
   const double brakeCd = profile.referenceArea > 0.0
                              ? profile.speedbrakeDragArea / profile.referenceArea
                              : 0.0;
-  geometry_.innerGlideSlope = std::atan(cdClean / cl);
   geometry_.outerGlideSlope = std::atan((cdClean + brakeCd) / cl);
 
-  if (!(geometry_.outerGlideSlope > geometry_.innerGlideSlope)) {
-    error = "speedbrake produces no usable glide slope range";
-    return false;
-  }
+  // Inner glide slope is NOT the clean equilibrium glide. The Shuttle flies
+  // 1.5 degrees on a vehicle whose lift-to-drag could never sustain it: the
+  // shallow segment is flown decelerating, trading speed for a flatter path
+  // over the last few seconds. So it is a kinematic choice bounded by the speed
+  // the vehicle is willing to give up between the flare and touchdown, not
+  // something the drag polar can be asked for.
+  //
+  // Energy: the height not lost is the kinetic energy spent.
+  const double speedGiven = std::max(profile.approachSpeed - profile.touchdownSpeed, 1.0);
+  const double energyHeight =
+      (profile.approachSpeed * profile.approachSpeed -
+       profile.touchdownSpeed * profile.touchdownSpeed) / (2.0 * g0);
+  const double flarePathLength = std::max(energyHeight / std::tan(geometry_.outerGlideSlope), 1.0);
+  geometry_.innerGlideSlope =
+      std::atan(std::max(energyHeight * 0.15 / flarePathLength, 0.01));
+  (void)speedGiven;
 
-  // Heading alignment radius: the turn the vehicle can hold at the speed the
-  // turn is actually flown at, which is the approach speed and not the
-  // terminal interface speed. Using the interface speed gave a 71 km circle
-  // for a vehicle that lands in 2 km.
+  // Alignment spiral. RF is the radius at rollout, from the turn the vehicle
+  // holds at approach speed and its own bank limit for the turn phase.
+  const double turnBank = kBankLimitTurn * profile.maxBankAngle;
   const double turnSpeed = profile.approachSpeed;
-  geometry_.hacRadius = turnSpeed * turnSpeed / (g0 * std::tan(kHacBank));
-  geometry_.finalDistance = kFinalDistanceInRadii * geometry_.hacRadius;
+  geometry_.hacRadius = turnSpeed * turnSpeed / (g0 * std::tan(turnBank));
 
-  // Flare altitude: the height lost pulling up from the outer slope to the
-  // inner one at the flare load factor. The pull-up radius is V^2 divided by
-  // the normal acceleration available above one g.
+  // R1 opens the spiral with turn angle. Half a radius per radian keeps the
+  // entry to the turn wide, which is what the spiral was introduced for: a
+  // constant radius has no way to absorb an energy error.
+  geometry_.hacRadiusGain = 0.5 * geometry_.hacRadius;
+  geometry_.finalDistance = 2.0 * geometry_.hacRadius;
+
+  // Flare altitude: the height lost pulling from the outer slope to the inner
+  // one at the load factor the vehicle is allowed.
+  const double flareLoad = std::max(vehicle_.maxLoadFactor, 1.2);
   const double pullUpRadius =
-      profile.approachSpeed * profile.approachSpeed / (g0 * (kFlareLoadFactor - 1.0));
+      profile.approachSpeed * profile.approachSpeed / (g0 * (flareLoad - 1.0));
   geometry_.flareAltitude =
       pullUpRadius * (std::cos(geometry_.innerGlideSlope) - std::cos(geometry_.outerGlideSlope));
 
-  // Ground range this phase consumes, which is what the entry range control
-  // must leave unflown. The alignment turn is roughly three quarters of a
-  // circle plus the run down final from the glide slope intercept.
-  // The descent from the terminal interface down to the alignment turn is
-  // flown on the outer slope, so the range it eats follows from the height
-  // to lose there.
+  // Dynamic pressure held on the outer slope, from the approach speed and the
+  // density at a representative approach altitude.
+  const double approachDensity =
+      planet.surfaceDensity > 0.0 && planet.scaleHeight > 0.0
+          ? planet.surfaceDensity * std::exp(-2000.0 / planet.scaleHeight)
+          : 1.2;
+  geometry_.referenceDynPressure =
+      0.5 * approachDensity * profile.approachSpeed * profile.approachSpeed;
+
+  // Ground range this phase consumes: three quarters of the spiral, the run
+  // down final, and the descent from the terminal interface on the outer slope.
   const double interfaceHeight = 30000.0;
-  const double glideRange = interfaceHeight / std::tan(geometry_.outerGlideSlope);
-  geometry_.consumedRange = 1.5 * kPi * geometry_.hacRadius + geometry_.finalDistance + glideRange;
+  const double meanRadius = geometry_.hacRadius + 0.5 * kPi * geometry_.hacRadiusGain;
+  geometry_.consumedRange = 1.5 * kPi * meanRadius + geometry_.finalDistance +
+                            interfaceHeight / std::tan(geometry_.outerGlideSlope);
+
+  // Vertical loop bandwidth, derived rather than copied. A second order
+  // controller answers an altitude error of Dh with a vertical acceleration of
+  // wn^2 Dh, so requiring that to stay inside the load factor allowance for the
+  // largest error worth correcting fixes the frequency:
+  //
+  //   wn <= sqrt( (n_max - 1) g / Dh_max )
+  //
+  // For DeltaGlider at 2.5 g and 2 km of error this gives 0.086 rad/s, which
+  // lands inside the Shuttle's own 0.054 to 0.179 range. Arriving there from
+  // this vehicle's limits rather than copying the number is the point: a
+  // vehicle with a different load factor allowance gets a different answer.
+  const double allowance = std::max(vehicle_.maxLoadFactor - 1.0, 0.2) * g0;
+  verticalFrequency_ = std::sqrt(allowance / kSizingAltitudeError);
+  verticalDamping_ = kVerticalDamping;
 
   error.clear();
   return true;
@@ -153,13 +213,12 @@ void TaemTerminal::reset(const VehicleState &state, const nav::NavSolution &navS
   phase_ = Phase::Taem;
   leg_ = Leg::Acquire;
   stopped_ = false;
-  touchdownTime_ = -1.0;
+  speedbrakeIntegral_ = 0.0;
 
-  // Put the alignment circle on the side the vehicle is already on, so the turn
-  // is towards the centreline rather than across it.
   const RunwayFrame frame = runwayFrame(state, target);
   hacSide_ = frame.y >= 0.0 ? 1 : -1;
 
+  terminal_ = TerminalState{};
   diagnostics_ = Diagnostics{};
   diagnostics_.regulatedQuantity = "ALTITUDE";
   (void)navSolution;
@@ -172,142 +231,197 @@ TaemTerminal::RunwayFrame TaemTerminal::runwayFrame(const VehicleState &state,
   const double range = nav::greatCircleRange(state.lat, state.lon, target.lat, target.lon, radius);
   const double bearing = nav::greatCircleBearing(state.lat, state.lon, target.lat, target.lon);
 
-  // The vector from the threshold to the vehicle points the opposite way.
   const double fromThreshold = nav::wrapPi(bearing + kPi - target.heading);
   frame.x = range * std::cos(fromThreshold);
   frame.y = range * std::sin(fromThreshold);
-  frame.distanceToThreshold = range;
+  frame.range = range;
   frame.headingError = nav::wrapPi(state.heading - target.heading);
   return frame;
 }
 
-double TaemTerminal::glideSlopeAltitude(double distanceToThreshold) const {
-  const double flareDistance = geometry_.flareAltitude / std::tan(geometry_.innerGlideSlope);
-  if (distanceToThreshold <= flareDistance) {
-    return distanceToThreshold * std::tan(geometry_.innerGlideSlope);
-  }
-  return geometry_.flareAltitude +
-         (distanceToThreshold - flareDistance) * std::tan(geometry_.outerGlideSlope);
+double TaemTerminal::spiralRadius(double turnAngle) const {
+  return geometry_.hacRadius + geometry_.hacRadiusGain * std::max(turnAngle, 0.0);
 }
 
-double TaemTerminal::aoaForSpeed(const VehicleState &state, double referenceSpeed) const {
-  // The lift coefficient that would hold the flight path at the reference
-  // speed, applied at the density the vehicle is actually in.
-  //
-  // This is speed stable without a gain. Flying faster than the reference
-  // means the same coefficient produces more lift than the weight component,
-  // the path bends up, and the vehicle slows. Flying slower does the reverse.
-  // Commanding attitude for flight path instead is unstable on the back side
-  // of the drag curve: it answers a slow, sinking vehicle by asking for more
-  // lift, which is more drag, which is slower still.
-  const double area = vehicle_.referenceArea;
-  if (area <= 0.0 || state.mass <= 0.0) return vehicle_.taemAoa;
-
-  const double speed = std::max(state.speed, kMinSpeed);
-  const double reference = std::max(referenceSpeed, kMinSpeed);
-  const double g = nav::gravity(planet_, state.radius);
-  const double normalWeight = g * std::cos(state.fpa) - speed * speed / state.radius;
-
-  // Bank tilts the lift vector, so more is needed to hold the same path.
-  const double bankRelief = std::max(std::cos(state.bank), 0.3);
-  double requiredLift = state.mass * std::max(normalWeight, 0.0) / bankRelief;
-
-  // Never ask for more than the design load factor, whatever the geometry
-  // says. Without this the flare demands whatever lift the arithmetic
-  // produces and the vehicle pulls 9 g on short final.
-  const double g0 = planet_.meanRadius > 0.0
-                        ? planet_.mu / (planet_.meanRadius * planet_.meanRadius)
-                        : 9.81;
-  if (vehicle_.maxLoadFactor > 0.0) {
-    requiredLift = std::min(requiredLift, vehicle_.maxLoadFactor * state.mass * g0);
-  }
-
-  // Evaluate the coefficient at the reference dynamic pressure rather than
-  // the actual one: that is what turns it into a speed hold.
-  const double density = std::max(state.density, 1e-6);
-  const double referencePressure = 0.5 * density * reference * reference;
-  const double cl = requiredLift / (std::max(referencePressure, 1.0) * area);
-
-  const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 340.0;
-  return vehicle_.aero.aoaForLift(speed / sound, cl);
-}
-
-double TaemTerminal::bankForHeading(const VehicleState &state, double desiredHeading) const {
-  const double error = nav::wrapPi(desiredHeading - state.heading);
-  const double bank = kHeadingGain * error;
-  return std::clamp(bank, -vehicle_.maxBankAngle, vehicle_.maxBankAngle);
-}
-
-Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &navSolution,
-                             const Target &target, double dt) {
-  (void)navSolution;
-  (void)dt;
-
-  Command command;
-  command.valid = true;
-
-  const RunwayFrame frame = runwayFrame(state, target);
-  const double heightAboveRunway = state.altitude - target.elevation;
-  const double speed = std::max(state.speed, kMinSpeed);
-
-  // Alignment circle, tangent to the extended centreline at the rollout point.
+double TaemTerminal::predictedRange(const RunwayFrame &frame, const VehicleState &state,
+                                    double &turnAngle, double &turnRadius) const {
+  // Ground track predictor, section 3.7. Range the long way: to the alignment
+  // spiral, around it, and down final. Using straight line distance instead
+  // makes every reference profile wrong by the length of the turn, which is
+  // most of the terminal phase.
   const double centreX = -geometry_.finalDistance;
   const double centreY = hacSide_ * geometry_.hacRadius;
   const double toCentreX = centreX - frame.x;
   const double toCentreY = centreY - frame.y;
   const double distanceToCentre = std::sqrt(toCentreX * toCentreX + toCentreY * toCentreY);
 
-  double desiredHeading = target.heading;
+  // Turn angle still to fly: the angle from the vehicle's radial to the rollout
+  // radial, measured the way the vehicle turns.
+  const double vehicleRadial = std::atan2(frame.y - centreY, frame.x - centreX);
+  const double rolloutRadial = std::atan2(0.0 - centreY, -geometry_.finalDistance - centreX);
+  double sweep = hacSide_ > 0 ? vehicleRadial - rolloutRadial : rolloutRadial - vehicleRadial;
+  sweep = nav::wrapTwoPi(sweep);
+  turnAngle = sweep;
+  turnRadius = spiralRadius(sweep);
 
-  switch (leg_) {
-    case Leg::Acquire:
-    case Leg::Hac: {
-      // Fly the circle. Perpendicular to the radius when on it, turned towards
-      // or away from the centre when off it, which captures from either side.
-      const double bearingToCentre = target.heading + std::atan2(toCentreY, toCentreX);
-      const double radiusError = geometry_.hacRadius > 0.0
-                                     ? (distanceToCentre - geometry_.hacRadius) /
-                                           geometry_.hacRadius
-                                     : 0.0;
-      const double capture =
-          std::clamp(kHacCaptureGain * radiusError, -0.5 * kPi, 0.5 * kPi);
-      desiredHeading = bearingToCentre + hacSide_ * (0.5 * kPi - capture);
+  // Around the spiral: the integral of R dpsi over the remaining sweep.
+  const double aroundSpiral =
+      geometry_.hacRadius * sweep + 0.5 * geometry_.hacRadiusGain * sweep * sweep;
 
-      if (std::fabs(distanceToCentre - geometry_.hacRadius) < 0.25 * geometry_.hacRadius) {
-        leg_ = Leg::Hac;
-      }
-      // Roll out when pointing down the runway and near the centreline.
-      if (leg_ == Leg::Hac && std::fabs(frame.headingError) < 0.15 &&
-          std::fabs(frame.y) < 0.3 * geometry_.hacRadius && frame.x < 0.0) {
-        leg_ = Leg::Final;
-        phase_ = Phase::Approach;
-      }
-      break;
-    }
-    case Leg::Final:
-    case Leg::Flare: {
-      // Centreline capture: steer proportionally to the lateral offset.
-      const double correction =
-          std::clamp(-kCrossTrackGain * frame.y, -0.5 * kPi, 0.5 * kPi);
-      desiredHeading = target.heading + correction;
-      if (heightAboveRunway <= geometry_.flareAltitude) {
-        leg_ = Leg::Flare;
-        phase_ = Phase::Approach;
-      }
-      break;
-    }
-    case Leg::Rollout:
-    case Leg::Stopped:
-      desiredHeading = target.heading;
-      break;
+  // Straight to the spiral from where the vehicle is, if outside it.
+  const double toSpiral = std::max(distanceToCentre - turnRadius, 0.0);
+
+  (void)state;
+  return toSpiral + aroundSpiral + geometry_.finalDistance;
+}
+
+double TaemTerminal::referenceAltitude(double predicted) const {
+  // Two segments: the shallow inner slope near the runway and the steep outer
+  // slope beyond the flare, exactly the two-part glide slope the approach is
+  // flown on.
+  const double flareRange = geometry_.flareAltitude / std::tan(geometry_.innerGlideSlope);
+  if (predicted <= flareRange) return predicted * std::tan(geometry_.innerGlideSlope);
+  return geometry_.flareAltitude +
+         (predicted - flareRange) * std::tan(geometry_.outerGlideSlope);
+}
+
+double TaemTerminal::referenceAltitudeRate(double predicted, double speed) const {
+  const double flareRange = geometry_.flareAltitude / std::tan(geometry_.innerGlideSlope);
+  const double slope =
+      predicted <= flareRange ? geometry_.innerGlideSlope : geometry_.outerGlideSlope;
+  return -speed * std::sin(slope);
+}
+
+double TaemTerminal::referenceEnergy(double predicted) const {
+  // Energy over weight along the reference: the reference altitude plus the
+  // velocity head the approach speed represents. E/W = h + V^2/(2g), section
+  // 2.0.
+  const double g0 = planet_.meanRadius > 0.0
+                        ? planet_.mu / (planet_.meanRadius * planet_.meanRadius)
+                        : 9.81;
+  const double head = geometry_.approachSpeed * geometry_.approachSpeed / (2.0 * g0);
+  return referenceAltitude(predicted) + head;
+}
+
+double TaemTerminal::verticalCommand(double error, double rateError) const {
+  // Second order: hddot_c = wn^2 e + 2 zeta wn edot. The gains are not
+  // independent knobs; they follow from the frequency and damping chosen in
+  // configure().
+  const double wn = verticalFrequency_;
+  return wn * wn * error + 2.0 * verticalDamping_ * wn * rateError;
+}
+
+double TaemTerminal::aoaForVerticalAccel(const VehicleState &state, double verticalAccel,
+                                         double bank) const {
+  // Section 3.10 relates commanded vertical acceleration to lift:
+  //   hddot = L (cos(bank) cos(gamma) - sin(gamma)/(L/D)) / M - g
+  // Solve for the lift, then for the coefficient, then for the attitude. No
+  // gain appears anywhere in this: it is the force balance.
+  const double area = vehicle_.referenceArea;
+  if (area <= 0.0 || state.mass <= 0.0) return geometry_.bestGlideAoa;
+
+  const double g = nav::gravity(planet_, state.radius);
+
+  // Aerodynamics: airspeed. The vehicle's coefficients know nothing about the
+  // ground.
+  const double mach = state.mach;
+
+  const double ld = std::max(vehicle_.aero.liftToDrag(mach, geometry_.bestGlideAoa), 0.5);
+  const double shape =
+      std::cos(bank) * std::cos(state.fpa) - std::sin(state.fpa) / ld;
+  if (std::fabs(shape) < 0.1) return geometry_.bestGlideAoa;
+
+  double lift = state.mass * (verticalAccel + g) / shape;
+
+  // Never ask for more than the design load factor, whatever the geometry says.
+  const double g0 = planet_.meanRadius > 0.0
+                        ? planet_.mu / (planet_.meanRadius * planet_.meanRadius)
+                        : 9.81;
+  if (vehicle_.maxLoadFactor > 0.0) {
+    lift = std::clamp(lift, 0.0, vehicle_.maxLoadFactor * state.mass * g0);
   }
 
-  // Touchdown and rollout.
+  const double dynamicPressure = std::max(state.dynPressure, 1.0);
+  const double cl = lift / (dynamicPressure * area);
+  return vehicle_.aero.aoaForLift(mach, cl);
+}
+
+Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &navSolution,
+                             const Target &target, double dt) {
+  (void)navSolution;
+
+  Command command;
+  command.valid = true;
+
+  const RunwayFrame frame = runwayFrame(state, target);
+  const double heightAboveRunway = state.altitude - target.elevation;
+
+  // Ground speed for the geometry: turn radius, lateral rate, range and energy
+  // are all statements about motion over the ground.
+  const double speed = std::max(state.groundSpeed, kMinSpeed);
+  const double g0 = planet_.meanRadius > 0.0
+                        ? planet_.mu / (planet_.meanRadius * planet_.meanRadius)
+                        : 9.81;
+
+  double turnAngle = 0.0;
+  double turnRadius = geometry_.hacRadius;
+  const double predicted = predictedRange(frame, state, turnAngle, turnRadius);
+
+  const double centreX = -geometry_.finalDistance;
+  const double centreY = hacSide_ * geometry_.hacRadius;
+  const double toCentreX = centreX - frame.x;
+  const double toCentreY = centreY - frame.y;
+  const double distanceToCentre = std::sqrt(toCentreX * toCentreX + toCentreY * toCentreY);
+
+  // --- energy state ---------------------------------------------------------
+  const double energy = heightAboveRunway + speed * speed / (2.0 * g0);
+  const double energyRef = referenceEnergy(predicted);
+
+  // Bounds: how much the approach can still spend, and how much it can still
+  // stretch. Spending is the extra drag of the speedbrake over the run home;
+  // stretching is the range gained by flying clean instead of braked.
+  const double brakeCd = vehicle_.referenceArea > 0.0
+                             ? vehicle_.speedbrakeDragArea / vehicle_.referenceArea
+                             : 0.0;
+  const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 340.0;
+  const double cdClean =
+      vehicle_.aero.drag(speed / sound, geometry_.bestGlideAoa);
+  const double spendFraction = cdClean > 0.0 ? brakeCd / (cdClean + brakeCd) : 0.2;
+  const double energyBand = spendFraction * predicted * std::tan(geometry_.outerGlideSlope);
+
+  terminal_.predictedRange = predicted;
+  terminal_.referenceEnergy = energyRef;
+  terminal_.energyError = energy - energyRef;
+  terminal_.maxEnergy = energyRef + energyBand;
+  terminal_.minEnergy = energyRef - energyBand;
+  terminal_.energyHigh = energy > terminal_.maxEnergy;
+  terminal_.energyLow = energy < terminal_.minEnergy;
+  terminal_.turnAngle = turnAngle;
+  terminal_.turnRadius = turnRadius;
+  terminal_.lateralError = frame.y;
+
+  // --- leg sequencing -------------------------------------------------------
+  if (leg_ == Leg::Acquire || leg_ == Leg::STurn) {
+    // S-turn only for an energy excess the spiral cannot absorb, section 3.12.
+    leg_ = terminal_.energyHigh ? Leg::STurn : Leg::Acquire;
+    if (distanceToCentre < kTurnEntryMargin * turnRadius && !terminal_.energyHigh) {
+      leg_ = Leg::HacTurn;
+    }
+  }
+  if (leg_ == Leg::HacTurn) {
+    if (std::fabs(frame.headingError) < 0.15 && frame.x < 0.0 &&
+        std::fabs(frame.y) < 0.25 * geometry_.hacRadius) {
+      leg_ = Leg::Prefinal;
+      phase_ = Phase::Approach;
+    }
+  }
+  if (leg_ == Leg::Prefinal && heightAboveRunway <= geometry_.flareAltitude) {
+    leg_ = Leg::Flare;
+  }
   if (state.onGround || heightAboveRunway <= 0.5) {
     if (leg_ != Leg::Rollout && leg_ != Leg::Stopped) {
       leg_ = Leg::Rollout;
       phase_ = Phase::Rollout;
-      touchdownTime_ = state.time;
     }
     if (speed < 1.0) {
       leg_ = Leg::Stopped;
@@ -316,45 +430,140 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     }
   }
 
-  command.bank = leg_ == Leg::Rollout || leg_ == Leg::Stopped
-                     ? 0.0
-                     : bankForHeading(state, desiredHeading);
+  // --- vertical channel -----------------------------------------------------
+  const double href = referenceAltitude(predicted);
+  const double hdotRef = referenceAltitudeRate(predicted, speed);
+  const double hdot = speed * std::sin(state.fpa);
 
-  // Vertical guidance. The speedbrake flies the path and the attitude flies the
-  // speed, which is the way a steep-approach glider is flown.
-  double referenceAltitude = glideSlopeAltitude(
-      leg_ == Leg::Final || leg_ == Leg::Flare ? std::max(-frame.x, 0.0)
-                                               : frame.distanceToThreshold);
+  terminal_.referenceAltitude = href;
+  terminal_.altitudeError = heightAboveRunway - href;
 
-  const double altitudeError = heightAboveRunway - referenceAltitude;
+  // Nominal command is on altitude. The energy bounds produce alternative
+  // commands of the same form, and the median picks whichever is binding: the
+  // altitude command while inside the corridor, the violated bound outside it,
+  // with no mode switch. Section 3.1.
+  const double nominal = verticalCommand(href - heightAboveRunway, hdotRef - hdot);
+  const double upper = verticalCommand(terminal_.maxEnergy - energy, hdotRef - hdot);
+  const double lower = verticalCommand(terminal_.minEnergy - energy, hdotRef - hdot);
+  const double verticalAccel = median(nominal, upper, lower);
 
+  terminal_.limiter = verticalAccel == nominal  ? "ALT"
+                      : verticalAccel == upper  ? "E MAX"
+                                                : "E MIN";
+
+  // --- lateral channel ------------------------------------------------------
+  double bankLimitFraction = kBankLimitAcquire;
+  double bank = 0.0;
+
+  switch (leg_) {
+    case Leg::STurn: {
+      // Away from the alignment path at the limit until the energy comes down.
+      bankLimitFraction = kBankLimitSTurn;
+      bank = -hacSide_ * bankLimitFraction * vehicle_.maxBankAngle;
+      break;
+    }
+    case Leg::Acquire: {
+      // Proportional to the heading error to the spiral tangent. The gain is
+      // dimensionless, so the time constant follows from this vehicle's speed.
+      bankLimitFraction = kBankLimitAcquire;
+      const double bearingToCentre = target.heading + std::atan2(toCentreY, toCentreX);
+      const double tangentOffset =
+          std::asin(std::clamp(turnRadius / std::max(distanceToCentre, turnRadius), -1.0, 1.0));
+      const double desired = bearingToCentre + hacSide_ * tangentOffset;
+      const double headingError = nav::wrapPi(desired - state.heading);
+      bank = kAcquireHeadingGain * headingError;
+      break;
+    }
+    case Leg::HacTurn: {
+      // Radius and radius rate against the spiral, plus the centrifugal feed
+      // forward that holds the turn once established. Section 3.12.
+      bankLimitFraction = kBankLimitTurn;
+      const double radiusError = distanceToCentre - turnRadius;
+
+      // Radial rate: the component of velocity along the outward radial.
+      const double radialX = (frame.x - centreX) / std::max(distanceToCentre, 1.0);
+      const double radialY = (frame.y - centreY) / std::max(distanceToCentre, 1.0);
+      const double velocityX = speed * std::cos(frame.headingError);
+      const double velocityY = speed * std::sin(frame.headingError);
+      const double radiusRate = velocityX * radialX + velocityY * radialY;
+
+      // Feed forward: the bank that holds this radius at this speed.
+      const double holdingBank = std::atan(speed * speed / (g0 * std::max(turnRadius, 1.0)));
+
+      // Second order on the radius error, overdamped as the document specifies.
+      const double wn = speed > 0.0 ? std::sqrt(g0 / std::max(turnRadius, 1.0)) : 0.1;
+      const double correction =
+          (wn * wn * radiusError + 2.0 * kTurnDamping * wn * radiusRate) / g0;
+
+      bank = -hacSide_ * (holdingBank + correction);
+      break;
+    }
+    case Leg::Prefinal:
+    case Leg::Flare: {
+      // Lateral offset and its rate against the extended centreline.
+      bankLimitFraction = kBankLimitPrefinal;
+      const double lateralRate = speed * std::sin(frame.headingError);
+      const double scale = std::max(geometry_.hacRadius, 1.0);
+      bank = -(kPrefinalOffsetGain * frame.y / scale + kPrefinalRateGain * lateralRate / speed);
+      break;
+    }
+    case Leg::Rollout:
+    case Leg::Stopped:
+      bank = 0.0;
+      break;
+  }
+
+  double bankLimit = bankLimitFraction * vehicle_.maxBankAngle;
+
+  // Near the ground the binding limit is not the guidance phase but the
+  // wingtip. Blend to the geometric clearance limit over the last wingspan
+  // of altitude, so the constraint arrives before it is needed rather than
+  // as a step at touchdown.
+  if (vehicle_.maxLandingBank > 0.0) {
+    const double blendHeight = std::max(geometry_.flareAltitude, 1.0);
+    const double f = std::clamp(heightAboveRunway / blendHeight, 0.0, 1.0);
+    const double groundLimit = vehicle_.maxLandingBank;
+    bankLimit = std::min(bankLimit, groundLimit + f * (bankLimit - groundLimit));
+  }
+  command.bank = std::clamp(bank, -bankLimit, bankLimit);
+
+  // --- attitude and speedbrake ---------------------------------------------
   if (leg_ == Leg::Rollout || leg_ == Leg::Stopped) {
     command.aoa = 0.0;
     command.speedbrake = 1.0;
     command.gearDown = true;
+    speedbrakeIntegral_ = 0.0;
   } else {
-    // Reference speed: approach speed until the flare, then bleed to the
-    // touchdown speed as the runway comes up.
-    double referenceSpeed = geometry_.approachSpeed;
-    if (leg_ == Leg::Flare && geometry_.flareAltitude > 0.0) {
-      const double f = std::clamp(heightAboveRunway / geometry_.flareAltitude, 0.0, 1.0);
-      referenceSpeed = geometry_.touchdownSpeed +
-                       f * (geometry_.approachSpeed - geometry_.touchdownSpeed);
+    command.aoa = aoaForVerticalAccel(state, verticalAccel, command.bank);
+
+    // Pitch attitude is roughly the angle of attack plus the flight path
+    // angle. Near the ground it must stay below the tail strike limit, and
+    // the flare is exactly where the guidance would otherwise ask for the
+    // most attitude it can get.
+    if (vehicle_.maxLandingPitch > 0.0 && heightAboveRunway <= geometry_.flareAltitude) {
+      const double pitchAllowance = vehicle_.maxLandingPitch - state.fpa;
+      command.aoa = std::min(command.aoa, std::max(pitchAllowance, 0.0));
     }
 
-    command.aoa = aoaForSpeed(state, referenceSpeed);
-
-    // High on the profile means too much energy, which the speedbrake spends.
-    command.speedbrake = std::clamp(kAltitudeToSpeedbrake * altitudeError, 0.0, 1.0);
+    // Speedbrake: proportional plus integral on dynamic pressure error,
+    // section 3.11. Dynamic pressure rather than airspeed because it is what
+    // the vehicle actually feels, and the reference follows the approach speed.
+    const double qRef = std::max(geometry_.referenceDynPressure, 1.0);
+    const double qError = (state.dynPressure - qRef) / qRef;
+    speedbrakeIntegral_ =
+        std::clamp(speedbrakeIntegral_ + kSpeedbrakeIntegral * qError * dt, -1.0, 1.0);
+    command.speedbrake =
+        std::clamp(kSpeedbrakeProportional * qError + speedbrakeIntegral_, 0.0, 1.0);
     command.gearDown = heightAboveRunway <= vehicle_.gearDownAltitude;
   }
 
-  diagnostics_.reference = referenceAltitude;
+  diagnostics_.reference = href;
   diagnostics_.actual = heightAboveRunway;
-  diagnostics_.error = heightAboveRunway - referenceAltitude;
-  diagnostics_.altitudeError = diagnostics_.error;
+  diagnostics_.error = terminal_.altitudeError;
+  diagnostics_.altitudeError = terminal_.altitudeError;
   diagnostics_.lateralError = frame.y;
-  diagnostics_.onHac = leg_ == Leg::Hac || leg_ == Leg::Acquire;
+  diagnostics_.energyMargin = terminal_.energyError;
+  diagnostics_.onHac = leg_ == Leg::HacTurn || leg_ == Leg::Acquire;
   diagnostics_.regulatedQuantity = legName(leg_);
   return command;
 }

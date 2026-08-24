@@ -69,7 +69,9 @@ double DragProfileGuidance::commandedAoa(double mach) const {
 
 void DragProfileGuidance::updateBankSign(const VehicleState &state,
                                          const nav::NavSolution &navSolution) {
-  const double deadband = params_.azimuthDeadband(state.speed);
+  // The deadband schedules on ground speed: it is about how much ground
+  // track is left to correct in, not about aerodynamics.
+  const double deadband = params_.azimuthDeadband(state.groundSpeed);
 
   // Positive bank puts the right wing down and turns the vehicle right, which
   // increases the heading and therefore increases the azimuth error. So an
@@ -110,11 +112,14 @@ Command DragProfileGuidance::update(const VehicleState &state,
   }
 
   const double radius = state.radius;
-  const double speed = std::max(state.speed, 1.0);
 
-  // The reference has to know the mass and the attitude being flown before it
-  // can apply the load factor and dynamic pressure ceilings.
-  reference_.setFlightCondition(state.mass, command.aoa);
+  // Ground speed parameterises the profile, because the profile is a statement
+  // about range against velocity and range is measured over the ground.
+  const double speed = std::max(state.groundSpeed, 1.0);
+
+  // The reference needs mass, attitude and Mach. Mach comes from the airspeed,
+  // which is the only velocity the aerodynamics know about.
+  reference_.setFlightCondition(state.mass, command.aoa, state.mach);
 
   // Range control. The terminal phase consumes ground range of its own between
   // the terminal interface and touchdown, so the entry aims to arrive with that
@@ -197,7 +202,7 @@ Command DragProfileGuidance::update(const VehicleState &state,
 bool DragProfileGuidance::handover(const VehicleState &state,
                                    const nav::NavSolution &navSolution) const {
   (void)navSolution;
-  return started_ && state.speed <= params_.taemVelocity;
+  return started_ && state.groundSpeed <= params_.taemVelocity;
 }
 
 }  // namespace guidance

@@ -181,6 +181,8 @@ bool VehicleProfile::validate(std::vector<std::string> &missing) const {
   requireFinite("effector_handover_dynp", effectorHandoverDynP, missing);
   requireFinite("speedbrake_drag_area", speedbrakeDragArea, missing);
   requireFinite("gear_drag_area", gearDragArea, missing);
+  requireFinite("max_landing_pitch_deg", maxLandingPitch, missing);
+  requireFinite("max_landing_bank_deg", maxLandingBank, missing);
   requireFinite("approach_speed", approachSpeed, missing);
   requireFinite("touchdown_speed", touchdownSpeed, missing);
   requireFinite("gear_down_altitude", gearDownAltitude, missing);
@@ -207,6 +209,8 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
   profile.effectorHandoverDynP = nan;
   profile.speedbrakeDragArea = nan;
   profile.gearDragArea = nan;
+  profile.maxLandingPitch = nan;
+  profile.maxLandingBank = nan;
   profile.approachSpeed = nan;
   profile.touchdownSpeed = nan;
   profile.gearDownAltitude = nan;
@@ -341,6 +345,8 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
     else if (key == "effector_handover_dynp") profile.effectorHandoverDynP = v;
     else if (key == "speedbrake_drag_area") profile.speedbrakeDragArea = v;
     else if (key == "gear_drag_area") profile.gearDragArea = v;
+    else if (key == "max_landing_pitch_deg") profile.maxLandingPitch = v * kDegToRad;
+    else if (key == "max_landing_bank_deg") profile.maxLandingBank = v * kDegToRad;
     else if (key == "approach_speed") profile.approachSpeed = v;
     else if (key == "touchdown_speed") profile.touchdownSpeed = v;
     else if (key == "gear_down_altitude") profile.gearDownAltitude = v;

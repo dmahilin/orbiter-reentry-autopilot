@@ -98,8 +98,10 @@ void ReentryMFD::drawStatusBlock(oapi::Sketchpad *skp, int &line) {
   skp->SetTextColor(GetDefaultColour(0));
   formatValue(text, sizeof(text), "%.0f m", ctx.state.altitude);
   writeLine(skp, line++, "ALTITUDE", text);
-  formatValue(text, sizeof(text), "%.0f m/s", ctx.state.speed);
+  formatValue(text, sizeof(text), "%.0f m/s", ctx.state.airspeed);
   writeLine(skp, line++, "AIRSPEED", text);
+  formatValue(text, sizeof(text), "%.0f m/s", ctx.state.groundSpeed);
+  writeLine(skp, line++, "GROUNDSPD", text);
   formatValue(text, sizeof(text), "%.2f", ctx.state.mach);
   writeLine(skp, line++, "MACH", text);
   formatValue(text, sizeof(text), "%.2f deg", ctx.state.fpa * kRadToDeg);
@@ -183,7 +185,7 @@ bool ReentryMFD::Update(oapi::Sketchpad *skp) {
   deorb::adapter::VesselContext &ctx = deorb::adapter::System::instance().context(pV);
   if (ctx.stateValid &&
       (lastTraceTime_ < 0.0 || ctx.state.time - lastTraceTime_ >= kTraceInterval)) {
-    trace_.push_back({static_cast<float>(ctx.state.speed),
+    trace_.push_back({static_cast<float>(ctx.state.groundSpeed),
                       static_cast<float>(ctx.state.dragAccel)});
     if (trace_.size() > kMaxTracePoints) trace_.pop_front();
     lastTraceTime_ = ctx.state.time;

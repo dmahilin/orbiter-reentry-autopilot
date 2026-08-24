@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "deorb/core/nav/Nav.h"
+#include "deorb/core/nav/Wind.h"
 
 namespace deorb {
 namespace sim3dof {
@@ -16,8 +17,9 @@ Vec3 omega(const PlanetModel &planet) { return {0.0, 0.0, planet.rotationRate}; 
 
 }  // namespace
 
-Model::Model(const PlanetModel &planet, const VehicleProfile &profile)
-    : planet_(planet), profile_(profile) {}
+Model::Model(const PlanetModel &planet, const VehicleProfile &profile,
+             const nav::WindModel *wind)
+    : planet_(planet), profile_(profile), wind_(wind) {}
 
 double Model::density(double altitude) const {
   if (planet_.scaleHeight <= 0.0) return 0.0;
@@ -45,8 +47,8 @@ void Model::reset(const InitialConditions &ic) {
 
   const double vUp = ic.speed * std::sin(ic.fpa);
   const double vHorizontal = ic.speed * std::cos(ic.fpa);
-  state_.velocity = up * vUp + north * (vHorizontal * std::cos(ic.heading)) +
-                    east * (vHorizontal * std::sin(ic.heading));
+  state_.groundVelocity = up * vUp + north * (vHorizontal * std::cos(ic.heading)) +
+                          east * (vHorizontal * std::sin(ic.heading));
 
   Command none;
   refreshObservables(none);
@@ -58,7 +60,15 @@ void Model::derivative(const Vec3 &position, const Vec3 &velocity, const Command
 
   const double radius = norm(position);
   const double altitude = radius - planet_.meanRadius;
-  const double speed = norm(velocity);
+
+  // Aerodynamics acts on the air velocity, so the wind has to come out before
+  // any force is computed. Gravity and the rotating frame terms stay on the
+  // ground velocity, which is what is being integrated.
+  double lat = 0.0, lon = 0.0;
+  nav::cartesianToSpherical(position, lat, lon, nullptr);
+  const nav::WindModel &wind = wind_ ? *wind_ : stillAir_;
+  const Vec3 airVelocity = velocity - wind.vectorAt(lat, lon, altitude);
+  const double speed = norm(airVelocity);
 
   // Gravity
   Vec3 accel{};
@@ -85,7 +95,7 @@ void Model::derivative(const Vec3 &position, const Vec3 &velocity, const Command
         qbar * (refArea * profile_.aero.drag(mach, command.aoa) + extraArea);
     const double lift = qbar * refArea * profile_.aero.lift(mach, command.aoa);
 
-    const Vec3 forward = unit(velocity);
+    const Vec3 forward = unit(airVelocity);
     const Vec3 radial = unit(position);
     // Component of the local vertical perpendicular to the velocity: the
     // direction lift points at zero bank.
@@ -112,7 +122,7 @@ void Model::step(const Command &command, double dt) {
   // step sizes the harness uses.
   Vec3 k1p, k1v, k2p, k2v, k3p, k3v, k4p, k4v;
   const Vec3 p0 = state_.position;
-  const Vec3 v0 = state_.velocity;
+  const Vec3 v0 = state_.groundVelocity;
 
   derivative(p0, v0, command, k1p, k1v);
   derivative(p0 + k1p * (0.5 * dt), v0 + k1v * (0.5 * dt), command, k2p, k2v);
@@ -120,7 +130,7 @@ void Model::step(const Command &command, double dt) {
   derivative(p0 + k3p * dt, v0 + k3v * dt, command, k4p, k4v);
 
   state_.position = p0 + (k1p + 2.0 * k2p + 2.0 * k3p + k4p) * (dt / 6.0);
-  state_.velocity = v0 + (k1v + 2.0 * k2v + 2.0 * k3v + k4v) * (dt / 6.0);
+  state_.groundVelocity = v0 + (k1v + 2.0 * k2v + 2.0 * k3v + k4v) * (dt / 6.0);
   time_ += dt;
 
   refreshObservables(command);
@@ -135,13 +145,19 @@ void Model::refreshObservables(const Command &command) {
   state_.radius = radius;
   state_.altitude = radius - planet_.meanRadius;
 
-  nav::velocityToFlightPath(state_.lat, state_.lon, state_.velocity, state_.speed, state_.fpa,
-                            state_.heading);
+  // Ground track from the ground velocity, aerodynamics from the air velocity.
+  nav::velocityToFlightPath(state_.lat, state_.lon, state_.groundVelocity, state_.groundSpeed,
+                            state_.fpa, state_.heading);
+
+  const nav::WindModel &wind = wind_ ? *wind_ : stillAir_;
+  state_.airVelocity =
+      state_.groundVelocity - wind.vectorAt(state_.lat, state_.lon, state_.altitude);
+  state_.airspeed = norm(state_.airVelocity);
 
   state_.density = density(state_.altitude);
-  state_.dynPressure = 0.5 * state_.density * state_.speed * state_.speed;
+  state_.dynPressure = 0.5 * state_.density * state_.airspeed * state_.airspeed;
   const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0;
-  state_.mach = state_.speed / sound;
+  state_.mach = state_.airspeed / sound;
 
   // Reported as accelerations, matching what the adapter measures in Orbiter
   // from the vessel force vectors.

@@ -47,11 +47,28 @@ struct VehicleState {
   double radius = 0.0;    // from planet centre [m]
 
   Vec3 position;  // planet-fixed [m]
-  Vec3 velocity;  // planet-relative, i.e. atmosphere-relative [m/s]
 
-  double speed = 0.0;    // |velocity| [m/s]
-  double fpa = 0.0;      // flight path angle, positive climbing [rad]
-  double heading = 0.0;  // velocity azimuth [rad], 0 = north, positive east
+  // Two velocities, and they are not interchangeable.
+  //
+  // Ground velocity is relative to the rotating surface and is what navigation
+  // runs on: range to the runway, ground track, where the vehicle will be.
+  //
+  // Air velocity is relative to the air mass and is what aerodynamics runs on:
+  // drag, lift, Mach, dynamic pressure, angle of attack. It differs from the
+  // ground velocity by the wind.
+  //
+  // In still air they are equal, which is why carrying one of them is a bug
+  // that hides until the day there is weather.
+  Vec3 groundVelocity;
+  Vec3 airVelocity;
+
+  double groundSpeed = 0.0;  // |groundVelocity| [m/s]
+  double airspeed = 0.0;     // |airVelocity| [m/s]
+
+  // Flight path over the ground, from the ground velocity. The glide slope and
+  // the range prediction are geometric and belong to this one.
+  double fpa = 0.0;      // positive climbing [rad]
+  double heading = 0.0;  // ground track azimuth [rad], 0 = north, positive east
 
   double mass = 0.0;         // [kg]
   double density = 0.0;      // [kg m^-3]

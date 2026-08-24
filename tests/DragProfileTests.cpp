@@ -67,7 +67,7 @@ TEST(ReferenceSitsBetweenTheLimitsTheVehicleSets) {
   VehicleProfile vehicle;
   DragProfile dp = shippedProfile(vehicle);
   const double r = kRadius + 60000.0;
-  dp.setFlightCondition(15470.0, vehicle.entryAoa);
+  dp.setFlightCondition(15470.0, vehicle.entryAoa, 20.0);
 
   // The shape is no longer a curve fitted through chosen points: it is the
   // equilibrium glide drag underneath, the load factor ceiling above, and one
@@ -85,7 +85,7 @@ TEST(ReferenceDragRisesAsTheVehicleSlows) {
   VehicleProfile vehicle;
   DragProfile dp = shippedProfile(vehicle);
   const double r = kRadius + 60000.0;
-  dp.setFlightCondition(15470.0, vehicle.entryAoa);
+  dp.setFlightCondition(15470.0, vehicle.entryAoa, 20.0);
 
   // The equilibrium drag rises as the centrifugal relief disappears, and the
   // reference follows it. That rise is the shape of an entry profile, and it
@@ -184,7 +184,7 @@ TEST(ReferenceAltitudeRateIsDescending) {
 TEST(PhaseSequenceAdvancesAsTheVehicleSlows) {
   VehicleProfile vehicle;
   DragProfile dp = shippedProfile(vehicle);
-  dp.setFlightCondition(15470.0, vehicle.entryAoa);
+  dp.setFlightCondition(15470.0, vehicle.entryAoa, 20.0);
 
   // The phases now name which constraint is doing the work: the ceiling early,
   // the equilibrium drag late, and the terminal interface by speed.
@@ -208,7 +208,7 @@ TEST(VehicleCanActuallyHoldTheReferenceAtEntry) {
   DragProfile dp = shippedProfile(vehicle);
   const PlanetModel planet = earth();
   const double radius = kRadius + 70000.0;
-  dp.setFlightCondition(15470.0, vehicle.entryAoa);
+  dp.setFlightCondition(15470.0, vehicle.entryAoa, 20.0);
 
   // The reference is only a plan if the vehicle can fly it. Holding it needs a
   // vertical lift-to-drag ratio of (g - V^2/r) / D_ref, and the vehicle must be

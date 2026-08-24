@@ -129,13 +129,13 @@ double gravity(const PlanetModel &planet, double radius) {
 NavSolution solve(const VehicleState &state, const Target &target, const PlanetModel &planet) {
   NavSolution s;
 
-  s.altitudeRate = state.speed * std::sin(state.fpa);
+  s.altitudeRate = state.groundSpeed * std::sin(state.fpa);
 
   // Energy is referenced to the runway, so it reaches zero at touchdown at
   // zero speed. g is evaluated once at the target to keep the reference fixed.
   const double gTarget = gravity(planet, planet.meanRadius + target.elevation);
   const double heightAboveTarget = state.altitude - target.elevation;
-  s.specificEnergy = 0.5 * state.speed * state.speed + gTarget * heightAboveTarget;
+  s.specificEnergy = 0.5 * state.groundSpeed * state.groundSpeed + gTarget * heightAboveTarget;
   s.energyPerWeight = gTarget > 0.0 ? s.specificEnergy / gTarget : 0.0;
 
   if (!target.valid) return s;
@@ -155,7 +155,7 @@ NavSolution solve(const VehicleState &state, const Target &target, const PlanetM
   s.crossrange = rangeRadius * std::asin(std::clamp(std::sin(delta) * std::sin(dtheta), -1.0, 1.0));
   s.downrange = rangeRadius * std::atan2(std::sin(delta) * std::cos(dtheta), std::cos(delta));
 
-  s.timeToTarget = state.speed > 1.0 ? s.rangeToGo / state.speed : 0.0;
+  s.timeToTarget = state.groundSpeed > 1.0 ? s.rangeToGo / state.groundSpeed : 0.0;
   return s;
 }
 

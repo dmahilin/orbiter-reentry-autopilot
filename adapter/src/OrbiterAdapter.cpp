@@ -85,13 +85,22 @@ bool readVehicleState(const VESSEL *vessel, const PlanetModel &planet, double si
   state.mass = v->GetMass();
   state.position = nav::sphericalToCartesian(lat, lon, radius);
 
-  VECTOR3 horizonVelocity{0.0, 0.0, 0.0};
-  if (!v->GetAirspeedVector(FRAME_HORIZON, horizonVelocity)) {
+  // Orbiter keeps the two velocities apart already, so no wind model is needed
+  // to separate them here: the difference between these two vectors IS the wind
+  // the simulator is applying.
+  VECTOR3 groundHorizon{0.0, 0.0, 0.0};
+  v->GetGroundspeedVector(FRAME_HORIZON, groundHorizon);
+  state.groundVelocity = horizonToPlanetFixed(lat, lon, groundHorizon);
+  nav::velocityToFlightPath(lat, lon, state.groundVelocity, state.groundSpeed, state.fpa,
+                            state.heading);
+
+  VECTOR3 airHorizon{0.0, 0.0, 0.0};
+  if (!v->GetAirspeedVector(FRAME_HORIZON, airHorizon)) {
     // Outside an atmosphere Orbiter returns the ground speed vector instead.
-    v->GetGroundspeedVector(FRAME_HORIZON, horizonVelocity);
+    airHorizon = groundHorizon;
   }
-  state.velocity = horizonToPlanetFixed(lat, lon, horizonVelocity);
-  nav::velocityToFlightPath(lat, lon, state.velocity, state.speed, state.fpa, state.heading);
+  state.airVelocity = horizonToPlanetFixed(lat, lon, airHorizon);
+  state.airspeed = norm(state.airVelocity);
 
   state.density = v->GetAtmDensity();
   state.dynPressure = v->GetDynPressure();

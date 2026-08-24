@@ -260,8 +260,8 @@ int main(int argc, char **argv) {
     const double heightAboveRunway = state.altitude - target.elevation;
     if (heightAboveRunway <= 0.0) {
       score.touchedDown = true;
-      score.touchdownSpeed = state.speed;
-      score.touchdownSinkRate = -state.speed * std::sin(state.fpa);
+      score.touchdownSpeed = state.groundSpeed;
+      score.touchdownSinkRate = -state.groundSpeed * std::sin(state.fpa);
       const double bearing =
           deorb::nav::greatCircleBearing(state.lat, state.lon, target.lat, target.lon);
       const double fromThreshold =
@@ -271,7 +271,7 @@ int main(int argc, char **argv) {
       score.touchdownHeadingError = deorb::nav::wrapPi(state.heading - target.heading);
       break;
     }
-    if (state.speed <= vehicle.guidance.taemVelocity && !score.reachedTerminal) {
+    if (state.groundSpeed <= vehicle.guidance.taemVelocity && !score.reachedTerminal) {
       score.reachedTerminal = true;
       score.rangeErrorAtTerminal = solution.rangeToGo - terminalView->consumedRange();
       score.crossrangeAtTerminal = solution.crossrange;
@@ -302,7 +302,7 @@ int main(int argc, char **argv) {
       std::fprintf(csv,
                    "%.2f,%.1f,%.2f,%.3f,%.3f,%.4f,%.2f,%.2f,%.3f,%.2f,%.2f,%.2f,"
                    "%.1f,%.3f,%s,%s\n",
-                   state.time, heightAboveRunway, state.speed, state.mach, state.fpa / kDeg,
+                   state.time, heightAboveRunway, state.groundSpeed, state.mach, state.fpa / kDeg,
                    state.dragAccel, command.bank / kDeg, command.aoa / kDeg,
                    command.speedbrake, solution.rangeToGo / 1000.0,
                    solution.crossrange / 1000.0, solution.azimuthError / kDeg,
@@ -319,7 +319,7 @@ int main(int argc, char **argv) {
 
   const deorb::VehicleState &final = model.state();
   score.flightTime = final.time;
-  score.finalSpeed = final.speed;
+  score.finalSpeed = final.groundSpeed;
   score.finalAltitude = final.altitude;
   score.rangeErrorAtTerminal = solution.rangeToGo - terminalView->consumedRange();
   score.crossrangeAtTerminal = solution.crossrange;

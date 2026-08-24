@@ -23,7 +23,7 @@ struct NavSolution {
   double specificEnergy = 0.0;    // (v^2)/2 + g*h relative to the target [m^2 s^-2]
   double energyPerWeight = 0.0;   // specificEnergy / g, the TAEM E/W term [m]
   double altitudeRate = 0.0;      // [m/s]
-  double timeToTarget = 0.0;      // rangeToGo / speed, undefined below 1 m/s [s]
+  double timeToTarget = 0.0;      // rangeToGo / ground speed, zero below 1 m/s [s]
 };
 
 // Wraps an angle to (-pi, pi].

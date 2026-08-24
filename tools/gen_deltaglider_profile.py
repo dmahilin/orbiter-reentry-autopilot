@@ -78,6 +78,44 @@ ROLL_INERTIA_PER_MASS = 7.7  # [m^2]
 # authority the autopilot will actually get.
 AILERON_ROLL_TORQUE_PER_PA = 5.9  # [N m / Pa] at full deflection
 
+# --- Ground contact geometry -------------------------------------------------
+#
+# DeltaGlider.cpp:57-70, tdvtx_geardown. Vessel frame is x right, y up,
+# z forward. Only the points that can reach the ground matter.
+MAIN_GEAR = (3.5, -2.57, -1.0)
+CONTACT_POINTS = [
+    (0.0, -2.57, 10.0),     # nose gear
+    (8.5, -0.3, -7.05),     # wing trailing tip
+    (8.5, -0.4, -3.0),      # wing tip
+    (8.85, 2.3, -5.05),     # fin
+    (8.85, 2.3, -7.05),     # fin trailing
+]
+
+
+def landing_pitch_limit():
+  """Nose-up rotation about the main gear until something behind it touches."""
+  limit = math.pi / 2
+  for x, y, z in CONTACT_POINTS:
+    behind = MAIN_GEAR[2] - z
+    above = y - MAIN_GEAR[1]
+    if behind <= 0.0 or above <= 0.0:
+      continue
+    limit = min(limit, math.atan2(above, behind))
+  return limit
+
+
+def landing_bank_limit():
+  """Roll about the down-going wheel until a tip touches."""
+  limit = math.pi / 2
+  for x, y, z in CONTACT_POINTS:
+    outboard = abs(x) - abs(MAIN_GEAR[0])
+    above = y - MAIN_GEAR[1]
+    if outboard <= 0.0 or above <= 0.0:
+      continue
+    limit = min(limit, math.atan2(above, outboard))
+  return limit
+
+
 # --- Guidance parameters -----------------------------------------------------
 #
 # The reference profile shape is no longer written here. It is derived at run
@@ -280,6 +318,13 @@ def main():
   print("#             and 90 scores better still.")
   print("max_bank_deg = 90.0")
   print("max_bank_rate_dps = 5.0")
+  print()
+  print("# SOURCE  Computed from tdvtx_geardown, DeltaGlider.cpp:57-70. Rotating")
+  print("#         nose up about the main gear, the wing trailing tip reaches the")
+  print("#         ground first; rolling about the down-going wheel, the same")
+  print("#         point does. Neither is a judgement call.")
+  print("max_landing_pitch_deg = %.1f" % math.degrees(landing_pitch_limit()))
+  print("max_landing_bank_deg = %.1f" % math.degrees(landing_bank_limit()))
   print()
   print("# DOCUMENTED  The deorbit checklist states \"Touchdown speed is 150")
   print("#             m/s\". Deriving it instead from the stall speed gives")

@@ -2,6 +2,7 @@
 
 #include "TestFramework.h"
 #include "deorb/core/nav/Nav.h"
+#include "deorb/core/nav/Wind.h"
 
 using namespace deorb;
 
@@ -101,7 +102,7 @@ TEST(CrossrangeIsPositiveWhenTargetLiesRight) {
   state.lon = 0.0;
   state.altitude = 0.0;
   state.radius = planet.meanRadius;
-  state.speed = 2000.0;
+  state.groundSpeed = 2000.0;
   state.heading = 0.0;  // due north
 
   Target target;
@@ -128,7 +129,7 @@ TEST(DownrangeIsTheWholeRangeWhenPointedAtTheTarget) {
   state.lat = 0.0;
   state.lon = 0.0;
   state.radius = planet.meanRadius;
-  state.speed = 2000.0;
+  state.groundSpeed = 2000.0;
   state.heading = 0.0;
 
   Target target;
@@ -156,7 +157,7 @@ TEST(EnergyIsZeroAtRestOnTheRunway) {
   state.lon = target.lon;
   state.altitude = target.elevation;
   state.radius = planet.meanRadius + target.elevation;
-  state.speed = 0.0;
+  state.groundSpeed = 0.0;
 
   const nav::NavSolution s = nav::solve(state, target, planet);
   CHECK_NEAR(s.specificEnergy, 0.0, 1e-9);
@@ -178,7 +179,7 @@ TEST(EnergyPerWeightEqualsHeightPlusVelocityHead) {
   state.lon = 0.0;
   state.altitude = 30000.0;
   state.radius = planet.meanRadius + state.altitude;
-  state.speed = 900.0;
+  state.groundSpeed = 900.0;
 
   const double g = nav::gravity(planet, planet.meanRadius);
   const nav::NavSolution s = nav::solve(state, target, planet);
@@ -224,4 +225,44 @@ TEST(DestinationHandlesCardinalDirections) {
   nav::destination(0.3, 0.4, 1.0, 0.0, r, lat, lon);
   CHECK_NEAR(lat, 0.3, 1e-12);
   CHECK_NEAR(lon, 0.4, 1e-12);
+}
+
+TEST(WindSeparatesAirspeedFromGroundSpeed) {
+  // The whole reason the two velocities are carried separately. A vehicle
+  // flying north over the ground into a northerly wind has an airspeed higher
+  // than its ground speed by the wind, and every aerodynamic quantity follows
+  // the airspeed while every navigation quantity follows the ground speed.
+  const nav::LayeredWind wind = nav::LayeredWind::fromBearing(30.0, 0.0);  // from the north
+
+  const nav::Wind w = wind.at(0.5, 0.5, 1000.0);
+  CHECK_NEAR(w.speed(), 30.0, 1e-9);
+  CHECK_NEAR(w.north, -30.0, 1e-9);  // blowing towards the south
+  CHECK_NEAR(w.east, 0.0, 1e-9);
+
+  // As a planet-fixed vector at the equator on the prime meridian, south is -z.
+  const Vec3 v = wind.vectorAt(0.0, 0.0, 0.0);
+  CHECK_NEAR(v.z, -30.0, 1e-9);
+}
+
+TEST(StillAirIsTheDefaultAndCostsNothing) {
+  const nav::NoWind still;
+  const nav::Wind w = still.at(1.0, 2.0, 50000.0);
+  CHECK_NEAR(w.speed(), 0.0, 0.0);
+
+  const Vec3 v = still.vectorAt(1.0, 2.0, 50000.0);
+  CHECK_NEAR(norm(v), 0.0, 0.0);
+}
+
+TEST(LayeredWindInterpolatesAndHoldsAtTheEnds) {
+  // A shear between the approach and the ground is the case the terminal phase
+  // has to survive, so the harness needs to be able to describe one.
+  const nav::LayeredWind wind({{0.0, 5.0, 0.0}, {1000.0, 25.0, 0.0}});
+
+  CHECK_NEAR(wind.at(0.0, 0.0, 0.0).east, 5.0, 1e-9);
+  CHECK_NEAR(wind.at(0.0, 0.0, 500.0).east, 15.0, 1e-9);
+  CHECK_NEAR(wind.at(0.0, 0.0, 1000.0).east, 25.0, 1e-9);
+
+  // Outside the layers the ends hold rather than extrapolating.
+  CHECK_NEAR(wind.at(0.0, 0.0, -100.0).east, 5.0, 1e-9);
+  CHECK_NEAR(wind.at(0.0, 0.0, 40000.0).east, 25.0, 1e-9);
 }

@@ -64,14 +64,14 @@ int main(int argc, char **argv) {
   }
 
   const deorb::PlanetModel planet = earth();
+  const double sound = planet.speedOfSoundSL;
   deorb::guidance::DragProfile dp;
   dp.configure(vehicle.guidance, planet, vehicle);
   // Without a flight condition the load factor ceiling cannot be computed and
   // the reference falls back to the equilibrium drag alone.
-  dp.setFlightCondition(mass, vehicle.entryAoa);
+  dp.setFlightCondition(mass, vehicle.entryAoa, entrySpeed / sound);
 
   const double radius = planet.meanRadius + entryAltitude;
-  const double sound = planet.speedOfSoundSL;
 
   std::printf("profile          : %s\n", vehicle.name.c_str());
   std::printf("entry interface  : %.0f m/s at %.0f km\n", entrySpeed, entryAltitude / 1000.0);

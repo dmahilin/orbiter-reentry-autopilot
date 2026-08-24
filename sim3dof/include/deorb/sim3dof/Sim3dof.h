@@ -9,6 +9,11 @@
 //   - spherical planet, no oblateness and no terrain
 //   - exponential atmosphere with a single scale height
 //   - constant speed of sound, so Mach is proportional to airspeed
+//
+// Wind is supported and is not a simplification: the harness needs it to
+// exercise the guidance against the case the whole terminal design exists
+// for. The model integrates ground velocity and subtracts the wind to get
+// the air velocity the aerodynamics use.
 //   - the vehicle is assumed to hold the commanded bank and angle of attack
 //     instantly; attitude dynamics live in the adapter, not here
 
@@ -17,6 +22,7 @@
 
 #include "deorb/core/Types.h"
 #include "deorb/core/VehicleProfile.h"
+#include "deorb/core/nav/Wind.h"
 
 namespace deorb {
 namespace sim3dof {
@@ -33,7 +39,10 @@ struct InitialConditions {
 
 class Model {
  public:
-  Model(const PlanetModel &planet, const VehicleProfile &profile);
+  // The wind model is borrowed, not owned, and must outlive the model.
+  // Passing nullptr means still air.
+  Model(const PlanetModel &planet, const VehicleProfile &profile,
+        const nav::WindModel *wind = nullptr);
 
   void reset(const InitialConditions &ic);
 
@@ -60,6 +69,8 @@ class Model {
   PlanetModel planet_;
   VehicleProfile profile_;
   VehicleState state_;
+  const nav::WindModel *wind_ = nullptr;
+  nav::NoWind stillAir_;
   double mass_ = 0.0;
   double time_ = 0.0;
 };

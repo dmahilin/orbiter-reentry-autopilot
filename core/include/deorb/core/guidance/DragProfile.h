@@ -53,11 +53,15 @@ class DragProfile {
   void setScale(double scale);
   double scale() const { return scale_; }
 
-  // Vehicle mass and the angle of attack being flown. Both are needed to turn
-  // the load factor and dynamic pressure limits into a ceiling on reference
-  // drag, so the reference never asks for more than the vehicle may give.
-  // Until this is set, drag() returns the unlimited reference.
-  void setFlightCondition(double mass, double aoa);
+  // Mass, attitude and Mach, needed to turn the load factor and dynamic
+  // pressure limits into a ceiling on reference drag.
+  //
+  // Mach is passed rather than derived from a speed, because the profile is
+  // parameterised by GROUND speed (it is a range against velocity relation)
+  // while the aerodynamic coefficients depend on AIRSPEED. With wind those are
+  // different numbers and deriving one from the other silently picks the wrong
+  // one. Until this is set, drag() returns the unlimited reference.
+  void setFlightCondition(double mass, double aoa, double mach);
 
   // The drag ceiling at this speed, from the load factor and dynamic
   // pressure limits. Very large when no flight condition has been set.
@@ -117,6 +121,7 @@ class DragProfile {
   double scale_ = 1.0;
   double mass_ = 0.0;
   double aoa_ = 0.0;
+  double mach_ = 0.0;
 };
 
 }  // namespace guidance
