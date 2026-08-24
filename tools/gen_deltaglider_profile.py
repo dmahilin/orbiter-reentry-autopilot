@@ -107,6 +107,9 @@ GUIDANCE = [
     ("transition_velocity", 1500.0, None),
     ("taem_velocity", 700.0, "Terminal area interface, roughly Mach 2.3 [m/s]."),
     ("taem_drag", 9.0, None),
+    ("taem_range", 60000.0,
+     "Ground range the terminal phase eats between the terminal interface "
+     "and touchdown. Range control leaves this much unflown [m]."),
     ("drag_gain", 0.010,
      "Vertical L/D added per unit drag error. Placeholder until flown [s^2/m]."),
     ("altrate_gain", 0.0005,

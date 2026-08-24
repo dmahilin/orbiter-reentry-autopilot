@@ -38,6 +38,7 @@ bool GuidanceParams::validate(std::vector<std::string> &missing) const {
   requireFinite("transition_velocity", transitionVelocity, missing);
   requireFinite("taem_velocity", taemVelocity, missing);
   requireFinite("taem_drag", taemDrag, missing);
+  requireFinite("taem_range", taemRange, missing);
   requireFinite("drag_gain", dragGain, missing);
   requireFinite("altrate_gain", altRateGain, missing);
   requireFinite("azimuth_deadband_high_deg", azimuthDeadbandHigh, missing);

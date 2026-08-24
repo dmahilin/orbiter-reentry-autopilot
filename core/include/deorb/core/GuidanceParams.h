@@ -46,6 +46,12 @@ struct GuidanceParams {
   double taemVelocity = 0.0;  // key: taem_velocity [m/s]
   double taemDrag = 0.0;      // key: taem_drag [m/s^2]
 
+  // Ground range the terminal phase consumes between the terminal interface and
+  // touchdown. Range control aims to arrive at the interface with this much
+  // still to fly, not with none: an entry that puts the vehicle over the runway
+  // at terminal interface speed has overshot by exactly this distance.
+  double taemRange = 0.0;  // key: taem_range [m]
+
   // Drag controller. The commanded vertical lift-to-drag ratio is the reference
   // value plus these gains acting on the drag error and the altitude rate error.
   double dragGain = 0.0;     // key: drag_gain [s^2/m]

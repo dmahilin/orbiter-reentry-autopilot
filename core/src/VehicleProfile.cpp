@@ -201,6 +201,7 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
   g.transitionVelocity = nan;
   g.taemVelocity = nan;
   g.taemDrag = nan;
+  g.taemRange = nan;
   g.dragGain = nan;
   g.altRateGain = nan;
   g.azimuthDeadbandHigh = nan;
@@ -303,6 +304,7 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
       else if (key == "transition_velocity") g.transitionVelocity = v;
       else if (key == "taem_velocity") g.taemVelocity = v;
       else if (key == "taem_drag") g.taemDrag = v;
+      else if (key == "taem_range") g.taemRange = v;
       else if (key == "drag_gain") g.dragGain = v;
       else if (key == "altrate_gain") g.altRateGain = v;
       else if (key == "azimuth_deadband_high_deg") g.azimuthDeadbandHigh = v * kDegToRad;

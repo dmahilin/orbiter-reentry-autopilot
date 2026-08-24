@@ -58,6 +58,7 @@ constant_drag_level = 14.0
 transition_velocity = 1500.0
 taem_velocity = 700.0
 taem_drag = 9.0
+taem_range = 60000.0
 drag_gain = 0.01
 altrate_gain = 0.0005
 azimuth_deadband_high_deg = 15.0
@@ -217,7 +218,7 @@ TEST(EmptyProfileNamesEveryMissingKey) {
 
   std::vector<std::string> missing;
   CHECK(!profile.validate(missing));
-  CHECK(missing.size() >= 41);
+  CHECK(missing.size() >= 42);
   CHECK(missing.front() == "name");
 }
 
