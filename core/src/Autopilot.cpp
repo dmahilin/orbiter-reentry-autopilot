@@ -57,6 +57,11 @@ bool Autopilot::engage(const VehicleState &state) {
     return false;
   }
 
+  // The entry has to know how much range the terminal phase will eat before it
+  // can aim at anything. Asking the terminal is the only way that number is
+  // ever right for a vehicle nobody has flown yet.
+  guidance_->setTerminalRange(terminal_->consumedRange());
+
   nav_ = nav::solve(state, target_, planet_);
   guidance_->reset(state, nav_);
   phase_ = guidance_->phase();

@@ -34,6 +34,8 @@ class DragProfileGuidance : public IGuidance {
 
   void reset(const VehicleState &state, const nav::NavSolution &navSolution) override;
 
+  void setTerminalRange(double range) override { terminalRange_ = range; }
+
   Phase phase() const override { return phase_; }
 
   Command update(const VehicleState &state, const nav::NavSolution &navSolution,
@@ -66,6 +68,7 @@ class DragProfileGuidance : public IGuidance {
   int bankSign_ = 1;
   double commandedBank_ = 0.0;  // magnitude and sign, rate limited [rad]
   bool started_ = false;
+  double terminalRange_ = 0.0;
 
   Diagnostics diagnostics_;
 };

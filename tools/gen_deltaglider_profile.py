@@ -98,9 +98,6 @@ GUIDANCE = [
      "the most it is allowed. This is the only shape parameter, and it is the "
      "one number a new vehicle needs tuned. TUNED in 3-DOF."),
     ("taem_velocity", 700.0, "Terminal area interface, roughly Mach 2.3 [m/s]."),
-    ("taem_range", 60000.0,
-     "Ground range the terminal phase eats between the terminal interface and "
-     "touchdown. Range control leaves this much unflown [m]."),
     ("drag_gain", 0.40,
      "Vertical L/D added per unit drag error [s^2/m]. TUNED in 3-DOF against a "
      "36 case dispersion grid with the load factor as a hard ceiling, not yet "
@@ -297,12 +294,13 @@ def main():
   print("#          from is not.")
   print("approach_speed = %.1f" % (1.20 * TOUCHDOWN_SPEED))
   print()
-  print("# CANDIDATE  Terminal area geometry. None of this has been flown.")
-  print("outer_glide_slope_deg = 18.0")
-  print("inner_glide_slope_deg = 3.0")
-  print("flare_altitude = 300.0")
-  print("hac_radius = 5000.0")
+  print("# CANDIDATE  Procedural choice: how high to put the gear down.")
   print("gear_down_altitude = 200.0")
+  print("#")
+  print("# The glide slopes, the heading alignment radius and the flare altitude")
+  print("# used to be listed here as invented numbers. They are now derived by")
+  print("# the terminal phase from this vehicle's drag polar, speedbrake area")
+  print("# and turn performance, so there is nothing to write down.")
   print()
   print("# CANDIDATE  Guidance reference profile and gains. None of this has")
   print("#            been flown. The harness rewrites this section when it")

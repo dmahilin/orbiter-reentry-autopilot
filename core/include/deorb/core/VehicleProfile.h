@@ -44,6 +44,15 @@ class AeroTable {
   double drag(double mach, double aoa) const;
   double liftToDrag(double mach, double aoa) const;
 
+  // The angle of attack that produces a given lift coefficient at this Mach.
+  //
+  // This is what lets the terminal phase fly a glide slope from physics rather
+  // than from a tuned gain: the vertical force balance says how much lift is
+  // needed, and this says what attitude produces it. Searches only the part of
+  // the table below the lift peak, because above it the curve turns over and
+  // the answer stops being unique. Clamps to the searched range.
+  double aoaForLift(double mach, double cl) const;
+
  private:
   double sample(const std::vector<double> &values, double mach, double aoa) const;
 
@@ -98,14 +107,13 @@ struct VehicleProfile {
   double speedbrakeDragArea = 0.0;  // key: speedbrake_drag_area [m^2]
   double gearDragArea = 0.0;        // key: gear_drag_area [m^2]
 
-  // Terminal area
-  double approachSpeed = 0.0;    // key: approach_speed
-  double touchdownSpeed = 0.0;   // key: touchdown_speed
-  double outerGlideSlope = 0.0;  // key: outer_glide_slope_deg
-  double innerGlideSlope = 0.0;  // key: inner_glide_slope_deg
-  double flareAltitude = 0.0;    // key: flare_altitude
-  double hacRadius = 0.0;        // key: hac_radius
-  double gearDownAltitude = 0.0; // key: gear_down_altitude
+  // Terminal area. The glide slopes, the heading alignment radius and the flare
+  // altitude used to live here as four invented numbers. They are now derived
+  // by the terminal phase from the drag polar, the speedbrake area and the turn
+  // the vehicle can hold, so only the speeds and one procedural choice remain.
+  double approachSpeed = 0.0;     // key: approach_speed
+  double touchdownSpeed = 0.0;    // key: touchdown_speed
+  double gearDownAltitude = 0.0;  // key: gear_down_altitude
 
   AeroTable aero;          // section: [aero]
   GuidanceParams guidance; // section: [guidance]

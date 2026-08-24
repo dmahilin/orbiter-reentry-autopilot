@@ -1,4 +1,5 @@
-// Flies the entry guidance against the standalone 3-DOF model.
+// Flies the whole descent against the standalone 3-DOF model: entry
+// guidance from the entry interface, then the terminal phase to touchdown.
 //
 // This is step 2 of the testing workflow: change core, run its unit tests, then
 // run the trajectory here and look at the drag-velocity plot before anything
@@ -27,8 +28,12 @@
 #include <string>
 #include <vector>
 
+#include "deorb/core/Autopilot.h"
 #include "deorb/core/guidance/DragProfileGuidance.h"
 #include "deorb/core/nav/Nav.h"
+#include "deorb/core/terminal/TaemTerminal.h"
+
+#include <memory>
 #include "deorb/sim3dof/Sim3dof.h"
 
 namespace {
@@ -117,6 +122,14 @@ struct Score {
   double rmsTrackingError = 0.0;
   int bankReversals = 0;
   double bankTravel = 0.0;  // total bank motion, a proxy for control activity
+
+  // Touchdown, which is the only result that finally matters.
+  bool touchedDown = false;
+  double touchdownSpeed = 0.0;
+  double touchdownSinkRate = 0.0;
+  double touchdownAlongTrack = 0.0;  // past the threshold, negative is short
+  double touchdownCrossTrack = 0.0;  // positive is right of the centreline
+  double touchdownHeadingError = 0.0;
 };
 
 }  // namespace
@@ -193,49 +206,79 @@ int main(int argc, char **argv) {
   deorb::sim3dof::Model model(planet, vehicle);
   model.reset(ic);
 
-  deorb::guidance::DragProfileGuidance guidance;
-  if (!guidance.configure(vehicle, planet, error)) {
-    std::fprintf(stderr, "guidance refused the profile: %s\n", error.c_str());
+  deorb::nav::NavSolution solution = deorb::nav::solve(model.state(), target, planet);
+
+  deorb::Autopilot autopilot;
+  autopilot.setPlanet(planet);
+  autopilot.setTarget(target);
+  autopilot.setProfile(vehicle);
+  autopilot.setGuidance(std::make_unique<deorb::guidance::DragProfileGuidance>());
+  auto terminal = std::make_unique<deorb::terminal::TaemTerminal>();
+  deorb::terminal::TaemTerminal *terminalView = terminal.get();
+  autopilot.setTerminal(std::move(terminal));
+
+  if (!autopilot.engage(model.state())) {
+    std::fprintf(stderr, "autopilot refused to engage: %s\n", autopilot.status().c_str());
     return 2;
   }
-  deorb::nav::NavSolution solution = deorb::nav::solve(model.state(), target, planet);
-  guidance.reset(model.state(), solution);
+
+  if (!opt.quiet) {
+    const deorb::terminal::DerivedGeometry &geom = terminalView->geometry();
+    std::printf("terminal geometry derived from the vehicle\n");
+    std::printf("  outer glide slope : %6.2f deg\n", geom.outerGlideSlope / kDeg);
+    std::printf("  inner glide slope : %6.2f deg\n", geom.innerGlideSlope / kDeg);
+    std::printf("  alignment radius  : %6.0f m\n", geom.hacRadius);
+    std::printf("  flare altitude    : %6.0f m\n", geom.flareAltitude);
+    std::printf("  range consumed    : %6.1f km   (profile says %.1f km)\n\n",
+                geom.consumedRange / 1000.0);
+  }
 
   std::FILE *csv = nullptr;
   if (!opt.csvPath.empty()) {
     csv = std::fopen(opt.csvPath.c_str(), "w");
     if (csv) {
       std::fprintf(csv,
-                   "t,altitude,speed,mach,fpa_deg,drag,drag_ref,drag_error,"
-                   "bank_deg,aoa_deg,range_km,cross_km,az_err_deg,dynp,load_g,"
-                   "profile_scale,phase\n");
+                   "t,altitude,speed,mach,fpa_deg,drag,bank_deg,aoa_deg,speedbrake,"
+                   "range_km,cross_km,az_err_deg,dynp,load_g,phase,leg\n");
     }
   }
 
   Score score;
   double previousBank = 0.0;
+  double previousAltitude = model.state().altitude;
   int previousSign = 0;
   double errorSquaredSum = 0.0;
   int closedLoopSamples = 0;
 
-  const double terminalSpeed = vehicle.guidance.taemVelocity;
   const double gSurface = planet.mu / (planet.meanRadius * planet.meanRadius);
-
-  // Cap the run so a guidance that never converges cannot spin forever.
-  const int maxSteps = static_cast<int>(4000.0 / opt.dt);
+  const int maxSteps = static_cast<int>(6000.0 / opt.dt);
 
   for (int step = 0; step < maxSteps; ++step) {
     const deorb::VehicleState &state = model.state();
     solution = deorb::nav::solve(state, target, planet);
 
-    if (state.altitude <= target.elevation) break;
-    if (state.speed <= terminalSpeed) {
-      score.reachedTerminal = true;
+    const double heightAboveRunway = state.altitude - target.elevation;
+    if (heightAboveRunway <= 0.0) {
+      score.touchedDown = true;
+      score.touchdownSpeed = state.speed;
+      score.touchdownSinkRate = -state.speed * std::sin(state.fpa);
+      const double bearing =
+          deorb::nav::greatCircleBearing(state.lat, state.lon, target.lat, target.lon);
+      const double fromThreshold =
+          deorb::nav::wrapPi(bearing + 3.14159265358979323846 - target.heading);
+      score.touchdownAlongTrack = solution.rangeToGo * std::cos(fromThreshold);
+      score.touchdownCrossTrack = solution.rangeToGo * std::sin(fromThreshold);
+      score.touchdownHeadingError = deorb::nav::wrapPi(state.heading - target.heading);
       break;
     }
+    if (state.speed <= vehicle.guidance.taemVelocity && !score.reachedTerminal) {
+      score.reachedTerminal = true;
+      score.rangeErrorAtTerminal = solution.rangeToGo - terminalView->consumedRange();
+      score.crossrangeAtTerminal = solution.crossrange;
+    }
 
-    const deorb::Command command = guidance.update(state, solution, target, opt.dt);
-    const deorb::guidance::Diagnostics &diag = guidance.diagnostics();
+    const deorb::Command command = autopilot.update(state, opt.dt);
+    if (!command.valid) break;
 
     const double loadFactor = std::sqrt(state.dragAccel * state.dragAccel +
                                         state.liftAccel * state.liftAccel) / gSurface;
@@ -243,31 +286,34 @@ int main(int argc, char **argv) {
     score.peakDynPressure = std::max(score.peakDynPressure, state.dynPressure);
     score.peakLoadFactor = std::max(score.peakLoadFactor, loadFactor);
 
-    if (diag.reference > 0.0) {
-      score.peakTrackingError = std::max(score.peakTrackingError, std::fabs(diag.error));
-      errorSquaredSum += diag.error * diag.error;
+    const deorb::guidance::IGuidance *g = autopilot.guidanceStrategy();
+    if (g && deorb::isEntryPhase(autopilot.phase()) && g->diagnostics().reference > 0.0) {
+      const double error = g->diagnostics().error;
+      score.peakTrackingError = std::max(score.peakTrackingError, std::fabs(error));
+      errorSquaredSum += error * error;
       ++closedLoopSamples;
+      if (previousSign != 0 && g->diagnostics().bankSign != previousSign) ++score.bankReversals;
+      previousSign = g->diagnostics().bankSign;
     }
-
-    if (previousSign != 0 && diag.bankSign != previousSign) ++score.bankReversals;
-    previousSign = diag.bankSign;
     score.bankTravel += std::fabs(command.bank - previousBank);
     previousBank = command.bank;
 
     if (csv) {
       std::fprintf(csv,
-                   "%.2f,%.1f,%.2f,%.3f,%.3f,%.4f,%.4f,%.4f,%.2f,%.2f,%.2f,%.2f,"
-                   "%.2f,%.1f,%.3f,%.3f,%s\n",
-                   state.time, state.altitude, state.speed, state.mach, state.fpa / kDeg,
-                   state.dragAccel, diag.reference, diag.error, command.bank / kDeg,
-                   command.aoa / kDeg, solution.rangeToGo / 1000.0,
+                   "%.2f,%.1f,%.2f,%.3f,%.3f,%.4f,%.2f,%.2f,%.3f,%.2f,%.2f,%.2f,"
+                   "%.1f,%.3f,%s,%s\n",
+                   state.time, heightAboveRunway, state.speed, state.mach, state.fpa / kDeg,
+                   state.dragAccel, command.bank / kDeg, command.aoa / kDeg,
+                   command.speedbrake, solution.rangeToGo / 1000.0,
                    solution.crossrange / 1000.0, solution.azimuthError / kDeg,
-                   state.dynPressure, loadFactor,
-                   guidance.referenceProfile().scale(), deorb::phaseName(guidance.phase()));
+                   state.dynPressure, loadFactor, deorb::phaseName(autopilot.phase()),
+                   deorb::terminal::TaemTerminal::legName(terminalView->leg()));
     }
 
+    previousAltitude = state.altitude;
     model.step(command, opt.dt);
   }
+  (void)previousAltitude;
 
   if (csv) std::fclose(csv);
 
@@ -275,7 +321,7 @@ int main(int argc, char **argv) {
   score.flightTime = final.time;
   score.finalSpeed = final.speed;
   score.finalAltitude = final.altitude;
-  score.rangeErrorAtTerminal = solution.rangeToGo - vehicle.guidance.taemRange;
+  score.rangeErrorAtTerminal = solution.rangeToGo - terminalView->consumedRange();
   score.crossrangeAtTerminal = solution.crossrange;
   score.rmsTrackingError =
       closedLoopSamples > 0 ? std::sqrt(errorSquaredSum / closedLoopSamples) : 0.0;
@@ -288,7 +334,7 @@ int main(int argc, char **argv) {
                 score.rangeErrorAtTerminal / 1000.0, score.crossrangeAtTerminal / 1000.0,
                 score.peakDrag, score.peakLoadFactor, score.peakDynPressure,
                 score.rmsTrackingError, score.bankReversals, score.bankTravel / kDeg);
-    return score.reachedTerminal ? 0 : 1;
+    return score.touchedDown ? 0 : 1;
   }
 
   std::printf("entry from %.0f m/s at %.0f km, %.0f km to run, %.0f km crossrange\n",
@@ -310,6 +356,18 @@ int main(int argc, char **argv) {
   std::printf("  bank reversals             : %8d\n", score.bankReversals);
   std::printf("  total bank travel          : %8.0f deg   <- control activity\n",
               score.bankTravel / kDeg);
+  std::printf("\n  touchdown                  : %s\n",
+              score.touchedDown ? "yes" : "NO");
+  if (score.touchedDown) {
+    std::printf("    along the runway         : %8.0f m from the threshold\n",
+                score.touchdownAlongTrack);
+    std::printf("    off the centreline       : %8.0f m\n", score.touchdownCrossTrack);
+    std::printf("    speed                    : %8.1f m/s  (target %.0f)\n",
+                score.touchdownSpeed, vehicle.touchdownSpeed);
+    std::printf("    sink rate                : %8.1f m/s\n", score.touchdownSinkRate);
+    std::printf("    heading error            : %8.1f deg\n",
+                score.touchdownHeadingError / kDeg);
+  }
 
-  return score.reachedTerminal ? 0 : 1;
+  return score.touchedDown ? 0 : 1;
 }

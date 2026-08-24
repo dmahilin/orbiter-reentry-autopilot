@@ -116,6 +116,38 @@ double AeroTable::sample(const std::vector<double> &values, double mach, double 
 double AeroTable::lift(double mach, double aoa) const { return sample(cl_, mach, aoa); }
 double AeroTable::drag(double mach, double aoa) const { return sample(cd_, mach, aoa); }
 
+double AeroTable::aoaForLift(double mach, double cl) const {
+  if (empty()) return 0.0;
+
+  // Find the peak of the lift curve at this Mach and search below it only. Past
+  // the peak a given lift coefficient has two solutions, and the high-alpha one
+  // is the wrong side of the stall.
+  std::size_t peak = 0;
+  double peakLift = lift(mach, aoa_[0]);
+  for (std::size_t i = 1; i < aoa_.size(); ++i) {
+    const double value = lift(mach, aoa_[i]);
+    if (value > peakLift) {
+      peakLift = value;
+      peak = i;
+    }
+  }
+
+  if (cl >= peakLift) return aoa_[peak];
+  if (cl <= lift(mach, aoa_.front())) return aoa_.front();
+
+  for (std::size_t i = 1; i <= peak; ++i) {
+    const double low = lift(mach, aoa_[i - 1]);
+    const double high = lift(mach, aoa_[i]);
+    if (cl <= high) {
+      const double span = high - low;
+      if (span <= 0.0) return aoa_[i];
+      const double f = (cl - low) / span;
+      return aoa_[i - 1] + f * (aoa_[i] - aoa_[i - 1]);
+    }
+  }
+  return aoa_[peak];
+}
+
 double AeroTable::liftToDrag(double mach, double aoa) const {
   const double cd = drag(mach, aoa);
   if (cd <= 0.0) return 0.0;
@@ -151,10 +183,6 @@ bool VehicleProfile::validate(std::vector<std::string> &missing) const {
   requireFinite("gear_drag_area", gearDragArea, missing);
   requireFinite("approach_speed", approachSpeed, missing);
   requireFinite("touchdown_speed", touchdownSpeed, missing);
-  requireFinite("outer_glide_slope_deg", outerGlideSlope, missing);
-  requireFinite("inner_glide_slope_deg", innerGlideSlope, missing);
-  requireFinite("flare_altitude", flareAltitude, missing);
-  requireFinite("hac_radius", hacRadius, missing);
   requireFinite("gear_down_altitude", gearDownAltitude, missing);
   if (aero.empty()) missing.emplace_back("[aero]");
   guidance.validate(missing);
@@ -181,10 +209,6 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
   profile.gearDragArea = nan;
   profile.approachSpeed = nan;
   profile.touchdownSpeed = nan;
-  profile.outerGlideSlope = nan;
-  profile.innerGlideSlope = nan;
-  profile.flareAltitude = nan;
-  profile.hacRadius = nan;
   profile.gearDownAltitude = nan;
 
   // The guidance gains get the same treatment: no key, no flight.
@@ -192,7 +216,6 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
   g.preentryDragThreshold = nan;
   g.profileAggressiveness = nan;
   g.taemVelocity = nan;
-  g.taemRange = nan;
   g.dragGain = nan;
   g.altRateGain = nan;
   g.azimuthDeadbandHigh = nan;
@@ -285,7 +308,6 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
       if (key == "preentry_drag_threshold") g.preentryDragThreshold = v;
       else if (key == "profile_aggressiveness") g.profileAggressiveness = v;
       else if (key == "taem_velocity") g.taemVelocity = v;
-      else if (key == "taem_range") g.taemRange = v;
       else if (key == "drag_gain") g.dragGain = v;
       else if (key == "altrate_gain") g.altRateGain = v;
       else if (key == "azimuth_deadband_high_deg") g.azimuthDeadbandHigh = v * kDegToRad;
@@ -321,10 +343,6 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
     else if (key == "gear_drag_area") profile.gearDragArea = v;
     else if (key == "approach_speed") profile.approachSpeed = v;
     else if (key == "touchdown_speed") profile.touchdownSpeed = v;
-    else if (key == "outer_glide_slope_deg") profile.outerGlideSlope = v * kDegToRad;
-    else if (key == "inner_glide_slope_deg") profile.innerGlideSlope = v * kDegToRad;
-    else if (key == "flare_altitude") profile.flareAltitude = v;
-    else if (key == "hac_radius") profile.hacRadius = v;
     else if (key == "gear_down_altitude") profile.gearDownAltitude = v;
     else {
       error = "line " + std::to_string(lineNo) + ": unknown key '" + key + "'";

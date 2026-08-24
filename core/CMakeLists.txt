@@ -16,6 +16,7 @@ add_library(deorb_core STATIC
   include/deorb/core/nav/Kepler.h
   include/deorb/core/nav/Nav.h
   include/deorb/core/terminal/ITerminal.h
+  include/deorb/core/terminal/TaemTerminal.h
   src/Autopilot.cpp
   src/GuidanceParams.cpp
   src/Phase.cpp
@@ -23,6 +24,7 @@ add_library(deorb_core STATIC
   src/guidance/DragProfile.cpp
   src/guidance/DragProfileGuidance.cpp
   src/nav/Kepler.cpp
+  src/terminal/TaemTerminal.cpp
   src/nav/Nav.cpp
 )
 

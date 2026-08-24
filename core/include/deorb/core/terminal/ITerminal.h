@@ -45,6 +45,13 @@ class ITerminal {
   virtual Command update(const VehicleState &state, const nav::NavSolution &navSolution,
                          const Target &target, double dt) = 0;
 
+  // Ground range this phase consumes between the terminal interface and
+  // touchdown. The entry range control has to leave exactly this much unflown,
+  // so it is asked for rather than written down: a number in the profile would
+  // be one more invented constant, and a wrong one puts the entry long or short
+  // by the difference.
+  virtual double consumedRange() const = 0;
+
   // True at wheel stop.
   virtual bool finished(const VehicleState &state) const = 0;
 

@@ -38,17 +38,12 @@ speedbrake_drag_area = 4.0
 gear_drag_area = 0.8
 approach_speed = 150.0
 touchdown_speed = 100.0
-outer_glide_slope_deg = 20.0
-inner_glide_slope_deg = 3.0
-flare_altitude = 500.0
-hac_radius = 6000.0
 gear_down_altitude = 300.0
 
 [guidance]
 preentry_drag_threshold = 0.5
 profile_aggressiveness = 0.2
 taem_velocity = 700.0
-taem_range = 60000.0
 drag_gain = 0.01
 altrate_gain = 0.0005
 azimuth_deadband_high_deg = 15.0
@@ -81,7 +76,6 @@ TEST(ProfileParsesEveryKey) {
   CHECK_NEAR(profile.referenceArea, 100.0, 1e-12);
   CHECK_NEAR(profile.maxWingLoad, 15000.0, 1e-12);
   CHECK_NEAR(profile.speedbrakeDragArea, 4.0, 1e-12);
-  CHECK_NEAR(profile.hacRadius, 6000.0, 1e-12);
 
   // Angles are stored in radians regardless of the degree suffix in the file.
   CHECK_NEAR(profile.entryAoa, 40.0 * kDeg, 1e-12);
@@ -209,7 +203,7 @@ TEST(EmptyProfileNamesEveryMissingKey) {
 
   std::vector<std::string> missing;
   CHECK(!profile.validate(missing));
-  CHECK(missing.size() >= 32);
+  CHECK(missing.size() >= 27);
   CHECK(missing.front() == "name");
 }
 

@@ -119,7 +119,7 @@ Command DragProfileGuidance::update(const VehicleState &state,
   // Range control. The terminal phase consumes ground range of its own between
   // the terminal interface and touchdown, so the entry aims to arrive with that
   // much still to fly rather than with none.
-  const double entryRangeToGo = navSolution.rangeToGo - params_.taemRange;
+  const double entryRangeToGo = navSolution.rangeToGo - terminalRange_;
   bool clamped = false;
   const double wantedScale = reference_.scaleForRange(entryRangeToGo, speed, radius, clamped);
   const double scaleStep = params_.profileScaleRate * std::max(dt, 0.0);

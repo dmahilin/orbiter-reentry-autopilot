@@ -45,6 +45,10 @@ class IGuidance {
   // Called once when the strategy takes control.
   virtual void reset(const VehicleState &state, const nav::NavSolution &navSolution) = 0;
 
+  // Told by the autopilot what the terminal phase will consume, so range
+  // control can aim to arrive with that much still to fly.
+  virtual void setTerminalRange(double range) = 0;
+
   virtual Phase phase() const = 0;
 
   virtual Command update(const VehicleState &state, const nav::NavSolution &navSolution,
