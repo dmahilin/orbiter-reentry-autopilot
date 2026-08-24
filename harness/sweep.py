@@ -15,10 +15,11 @@ are meant to be argued with:
                     unit.
   crossrange        same idea, and the lateral loop has less authority late, so
                     it is weighted the same as downrange.
-  peak load factor  anything under 3 g is free; above that it is charged
-                    steeply. DeltaGlider's structural limit is far higher, but
-                    a 5 g entry is not a comfortable ride and usually means the
-                    profile was being chased rather than followed.
+  peak load factor  a hard requirement, not a preference. 3 g is the ceiling
+                    and exceeding it is charged so steeply that no amount of
+                    accuracy buys it back. DeltaGlider's structural limit is far
+                    higher, but this is about how hard the vehicle is flown, not
+                    about what it survives.
   tracking error    a profile that is not tracked is not a profile.
   control activity  total bank travel. Without this term the optimiser returns
                     perfect accuracy and continuous bank chatter, which costs
@@ -36,13 +37,15 @@ import sys
 # Dispersion grid. Ranges bracket what the deorbit burn will realistically
 # deliver; mass covers a light and a heavy vehicle; the flight path angle spread
 # is what a burn execution error produces.
-RANGES_KM = [3800, 4200, 4600]
+# Centred on the entry geometry Orbiter's own DeltaGlider deorbit checklist
+# describes: 100 km altitude about 4000 km from the target.
+RANGES_KM = [3600, 4000, 4400]
 CROSS_KM = [-400, 0, 400]
 FPA_DEG = [-1.0, -1.4]
 MASS_KG = [13000, 17000]
 
 ENTRY_SPEED = 7300.0
-ENTRY_ALT = 120000.0
+ENTRY_ALT = 100000.0
 
 
 def run(exe, profile, aoa, bank, drag_gain, altrate_gain, rng, cross, fpa, mass):
@@ -79,7 +82,7 @@ def cost(r):
     return 1e6
   return (abs(r["miss"]) / 10.0
           + abs(r["cross"]) / 10.0
-          + max(0.0, r["peak_g"] - 3.0) * 5.0
+          + max(0.0, r["peak_g"] - 3.0) * 200.0
           + r["rms"] / 1.0
           + r["travel"] / 400.0)
 
@@ -119,8 +122,8 @@ def main():
     candidates = itertools.product([48, 50, 52], [78, 80, 82],
                                    [0.2, 0.3, 0.4], [0.001, 0.002, 0.004])
   else:
-    candidates = itertools.product([45, 50], [75, 80, 85],
-                                   [0.1, 0.2, 0.3], [0.002, 0.005])
+    candidates = itertools.product([48, 50, 53], [78, 82, 86],
+                                   [0.1, 0.2, 0.4], [0.002, 0.006])
 
   print("%4s %5s %7s %9s | %8s %8s %6s" %
         ("aoa", "bank", "dragG", "altrateG", "worst", "mean", "fails"))

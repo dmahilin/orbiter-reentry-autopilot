@@ -85,16 +85,23 @@ TEST(DeltaGliderWaveDragPeaksTransonic) {
   CHECK_NEAR(transonic - subsonic, 0.04 * (1.0 + 15.0 / 90.0), 1e-4);
 }
 
-TEST(DeltaGliderApproachSpeedClearsStall) {
+TEST(DeltaGliderLandingSpeedsMatchTheVesselDocumentation) {
   VehicleProfile profile;
   std::string error;
   CHECK(loadShippedProfile(profile, error));
 
-  // Whatever margin the generator used, the approach speed has to sit above the
-  // touchdown speed and both above the CLmax stall speed at the reference mass.
-  const double stall = 48.1;  // derived in the profile header
+  // The touchdown speed is the one Orbiter's own DeltaGlider deorbit checklist
+  // states. Deriving it from the CLmax stall speed instead gives 55 m/s, which
+  // is wrong by a factor of three because the vehicle cannot land at CLmax:
+  // that is 20 degrees of angle of attack and the gear will not allow it.
+  //
+  // The test pins the documented number so that a future well-meaning
+  // derivation cannot quietly replace it again.
+  CHECK_NEAR(profile.touchdownSpeed, 150.0, 0.1);
   CHECK(profile.approachSpeed > profile.touchdownSpeed);
-  CHECK(profile.touchdownSpeed > stall);
+
+  const double stall = 48.1;
+  CHECK(profile.touchdownSpeed > 2.0 * stall);
 }
 
 TEST(DeltaGliderRollAuthorityCoversTheEntryEnvelope) {

@@ -67,6 +67,14 @@ struct VehicleProfile {
   // Structural envelope
   double maxDynPressure = 0.0;  // key: max_dynamic_pressure [Pa]
   double maxWingLoad = 0.0;     // key: max_wing_load [N/m^2]
+
+  // Design limit on total aerodynamic acceleration, in surface gravities.
+  // This is not the structural limit above it: it is how hard the vehicle is
+  // allowed to be flown, and it binds long before anything breaks. It matters
+  // most late in the entry, where the angle of attack has bled off,
+  // lift-to-drag is high, and every unit of commanded drag drags several
+  // units of lift along with it.
+  double maxLoadFactor = 0.0;   // key: max_load_factor [g]
   double maxBankAngle = 0.0;    // key: max_bank_deg
   double maxBankRate = 0.0;     // key: max_bank_rate_dps
 

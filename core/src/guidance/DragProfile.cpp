@@ -45,6 +45,45 @@ double DragProfile::liftToDragAt(double speed) const {
   return vehicle_.aero.liftToDrag(speed / sound, vehicle_.entryAoa);
 }
 
+void DragProfile::setFlightCondition(double mass, double aoa) {
+  mass_ = mass;
+  aoa_ = aoa;
+}
+
+double DragProfile::dragCeiling(double speed) const {
+  if (mass_ <= 0.0) return 1e30;
+
+  const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0;
+  const double mach = std::max(speed, kMinSpeed) / sound;
+  const double g0 = planet_.meanRadius > 0.0
+                        ? planet_.mu / (planet_.meanRadius * planet_.meanRadius)
+                        : 9.81;
+
+  double ceiling = 1e30;
+
+  // Load factor. Bank only rotates the lift vector, so lift is (L/D) times
+  // drag whatever the bank angle is, the total aerodynamic acceleration is
+  // D sqrt(1 + (L/D)^2), and the drag that reaches the limit follows.
+  //
+  // This is what binds late in the entry. At Mach 2 the angle of attack has
+  // bled off to the terminal value, lift-to-drag is around 4.5, and a drag
+  // demand of 1.4 g arrives with 4.3 g of lift attached to it.
+  if (vehicle_.maxLoadFactor > 0.0) {
+    const double ld = vehicle_.aero.liftToDrag(mach, aoa_);
+    const double perDrag = std::sqrt(1.0 + ld * ld);
+    if (perDrag > 0.0) ceiling = vehicle_.maxLoadFactor * g0 / perDrag;
+  }
+
+  // Dynamic pressure, from D = q S Cd / m.
+  if (vehicle_.maxDynPressure > 0.0 && vehicle_.referenceArea > 0.0) {
+    const double cd = vehicle_.aero.drag(mach, aoa_);
+    const double atLimit = vehicle_.maxDynPressure * vehicle_.referenceArea * cd / mass_;
+    ceiling = std::min(ceiling, atLimit);
+  }
+
+  return ceiling;
+}
+
 void DragProfile::setScale(double scale) {
   if (!std::isfinite(scale)) return;
   scale_ = std::clamp(scale, params_.minProfileScale, params_.maxProfileScale);
@@ -100,7 +139,11 @@ double DragProfile::unscaledDrag(double speed, double radius) const {
 }
 
 double DragProfile::drag(double speed, double radius) const {
-  return scale_ * unscaledDrag(speed, radius);
+  // The ceiling is applied here rather than in the controller so that range
+  // prediction and the footprint see the same reference the vehicle will
+  // actually be asked to fly. A footprint computed from an unreachable
+  // reference promises range the vehicle cannot deliver.
+  return std::min(scale_ * unscaledDrag(speed, radius), dragCeiling(speed));
 }
 
 double DragProfile::dragSlope(double speed, double radius) const {

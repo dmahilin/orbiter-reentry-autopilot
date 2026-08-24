@@ -66,6 +66,8 @@ struct Options {
   double altRateGain = std::numeric_limits<double>::quiet_NaN();
   double constantDrag = std::numeric_limits<double>::quiet_NaN();
   double scaleRate = std::numeric_limits<double>::quiet_NaN();
+  double deadbandLowDeg = std::numeric_limits<double>::quiet_NaN();
+  double deadbandHighDeg = std::numeric_limits<double>::quiet_NaN();
   bool quiet = false;
 };
 
@@ -89,6 +91,8 @@ bool parseOptions(int argc, char **argv, Options &out) {
     else if (key == "--altrategain") out.altRateGain = value;
     else if (key == "--constdrag") out.constantDrag = value;
     else if (key == "--scalerate") out.scaleRate = value;
+    else if (key == "--deadbandlow") out.deadbandLowDeg = value;
+    else if (key == "--deadbandhigh") out.deadbandHighDeg = value;
     else if (key == "--quiet") out.quiet = value != 0.0;
     else {
       std::fprintf(stderr, "unknown option %s\n", key.c_str());
@@ -146,6 +150,10 @@ int main(int argc, char **argv) {
   if (std::isfinite(opt.altRateGain)) vehicle.guidance.altRateGain = opt.altRateGain;
   if (std::isfinite(opt.constantDrag)) vehicle.guidance.constantDragLevel = opt.constantDrag;
   if (std::isfinite(opt.scaleRate)) vehicle.guidance.profileScaleRate = opt.scaleRate;
+  if (std::isfinite(opt.deadbandLowDeg))
+    vehicle.guidance.azimuthDeadbandLow = opt.deadbandLowDeg * kDeg;
+  if (std::isfinite(opt.deadbandHighDeg))
+    vehicle.guidance.azimuthDeadbandHigh = opt.deadbandHighDeg * kDeg;
 
   const deorb::PlanetModel planet = earth();
 

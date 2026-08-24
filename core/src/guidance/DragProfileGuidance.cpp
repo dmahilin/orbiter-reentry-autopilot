@@ -112,6 +112,10 @@ Command DragProfileGuidance::update(const VehicleState &state,
   const double radius = state.radius;
   const double speed = std::max(state.speed, 1.0);
 
+  // The reference has to know the mass and the attitude being flown before it
+  // can apply the load factor and dynamic pressure ceilings.
+  reference_.setFlightCondition(state.mass, command.aoa);
+
   // Range control. The terminal phase consumes ground range of its own between
   // the terminal interface and touchdown, so the entry aims to arrive with that
   // much still to fly rather than with none.

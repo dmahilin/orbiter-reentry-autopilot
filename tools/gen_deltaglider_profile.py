@@ -110,10 +110,11 @@ GUIDANCE = [
     ("taem_range", 60000.0,
      "Ground range the terminal phase eats between the terminal interface "
      "and touchdown. Range control leaves this much unflown [m]."),
-    ("drag_gain", 0.20,
+    ("drag_gain", 0.40,
      "Vertical L/D added per unit drag error [s^2/m]. TUNED in 3-DOF against a "
-     "36 case dispersion grid, not yet flown in Orbiter."),
-    ("altrate_gain", 0.004,
+     "36 case dispersion grid with the load factor as a hard ceiling, not yet "
+     "flown in Orbiter."),
+    ("altrate_gain", 0.006,
      "Vertical L/D removed per unit altitude rate error [s/m]. Note the sign: "
      "climbing above the reference calls for less vertical lift, not more. "
      "TUNED in 3-DOF."),
@@ -134,6 +135,20 @@ GUIDANCE = [
 
 # Reference landing mass used only to turn the stall speed into an approach
 # speed. Empty mass plus a residual propellant load.
+# DOCUMENTED. Orbiter's own DeltaGlider deorbit checklist, in
+# Html/Scenarios/Default/Checklists/Checklist3.chm.
+TOUCHDOWN_SPEED = 150.0  # [m/s]
+
+# The same checklist: "You should reach 100km altitude about 4000km from the
+# target". That is the entry interface the harness flies from, and the 3-DOF
+# sweep independently landed on the same geometry.
+DOCUMENTED_ENTRY_ALTITUDE = 100000.0  # [m]
+DOCUMENTED_ENTRY_RANGE = 4000000.0    # [m]
+
+# Perigee radius the checklist targets for the deorbit burn, which is the
+# aim point the burn solver has to reproduce.
+DOCUMENTED_DEORBIT_PERIGEE = 5.6e6  # [m]
+
 REFERENCE_LANDING_MASS = 13000.0
 SEA_LEVEL_DENSITY = 1.225  # Earth, Orbiter's own atmosphere model at h = 0
 
@@ -234,6 +249,11 @@ def main():
   print("max_dynamic_pressure = %.0f" % MAX_DYN_PRESSURE)
   print("# SOURCE  DeltaGlider.h:134, WINGLOAD_MAX, the vessel's own damage limit.")
   print("max_wing_load = %.0f" % MAX_WING_LOAD)
+  print("# CANDIDATE  Design limit on total aerodynamic acceleration, far below")
+  print("#            the structural one: the wing load limit alone allows about")
+  print("#            8 g at entry mass. This is a comfort and margin choice and")
+  print("#            it binds late in the entry, where lift-to-drag is high.")
+  print("max_load_factor = 2.5")
   print()
   print("# SOURCE  DeltaGlider.cpp:1069 and 1065, CreateVariableDragElement")
   print("#         scale factors, which have units of area.")
@@ -250,7 +270,7 @@ def main():
         % (lambda c: c[0] / c[1])(coefficients(20.0, 50.0)))
   print("#       the grid is five times better than at 45 deg.")
   print("entry_aoa_deg = 50.0")
-  print("entry_aoa_end_mach = 3.0")
+  print("entry_aoa_end_mach = 8.0")
   print("taem_aoa_deg = 10.0")
   print()
   print("# SOURCE  DeltaGlider.cpp:1023-1028 bank thruster group, 2 x 2500 N at")
@@ -264,21 +284,27 @@ def main():
   print("#          torque. Below it roll is an RCS job, above it an aileron one.")
   print("effector_handover_dynp = %.0f" % (RCS_ROLL_TORQUE / AILERON_ROLL_TORQUE_PER_PA))
   print()
-  print("# TUNED in 3-DOF. Authority is not the constraint: the measured roll")
-  print("#       acceleration reaches 5 deg/s in well under a second everywhere")
-  print("#       in the entry envelope. 70 deg was too tight to hold the early")
-  print("#       reference, which needs a vertical L/D near 0.2 while the")
-  print("#       vehicle has far more lift than that available.")
-  print("max_bank_deg = 82.0")
+  print("# DOCUMENTED  Orbiter ships a DeltaGlider deorbit checklist, Html/")
+  print("#             Scenarios/Default/Checklists/Checklist3.chm, which says")
+  print("#             outright: \"Due to the relatively high lift/drag ratio of")
+  print("#             the glider you need very steep bank angles (90 deg)\".")
+  print("#             The 3-DOF sweep had arrived at 82 to 86 deg on its own,")
+  print("#             and 90 scores better still.")
+  print("max_bank_deg = 90.0")
   print("max_bank_rate_dps = 5.0")
   print()
-  print("# DERIVED  Stall speed at CLmax = %.1f, reference landing mass %.0f kg" %
-        (max(VLIFT_CL), REFERENCE_LANDING_MASS))
-  print("#          and sea level density %.3f kg/m3 is %.1f m/s. Approach uses" %
-        (SEA_LEVEL_DENSITY, vs))
-  print("#          the conventional 1.3 stall margin, touchdown 1.15.")
-  print("approach_speed = %.1f" % (1.30 * vs))
-  print("touchdown_speed = %.1f" % (1.15 * vs))
+  print("# DOCUMENTED  The deorbit checklist states \"Touchdown speed is 150")
+  print("#             m/s\". Deriving it instead from the stall speed gives")
+  print("#             %.0f m/s, which is wrong by a factor of three: the" % (1.15 * vs))
+  print("#             stall calculation assumes the vehicle lands at CLmax,")
+  print("#             at %.0f deg of angle of attack, which it cannot do on" %
+        VLIFT_AOA_DEG[VLIFT_CL.index(max(VLIFT_CL))])
+  print("#             its gear. DeltaGlider lands fast and nearly flat.")
+  print("touchdown_speed = %.1f" % TOUCHDOWN_SPEED)
+  print("# DERIVED  Approach speed, 20 per cent above the documented touchdown")
+  print("#          speed. The margin is a choice; the speed it is measured")
+  print("#          from is not.")
+  print("approach_speed = %.1f" % (1.20 * TOUCHDOWN_SPEED))
   print()
   print("# CANDIDATE  Terminal area geometry. None of this has been flown.")
   print("outer_glide_slope_deg = 18.0")

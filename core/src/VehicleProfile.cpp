@@ -140,6 +140,7 @@ bool VehicleProfile::validate(std::vector<std::string> &missing) const {
   requireFinite("taem_aoa_deg", taemAoa, missing);
   requireFinite("max_dynamic_pressure", maxDynPressure, missing);
   requireFinite("max_wing_load", maxWingLoad, missing);
+  requireFinite("max_load_factor", maxLoadFactor, missing);
   requireFinite("max_bank_deg", maxBankAngle, missing);
   requireFinite("max_bank_rate_dps", maxBankRate, missing);
   requireFinite("rcs_roll_torque", rcsRollTorque, missing);
@@ -169,6 +170,7 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
   profile.taemAoa = nan;
   profile.maxDynPressure = nan;
   profile.maxWingLoad = nan;
+  profile.maxLoadFactor = nan;
   profile.maxBankAngle = nan;
   profile.maxBankRate = nan;
   profile.rcsRollTorque = nan;
@@ -330,6 +332,7 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
     else if (key == "taem_aoa_deg") profile.taemAoa = v * kDegToRad;
     else if (key == "max_dynamic_pressure") profile.maxDynPressure = v;
     else if (key == "max_wing_load") profile.maxWingLoad = v;
+    else if (key == "max_load_factor") profile.maxLoadFactor = v;
     else if (key == "max_bank_deg") profile.maxBankAngle = v * kDegToRad;
     else if (key == "max_bank_rate_dps") profile.maxBankRate = v * kDegToRad;
     else if (key == "rcs_roll_torque") profile.rcsRollTorque = v;

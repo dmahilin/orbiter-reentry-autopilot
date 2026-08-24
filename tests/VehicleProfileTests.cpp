@@ -27,6 +27,7 @@ entry_aoa_end_mach = 10.0
 taem_aoa_deg = 10.0
 max_dynamic_pressure = 20000.0
 max_wing_load = 15000.0
+max_load_factor = 2.5
 max_bank_deg = 70.0
 max_bank_rate_dps = 5.0
 rcs_roll_torque = 30000.0
@@ -219,7 +220,7 @@ TEST(EmptyProfileNamesEveryMissingKey) {
 
   std::vector<std::string> missing;
   CHECK(!profile.validate(missing));
-  CHECK(missing.size() >= 43);
+  CHECK(missing.size() >= 44);
   CHECK(missing.front() == "name");
 }
 

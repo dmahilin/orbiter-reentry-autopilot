@@ -53,6 +53,16 @@ class DragProfile {
   void setScale(double scale);
   double scale() const { return scale_; }
 
+  // Vehicle mass and the angle of attack being flown. Both are needed to turn
+  // the load factor and dynamic pressure limits into a ceiling on reference
+  // drag, so the reference never asks for more than the vehicle may give.
+  // Until this is set, drag() returns the unlimited reference.
+  void setFlightCondition(double mass, double aoa);
+
+  // The drag ceiling at this speed, from the load factor and dynamic
+  // pressure limits. Very large when no flight condition has been set.
+  double dragCeiling(double speed) const;
+
   // Which phase the reference is in at this velocity. Preentry is not a
   // reference-profile phase and is decided by measured drag, not velocity.
   Phase phaseForVelocity(double speed) const;
@@ -104,6 +114,8 @@ class DragProfile {
   PlanetModel planet_;
   VehicleProfile vehicle_;
   double scale_ = 1.0;
+  double mass_ = 0.0;
+  double aoa_ = 0.0;
 };
 
 }  // namespace guidance
