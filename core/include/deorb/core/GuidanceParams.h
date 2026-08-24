@@ -23,24 +23,17 @@ struct GuidanceParams {
   // to steer with and the vehicle simply holds attitude.
   double preentryDragThreshold = 0.0;  // key: preentry_drag_threshold [m/s^2]
 
-  // Temperature control segment: reference drag quadratic in velocity, in two
-  // segments meeting at the breakpoint. For a vehicle with no thermal model the
-  // binding constraint is dynamic pressure and wing load rather than heat rate,
-  // but the segment shape and the controller are the same.
-  double tempC0 = 0.0;  // key: temp_c0, drag at zero velocity [m/s^2]
-  double tempC1 = 0.0;  // key: temp_c1 [1/s]
-  double tempC2 = 0.0;  // key: temp_c2 [1/m]
-  double tempBreakVelocity = 0.0;  // key: temp_break_velocity [m/s]
-  double tempD0 = 0.0;             // key: temp_d0, second segment [m/s^2]
-  double tempD1 = 0.0;             // key: temp_d1 [1/s]
-  double tempD2 = 0.0;             // key: temp_d2 [1/m]
-  double tempEndVelocity = 0.0;    // key: temp_end_velocity [m/s]
-
-  // Equilibrium glide: the reference is the drag that holds a constant flight
-  // path angle at this value of (L/D) cos(bank).
-  double equilibriumLdCos = 0.0;   // key: equilibrium_ld_cos
-  double constantDragLevel = 0.0;  // key: constant_drag_level [m/s^2]
-  double transitionVelocity = 0.0; // key: transition_velocity [m/s]
+  // Where the reference sits between the two limits the vehicle sets for
+  // itself: 0 puts it on the equilibrium glide drag, the least it can usefully
+  // fly, and 1 puts it on the load factor and dynamic pressure ceiling, the
+  // most it is allowed. This is the only shape parameter there is.
+  //
+  // It replaced two hand-fitted quadratics and four velocity breakpoints. Those
+  // were chosen by picking a peak deceleration and drawing a curve through it,
+  // which made every range prediction downstream a consequence of that choice
+  // rather than of the vehicle, and left anyone adding a new vehicle with three
+  // numbers to guess.
+  double profileAggressiveness = 0.0;  // key: profile_aggressiveness
 
   // Terminal area energy management interface.
   double taemVelocity = 0.0;  // key: taem_velocity [m/s]

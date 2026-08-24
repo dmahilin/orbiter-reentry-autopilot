@@ -23,10 +23,6 @@ constexpr double kMinSpeed = 1.0;  // [m/s]
 // steps over a whole entry is ample and costs nothing at guidance rates.
 constexpr int kRangeSteps = 200;
 
-double quadratic(double c0, double c1, double c2, double v) {
-  return c0 + c1 * v + c2 * v * v;
-}
-
 }  // namespace
 
 void DragProfile::configure(const GuidanceParams &params, const PlanetModel &planet,
@@ -38,11 +34,13 @@ void DragProfile::configure(const GuidanceParams &params, const PlanetModel &pla
 }
 
 double DragProfile::liftToDragAt(double speed) const {
-  // Entry is flown at the profile's entry attitude, and Mach follows from the
-  // speed of sound the adapter read off the planet. Nothing here is specific to
-  // any particular planet or vehicle.
+  // Follows the attitude actually being flown when one has been set, because
+  // the angle of attack bleeds off during the entry and lift-to-drag moves a
+  // long way with it. Falls back to the entry attitude for queries made before
+  // the vehicle is in the loop, such as footprint reports.
   const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0;
-  return vehicle_.aero.liftToDrag(speed / sound, vehicle_.entryAoa);
+  const double aoa = mass_ > 0.0 ? aoa_ : vehicle_.entryAoa;
+  return vehicle_.aero.liftToDrag(speed / sound, aoa);
 }
 
 void DragProfile::setFlightCondition(double mass, double aoa) {
@@ -90,52 +88,79 @@ void DragProfile::setScale(double scale) {
 }
 
 Phase DragProfile::phaseForVelocity(double speed) const {
-  if (speed > params_.tempEndVelocity) return Phase::TemperatureControl;
-  if (speed > params_.transitionVelocity) {
-    // Equilibrium glide runs until its reference drag rises to the constant
-    // drag level, after which holding constant drag is the tighter constraint.
-    return Phase::EquilibriumGlide;
-  }
-  if (speed > params_.taemVelocity) return Phase::Transition;
-  return Phase::Taem;
+  if (speed <= params_.taemVelocity) return Phase::Taem;
+
+  // The phase names describe which constraint is doing the work, which is what
+  // they meant in the Shuttle design too. Early on the structural ceiling is
+  // far above the equilibrium drag and the profile is free to shape itself
+  // against it. As the vehicle slows the equilibrium drag climbs, until holding
+  // a glide at all uses up the whole allowance.
+  //
+  // With no flight condition set there is no ceiling, so report the first
+  // phase rather than divide by an infinity.
+  const double radius = planet_.meanRadius > 0.0 ? planet_.meanRadius + 60000.0 : 0.0;
+  const double ceiling = dragCeiling(speed);
+  if (ceiling >= 1e29) return Phase::TemperatureControl;
+
+  const double fraction = equilibriumDrag(speed, radius) / ceiling;
+  if (fraction < 0.35) return Phase::TemperatureControl;
+  if (fraction < 0.80) return Phase::EquilibriumGlide;
+  return Phase::Transition;
+}
+
+double DragProfile::equilibriumDrag(double speed, double radius) const {
+  // The drag at which the vehicle, flying wings level at its scheduled
+  // attitude, produces exactly the vertical lift needed to hold a constant
+  // flight path angle.
+  //
+  // Below this the reference is not flyable: holding it would need more lift
+  // than the vehicle has, so it descends faster than planned and the drag rises
+  // past the reference anyway. Above it the vehicle has lift in hand and banks
+  // to throw the excess away, which is what makes bank a range control.
+  //
+  // It rises as the vehicle slows, because the centrifugal relief disappears.
+  // That rise is the shape of an entry profile, and it comes from the vehicle
+  // rather than from a curve drawn through chosen points.
+  const double v = std::max(speed, kMinSpeed);
+  const double g = nav::gravity(planet_, radius);
+  const double centrifugal = radius > 0.0 ? v * v / radius : 0.0;
+  const double net = std::max(g - centrifugal, 0.0);
+
+  const double ld = liftToDragAt(v);
+  if (ld <= 1e-6) return 0.0;
+  return net / ld;
 }
 
 double DragProfile::unscaledDrag(double speed, double radius) const {
+  // The reference lives between two limits the vehicle itself sets: it cannot
+  // usefully fly below the equilibrium drag, and it may not exceed the load
+  // factor and dynamic pressure ceilings. One parameter says where between them
+  // to sit.
+  //
+  // This replaces a pair of hand-fitted quadratics and four velocity
+  // breakpoints. Those numbers were chosen by picking a peak deceleration and
+  // drawing a curve through it, which made every range prediction downstream a
+  // consequence of that choice rather than of the vehicle. Deriving the shape
+  // instead means a new vehicle needs no curve fitting at all.
   const double v = std::max(speed, kMinSpeed);
+  const double floor = equilibriumDrag(v, radius);
+  const double ceiling = dragCeiling(v);
 
-  if (v > params_.tempEndVelocity) {
-    // Two quadratic segments in velocity, meeting at the breakpoint.
-    if (v >= params_.tempBreakVelocity) {
-      return quadratic(params_.tempC0, params_.tempC1, params_.tempC2, v);
-    }
-    return quadratic(params_.tempD0, params_.tempD1, params_.tempD2, v);
-  }
+  // With no flight condition set there is no ceiling to interpolate towards,
+  // and interpolating towards an unbounded one returns an absurd reference
+  // rather than an obviously wrong one. Fall back to the equilibrium drag: it
+  // is the one part of the reference that needs no mass to compute, and it is
+  // the conservative answer.
+  if (ceiling >= 1e29) return floor;
 
-  if (v > params_.transitionVelocity) {
-    // Equilibrium glide: constant flight path angle means the vertical lift
-    // exactly balances gravity less the centrifugal term, so the drag follows
-    // from the lift-to-drag ratio the vehicle is flying at.
-    const double g = nav::gravity(planet_, radius);
-    const double centrifugal = radius > 0.0 ? v * v / radius : 0.0;
-    const double net = g - centrifugal;
-    const double ldCos = params_.equilibriumLdCos;
-    const double equilibrium = ldCos > 0.0 ? std::max(net, 0.0) / ldCos : 0.0;
-    // Constant drag takes over as soon as it is the higher demand.
-    return std::max(equilibrium, params_.constantDragLevel);
-  }
+  // Late in the entry the equilibrium drag climbs past what the load limit
+  // allows. That is not a contradiction: it is the point where the vehicle can
+  // no longer hold a quasi-equilibrium glide within its limits and simply
+  // descends. The ceiling governs from there.
+  if (floor >= ceiling) return ceiling;
 
-  // Transition: linear in energy between the constant drag level and the TAEM
-  // interface. Energy is quadratic in velocity, so in velocity this segment is
-  // a parabola, which is what makes it blend smoothly into the constant drag
-  // segment above it.
-  const double vHigh = params_.transitionVelocity;
-  const double vLow = params_.taemVelocity;
-  if (!(vHigh > vLow)) return params_.constantDragLevel;
-  const double eHigh = vHigh * vHigh;
-  const double eLow = vLow * vLow;
-  const double e = v * v;
-  const double f = (e - eLow) / (eHigh - eLow);
-  return params_.taemDrag + f * (params_.constantDragLevel - params_.taemDrag);
+  const double f = std::clamp(params_.profileAggressiveness, 0.0, 1.0);
+  return floor + f * (ceiling - floor);
 }
 
 double DragProfile::drag(double speed, double radius) const {

@@ -40,7 +40,8 @@ int main(int argc, char **argv) {
   }
 
   const double entrySpeed = argc > 2 ? std::atof(argv[2]) : 7800.0;
-  const double entryAltitude = argc > 3 ? std::atof(argv[3]) : 120000.0;
+  const double entryAltitude = argc > 3 ? std::atof(argv[3]) : 100000.0;
+  const double mass = argc > 4 ? std::atof(argv[4]) : 15470.0;
 
   std::ifstream in(argv[1]);
   if (!in) {
@@ -65,6 +66,9 @@ int main(int argc, char **argv) {
   const deorb::PlanetModel planet = earth();
   deorb::guidance::DragProfile dp;
   dp.configure(vehicle.guidance, planet, vehicle);
+  // Without a flight condition the load factor ceiling cannot be computed and
+  // the reference falls back to the equilibrium drag alone.
+  dp.setFlightCondition(mass, vehicle.entryAoa);
 
   const double radius = planet.meanRadius + entryAltitude;
   const double sound = planet.speedOfSoundSL;

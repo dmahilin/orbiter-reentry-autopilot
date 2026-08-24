@@ -46,19 +46,8 @@ gear_down_altitude = 300.0
 
 [guidance]
 preentry_drag_threshold = 0.5
-temp_c0 = 19.25
-temp_c1 = -0.00045833
-temp_c2 = -2.0833e-07
-temp_break_velocity = 6000.0
-temp_d0 = 12.92857
-temp_d1 = 0.00291667
-temp_d2 = -5.95238e-07
-temp_end_velocity = 4500.0
-equilibrium_ld_cos = 1.2
-constant_drag_level = 14.0
-transition_velocity = 1500.0
+profile_aggressiveness = 0.2
 taem_velocity = 700.0
-taem_drag = 9.0
 taem_range = 60000.0
 drag_gain = 0.01
 altrate_gain = 0.0005
@@ -220,7 +209,7 @@ TEST(EmptyProfileNamesEveryMissingKey) {
 
   std::vector<std::string> missing;
   CHECK(!profile.validate(missing));
-  CHECK(missing.size() >= 44);
+  CHECK(missing.size() >= 32);
   CHECK(missing.front() == "name");
 }
 

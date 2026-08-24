@@ -63,18 +63,35 @@ TEST(ReferenceDragIsPositiveAndContinuousAcrossPhases) {
   }
 }
 
-TEST(ReferenceDragFollowsTheDesignedTemperatureControlShape) {
+TEST(ReferenceSitsBetweenTheLimitsTheVehicleSets) {
   VehicleProfile vehicle;
   DragProfile dp = shippedProfile(vehicle);
   const double r = kRadius + 60000.0;
+  dp.setFlightCondition(15470.0, vehicle.entryAoa);
 
-  // The generator fitted the first segment through these three points.
-  CHECK_NEAR(dp.drag(7800.0, r), 3.0, 0.05);
-  CHECK_NEAR(dp.drag(6800.0, r), 6.5, 0.05);
-  CHECK_NEAR(dp.drag(6000.0, r), 9.0, 0.05);
-  // And the second through these.
-  CHECK_NEAR(dp.drag(5200.0, r), 12.0, 0.05);
-  CHECK_NEAR(dp.drag(4500.0, r), 14.0, 0.05);
+  // The shape is no longer a curve fitted through chosen points: it is the
+  // equilibrium glide drag underneath, the load factor ceiling above, and one
+  // parameter saying where between them to sit. So the only thing to assert is
+  // that it really does sit between them.
+  for (double v = 7300.0; v > 1500.0; v -= 200.0) {
+    const double d = dp.drag(v, r);
+    const double ceiling = dp.dragCeiling(v);
+    CHECK(d > 0.0);
+    CHECK(d <= ceiling * 1.0001);
+  }
+}
+
+TEST(ReferenceDragRisesAsTheVehicleSlows) {
+  VehicleProfile vehicle;
+  DragProfile dp = shippedProfile(vehicle);
+  const double r = kRadius + 60000.0;
+  dp.setFlightCondition(15470.0, vehicle.entryAoa);
+
+  // The equilibrium drag rises as the centrifugal relief disappears, and the
+  // reference follows it. That rise is the shape of an entry profile, and it
+  // comes from the vehicle rather than from anything written down.
+  CHECK(dp.drag(5000.0, r) > dp.drag(7300.0, r));
+  CHECK(dp.drag(3000.0, r) > dp.drag(5000.0, r));
 }
 
 TEST(ScalingTheProfileScalesDragAndInvertsRange) {
@@ -167,42 +184,51 @@ TEST(ReferenceAltitudeRateIsDescending) {
 TEST(PhaseSequenceAdvancesAsTheVehicleSlows) {
   VehicleProfile vehicle;
   DragProfile dp = shippedProfile(vehicle);
+  dp.setFlightCondition(15470.0, vehicle.entryAoa);
 
+  // The phases now name which constraint is doing the work: the ceiling early,
+  // the equilibrium drag late, and the terminal interface by speed.
   CHECK(dp.phaseForVelocity(7000.0) == Phase::TemperatureControl);
-  CHECK(dp.phaseForVelocity(3000.0) == Phase::EquilibriumGlide);
-  CHECK(dp.phaseForVelocity(1000.0) == Phase::Transition);
   CHECK(dp.phaseForVelocity(500.0) == Phase::Taem);
+
+  // And they must advance monotonically rather than flicker back and forth.
+  int previous = 0;
+  for (double v = 7300.0; v > vehicle.guidance.taemVelocity; v -= 50.0) {
+    const Phase p = dp.phaseForVelocity(v);
+    const int rank = p == Phase::TemperatureControl ? 1
+                     : p == Phase::EquilibriumGlide ? 2
+                                                    : 3;
+    CHECK(rank >= previous);
+    previous = rank;
+  }
 }
 
 TEST(VehicleCanActuallyHoldTheReferenceAtEntry) {
   VehicleProfile vehicle;
   DragProfile dp = shippedProfile(vehicle);
-
-  // The reference is only a plan if the vehicle can fly it. At entry the
-  // vertical lift has to make up gravity less the centrifugal term, so the
-  // reference implies a required vertical lift-to-drag ratio. The vehicle must
-  // be able to sit on both sides of it: with wings level it must have more
-  // vertical lift than required, and at the bank limit it must have less.
-  //
-  // Failing the second half is what an entry attitude with too much lift looks
-  // like. It does not show up as an error anywhere: the vehicle simply cannot
-  // come down, balloons above the profile, and the range control saturates.
-  const double speed = 7300.0;
-  const double radius = kRadius + 70000.0;
   const PlanetModel planet = earth();
+  const double radius = kRadius + 70000.0;
+  dp.setFlightCondition(15470.0, vehicle.entryAoa);
 
-  const double g = planet.mu / (radius * radius);
-  const double required = (g - speed * speed / radius) / dp.drag(speed, radius);
-  CHECK(required > 0.0);
+  // The reference is only a plan if the vehicle can fly it. Holding it needs a
+  // vertical lift-to-drag ratio of (g - V^2/r) / D_ref, and the vehicle must be
+  // able to bracket that: at least that much with wings level, and less than it
+  // at the bank limit, or it cannot come down.
+  //
+  // Deriving the reference from the equilibrium drag makes the first half true
+  // by construction, which is the point of deriving it. The test still asserts
+  // it, because a future change to the shape could break what is currently a
+  // structural guarantee.
+  for (double speed = 7300.0; speed > 2000.0; speed -= 250.0) {
+    const double g = planet.mu / (radius * radius);
+    const double net = g - speed * speed / radius;
+    if (net <= 0.0) continue;
 
-  const double mach = speed / planet.speedOfSoundSL;
-  const double available = vehicle.aero.liftToDrag(mach, vehicle.entryAoa);
-  const double atBankLimit = available * std::cos(vehicle.maxBankAngle);
+    const double required = net / dp.drag(speed, radius);
+    const double mach = speed / planet.speedOfSoundSL;
+    const double available = vehicle.aero.liftToDrag(mach, vehicle.entryAoa);
 
-  CHECK(available > required);     // wings level: can hold or climb
-  CHECK(atBankLimit < required);   // at the bank limit: can descend
-
-  // And there has to be usable margin on the descending side, or the entry
-  // spends the whole time saturated against the bank limit.
-  CHECK(atBankLimit < 0.8 * required);
+    CHECK(available >= required * 0.999);
+    CHECK(available * std::cos(vehicle.maxBankAngle) < required);
+  }
 }

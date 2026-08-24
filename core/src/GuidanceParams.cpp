@@ -25,19 +25,8 @@ double GuidanceParams::azimuthDeadband(double speed) const {
 
 bool GuidanceParams::validate(std::vector<std::string> &missing) const {
   requireFinite("preentry_drag_threshold", preentryDragThreshold, missing);
-  requireFinite("temp_c0", tempC0, missing);
-  requireFinite("temp_c1", tempC1, missing);
-  requireFinite("temp_c2", tempC2, missing);
-  requireFinite("temp_break_velocity", tempBreakVelocity, missing);
-  requireFinite("temp_d0", tempD0, missing);
-  requireFinite("temp_d1", tempD1, missing);
-  requireFinite("temp_d2", tempD2, missing);
-  requireFinite("temp_end_velocity", tempEndVelocity, missing);
-  requireFinite("equilibrium_ld_cos", equilibriumLdCos, missing);
-  requireFinite("constant_drag_level", constantDragLevel, missing);
-  requireFinite("transition_velocity", transitionVelocity, missing);
+  requireFinite("profile_aggressiveness", profileAggressiveness, missing);
   requireFinite("taem_velocity", taemVelocity, missing);
-  requireFinite("taem_drag", taemDrag, missing);
   requireFinite("taem_range", taemRange, missing);
   requireFinite("drag_gain", dragGain, missing);
   requireFinite("altrate_gain", altRateGain, missing);
@@ -50,16 +39,9 @@ bool GuidanceParams::validate(std::vector<std::string> &missing) const {
   requireFinite("crossrange_margin", crossrangeMargin, missing);
   requireFinite("profile_scale_rate", profileScaleRate, missing);
 
-  // Ordering the phases wrongly produces a guidance that never advances, and
-  // the symptom is a vehicle that flies a reasonable-looking profile straight
-  // past the runway. Catch it at load time instead.
-  if (std::isfinite(tempEndVelocity) && std::isfinite(transitionVelocity) &&
-      tempEndVelocity <= transitionVelocity) {
-    missing.emplace_back("temp_end_velocity must exceed transition_velocity");
-  }
-  if (std::isfinite(transitionVelocity) && std::isfinite(taemVelocity) &&
-      transitionVelocity <= taemVelocity) {
-    missing.emplace_back("transition_velocity must exceed taem_velocity");
+  if (std::isfinite(profileAggressiveness) &&
+      (profileAggressiveness < 0.0 || profileAggressiveness > 1.0)) {
+    missing.emplace_back("profile_aggressiveness must lie in [0, 1]");
   }
   if (std::isfinite(minProfileScale) && std::isfinite(maxProfileScale) &&
       minProfileScale >= maxProfileScale) {

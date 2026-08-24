@@ -64,7 +64,7 @@ struct Options {
   double maxBankDeg = std::numeric_limits<double>::quiet_NaN();
   double dragGain = std::numeric_limits<double>::quiet_NaN();
   double altRateGain = std::numeric_limits<double>::quiet_NaN();
-  double constantDrag = std::numeric_limits<double>::quiet_NaN();
+  double aggressiveness = std::numeric_limits<double>::quiet_NaN();
   double scaleRate = std::numeric_limits<double>::quiet_NaN();
   double deadbandLowDeg = std::numeric_limits<double>::quiet_NaN();
   double deadbandHighDeg = std::numeric_limits<double>::quiet_NaN();
@@ -89,7 +89,7 @@ bool parseOptions(int argc, char **argv, Options &out) {
     else if (key == "--maxbank") out.maxBankDeg = value;
     else if (key == "--draggain") out.dragGain = value;
     else if (key == "--altrategain") out.altRateGain = value;
-    else if (key == "--constdrag") out.constantDrag = value;
+    else if (key == "--aggr") out.aggressiveness = value;
     else if (key == "--scalerate") out.scaleRate = value;
     else if (key == "--deadbandlow") out.deadbandLowDeg = value;
     else if (key == "--deadbandhigh") out.deadbandHighDeg = value;
@@ -148,7 +148,8 @@ int main(int argc, char **argv) {
   if (std::isfinite(opt.maxBankDeg)) vehicle.maxBankAngle = opt.maxBankDeg * kDeg;
   if (std::isfinite(opt.dragGain)) vehicle.guidance.dragGain = opt.dragGain;
   if (std::isfinite(opt.altRateGain)) vehicle.guidance.altRateGain = opt.altRateGain;
-  if (std::isfinite(opt.constantDrag)) vehicle.guidance.constantDragLevel = opt.constantDrag;
+  if (std::isfinite(opt.aggressiveness))
+    vehicle.guidance.profileAggressiveness = opt.aggressiveness;
   if (std::isfinite(opt.scaleRate)) vehicle.guidance.profileScaleRate = opt.scaleRate;
   if (std::isfinite(opt.deadbandLowDeg))
     vehicle.guidance.azimuthDeadbandLow = opt.deadbandLowDeg * kDeg;

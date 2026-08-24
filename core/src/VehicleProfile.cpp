@@ -190,19 +190,8 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
   // The guidance gains get the same treatment: no key, no flight.
   GuidanceParams &g = profile.guidance;
   g.preentryDragThreshold = nan;
-  g.tempC0 = nan;
-  g.tempC1 = nan;
-  g.tempC2 = nan;
-  g.tempBreakVelocity = nan;
-  g.tempD0 = nan;
-  g.tempD1 = nan;
-  g.tempD2 = nan;
-  g.tempEndVelocity = nan;
-  g.equilibriumLdCos = nan;
-  g.constantDragLevel = nan;
-  g.transitionVelocity = nan;
+  g.profileAggressiveness = nan;
   g.taemVelocity = nan;
-  g.taemDrag = nan;
   g.taemRange = nan;
   g.dragGain = nan;
   g.altRateGain = nan;
@@ -294,19 +283,8 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
     if (section == Section::Guidance) {
       GuidanceParams &g = profile.guidance;
       if (key == "preentry_drag_threshold") g.preentryDragThreshold = v;
-      else if (key == "temp_c0") g.tempC0 = v;
-      else if (key == "temp_c1") g.tempC1 = v;
-      else if (key == "temp_c2") g.tempC2 = v;
-      else if (key == "temp_break_velocity") g.tempBreakVelocity = v;
-      else if (key == "temp_d0") g.tempD0 = v;
-      else if (key == "temp_d1") g.tempD1 = v;
-      else if (key == "temp_d2") g.tempD2 = v;
-      else if (key == "temp_end_velocity") g.tempEndVelocity = v;
-      else if (key == "equilibrium_ld_cos") g.equilibriumLdCos = v;
-      else if (key == "constant_drag_level") g.constantDragLevel = v;
-      else if (key == "transition_velocity") g.transitionVelocity = v;
+      else if (key == "profile_aggressiveness") g.profileAggressiveness = v;
       else if (key == "taem_velocity") g.taemVelocity = v;
-      else if (key == "taem_drag") g.taemDrag = v;
       else if (key == "taem_range") g.taemRange = v;
       else if (key == "drag_gain") g.dragGain = v;
       else if (key == "altrate_gain") g.altRateGain = v;

@@ -80,36 +80,27 @@ AILERON_ROLL_TORQUE_PER_PA = 5.9  # [N m / Pa] at full deflection
 
 # --- Guidance parameters -----------------------------------------------------
 #
-# All CANDIDATE. The reference drag profile shape below was chosen to peak
-# around 14 m/s2, which is 1.4 g and well inside both DeltaGlider damage limits
-# (the wing load limit alone allows about 9 g). The quadratic coefficients are
-# the fit through three chosen reference points rather than anything derived:
+# The reference profile shape is no longer written here. It is derived at run
+# time from the vehicle itself: the equilibrium glide drag underneath, the load
+# factor and dynamic pressure ceilings above, and one parameter saying where
+# between them to sit.
 #
-#   segment 1, V >= 6000 m/s:  3.0 m/s2 at 7800, 6.5 at 6800, 9.0 at 6000
-#   segment 2, V <  6000 m/s:  9.0 m/s2 at 6000, 12.0 at 5200, 14.0 at 4500
-#
-# Nothing here has been flown. The 3-DOF model and then the harness decide
-# whether this profile is reachable and whether it lands anywhere useful.
+# The previous version fitted two quadratics through six points chosen so the
+# profile would peak at 1.4 g. That made every range prediction a consequence of
+# a curve drawn by hand, and left anyone adding a vehicle with six numbers to
+# invent. Deriving the shape removes both problems at once.
 GUIDANCE = [
     ("preentry_drag_threshold", 0.5,
      "Closed loop starts once there is this much drag to steer with [m/s^2]."),
-    ("temp_c0", 1.925000e+01, None),
-    ("temp_c1", -4.583333e-04, None),
-    ("temp_c2", -2.083333e-07, None),
-    ("temp_break_velocity", 6000.0, None),
-    ("temp_d0", 1.292857e+01, None),
-    ("temp_d1", 2.916667e-03, None),
-    ("temp_d2", -5.952381e-07, None),
-    ("temp_end_velocity", 4500.0, None),
-    ("equilibrium_ld_cos", 1.2,
-     "L/D at the entry attitude is 1.85, so this is roughly 50 deg of bank."),
-    ("constant_drag_level", 14.0, "About 1.4 g [m/s^2]."),
-    ("transition_velocity", 1500.0, None),
+    ("profile_aggressiveness", 0.18,
+     "Where the reference sits between the equilibrium glide drag and the load "
+     "factor ceiling. 0 is the least drag the vehicle can usefully fly, 1 is "
+     "the most it is allowed. This is the only shape parameter, and it is the "
+     "one number a new vehicle needs tuned. TUNED in 3-DOF."),
     ("taem_velocity", 700.0, "Terminal area interface, roughly Mach 2.3 [m/s]."),
-    ("taem_drag", 9.0, None),
     ("taem_range", 60000.0,
-     "Ground range the terminal phase eats between the terminal interface "
-     "and touchdown. Range control leaves this much unflown [m]."),
+     "Ground range the terminal phase eats between the terminal interface and "
+     "touchdown. Range control leaves this much unflown [m]."),
     ("drag_gain", 0.40,
      "Vertical L/D added per unit drag error [s^2/m]. TUNED in 3-DOF against a "
      "36 case dispersion grid with the load factor as a hard ceiling, not yet "
@@ -125,12 +116,12 @@ GUIDANCE = [
     ("min_profile_scale", 0.5, "How far range control may stretch the profile."),
     ("max_profile_scale", 1.8, None),
     ("profile_scale_rate", 0.01,
-     "How fast range control may move the profile scale, per second. It is "
-     "an outer loop and must be slower than the drag loop it drives."),
+     "How fast range control may move the profile scale, per second. It is an "
+     "outer loop and must be slower than the drag loop it drives."),
     ("crossrange_margin", 0.7,
-     "Fraction of the crossrange bound the deorbit targeting may aim into. "
-     "The bound assumes one ideal reversal at the midpoint; the lateral loop "
-     "flies several smaller ones and each costs energy."),
+     "Fraction of the crossrange bound the deorbit targeting may aim into. The "
+     "bound assumes one ideal reversal at the midpoint; the lateral loop flies "
+     "several smaller ones and each costs energy."),
 ]
 
 # Reference landing mass used only to turn the stall speed into an approach

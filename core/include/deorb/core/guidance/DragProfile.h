@@ -107,6 +107,7 @@ class DragProfile {
 
  private:
   double unscaledDrag(double speed, double radius) const;
+  double equilibriumDrag(double speed, double radius) const;
   double rangeAtScale(double scale, double fromSpeed, double toSpeed, double radius) const;
   double liftToDragAt(double speed) const;
 
