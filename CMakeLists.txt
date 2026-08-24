@@ -37,6 +37,9 @@ if(DEORB_BUILD_SIM3DOF)
 endif()
 
 if(DEORB_BUILD_HARNESS)
+  if(NOT DEORB_BUILD_SIM3DOF)
+    message(FATAL_ERROR "DEORB_BUILD_HARNESS needs DEORB_BUILD_SIM3DOF")
+  endif()
   add_subdirectory(harness)
 endif()
 

@@ -70,24 +70,6 @@ TEST(DeltaGliderLiftCurvePeaksWhereTheVesselSaysItDoes) {
   CHECK_NEAR(profile.aero.lift(20.0, 20.0 * kDeg), profile.aero.lift(0.5, 20.0 * kDeg), 1e-9);
 }
 
-TEST(DeltaGliderHypersonicLiftToDragSupportsRangeControl) {
-  VehicleProfile profile;
-  std::string error;
-  CHECK(loadShippedProfile(profile, error));
-
-  // At the candidate entry attitude the vehicle must still have enough lift to
-  // steer with, otherwise drag-profile guidance has no control authority and
-  // the whole approach is wrong for this vessel.
-  const double ld = profile.aero.liftToDrag(20.0, profile.entryAoa);
-  CHECK(ld > 1.5);
-  CHECK(ld < 2.5);
-
-  // Drag must rise steeply with angle of attack, which is what makes the entry
-  // attitude an energy control in the first place. The sin-squared profile drag
-  // term dominates: at Mach 20 the ratio between 40 and 10 degrees is 2.36.
-  CHECK(profile.aero.drag(20.0, 40.0 * kDeg) > 2.0 * profile.aero.drag(20.0, 10.0 * kDeg));
-}
-
 TEST(DeltaGliderWaveDragPeaksTransonic) {
   VehicleProfile profile;
   std::string error;

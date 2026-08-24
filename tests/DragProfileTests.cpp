@@ -173,3 +173,36 @@ TEST(PhaseSequenceAdvancesAsTheVehicleSlows) {
   CHECK(dp.phaseForVelocity(1000.0) == Phase::Transition);
   CHECK(dp.phaseForVelocity(500.0) == Phase::Taem);
 }
+
+TEST(VehicleCanActuallyHoldTheReferenceAtEntry) {
+  VehicleProfile vehicle;
+  DragProfile dp = shippedProfile(vehicle);
+
+  // The reference is only a plan if the vehicle can fly it. At entry the
+  // vertical lift has to make up gravity less the centrifugal term, so the
+  // reference implies a required vertical lift-to-drag ratio. The vehicle must
+  // be able to sit on both sides of it: with wings level it must have more
+  // vertical lift than required, and at the bank limit it must have less.
+  //
+  // Failing the second half is what an entry attitude with too much lift looks
+  // like. It does not show up as an error anywhere: the vehicle simply cannot
+  // come down, balloons above the profile, and the range control saturates.
+  const double speed = 7300.0;
+  const double radius = kRadius + 70000.0;
+  const PlanetModel planet = earth();
+
+  const double g = planet.mu / (radius * radius);
+  const double required = (g - speed * speed / radius) / dp.drag(speed, radius);
+  CHECK(required > 0.0);
+
+  const double mach = speed / planet.speedOfSoundSL;
+  const double available = vehicle.aero.liftToDrag(mach, vehicle.entryAoa);
+  const double atBankLimit = available * std::cos(vehicle.maxBankAngle);
+
+  CHECK(available > required);     // wings level: can hold or climb
+  CHECK(atBankLimit < required);   // at the bank limit: can descend
+
+  // And there has to be usable margin on the descending side, or the entry
+  // spends the whole time saturated against the bank limit.
+  CHECK(atBankLimit < 0.8 * required);
+}

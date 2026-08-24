@@ -184,3 +184,44 @@ TEST(EnergyPerWeightEqualsHeightPlusVelocityHead) {
   const nav::NavSolution s = nav::solve(state, target, planet);
   CHECK_NEAR(s.energyPerWeight, 30000.0 + 0.5 * 900.0 * 900.0 / g, 1e-6);
 }
+
+TEST(DestinationInvertsRangeAndBearing) {
+  const double r = 6371000.0;
+  const double lat1 = 0.5;
+  const double lon1 = -1.4;
+
+  // Go somewhere, then measure the way back: the range and the bearing must be
+  // the ones that were asked for. This is the function that places an entry
+  // interface a stated distance up-range of a runway, so an error here moves
+  // every test entry.
+  for (double bearing = -3.0; bearing < 3.0; bearing += 0.7) {
+    for (double distance : {1000.0, 500000.0, 4000000.0}) {
+      double lat2 = 0.0, lon2 = 0.0;
+      nav::destination(lat1, lon1, bearing, distance, r, lat2, lon2);
+      CHECK_NEAR(nav::greatCircleRange(lat1, lon1, lat2, lon2, r), distance, 1.0);
+      CHECK_NEAR(nav::wrapPi(nav::greatCircleBearing(lat1, lon1, lat2, lon2) - bearing),
+                 0.0, 1e-9);
+    }
+  }
+}
+
+TEST(DestinationHandlesCardinalDirections) {
+  const double r = 6371000.0;
+  const double quarter = 0.5 * kPi * r;
+
+  // Due north from the equator by a quarter circumference is the pole.
+  double lat = 0.0, lon = 0.0;
+  nav::destination(0.0, 0.0, 0.0, quarter, r, lat, lon);
+  CHECK_NEAR(lat, 0.5 * kPi, 1e-9);
+
+  // Due east along the equator by a quarter circumference is 90 degrees of
+  // longitude, and stays on the equator.
+  nav::destination(0.0, 0.0, 0.5 * kPi, quarter, r, lat, lon);
+  CHECK_NEAR(lat, 0.0, 1e-9);
+  CHECK_NEAR(lon, 0.5 * kPi, 1e-9);
+
+  // Zero distance is a no-op rather than a NaN.
+  nav::destination(0.3, 0.4, 1.0, 0.0, r, lat, lon);
+  CHECK_NEAR(lat, 0.3, 1e-12);
+  CHECK_NEAR(lon, 0.4, 1e-12);
+}

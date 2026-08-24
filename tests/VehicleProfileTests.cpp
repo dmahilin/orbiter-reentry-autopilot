@@ -68,6 +68,7 @@ azimuth_deadband_low_velocity = 1000.0
 min_profile_scale = 0.5
 max_profile_scale = 1.8
 crossrange_margin = 0.7
+profile_scale_rate = 0.01
 
 [aero]
 # mach  aoa_deg  cl     cd
@@ -218,7 +219,7 @@ TEST(EmptyProfileNamesEveryMissingKey) {
 
   std::vector<std::string> missing;
   CHECK(!profile.validate(missing));
-  CHECK(missing.size() >= 42);
+  CHECK(missing.size() >= 43);
   CHECK(missing.front() == "name");
 }
 

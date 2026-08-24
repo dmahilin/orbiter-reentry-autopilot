@@ -66,6 +66,27 @@ double greatCircleBearing(double lat1, double lon1, double lat2, double lon2) {
   return std::atan2(y, x);
 }
 
+void destination(double lat1, double lon1, double bearing, double distance, double radius,
+                 double &lat2, double &lon2) {
+  if (radius <= 0.0) {
+    lat2 = lat1;
+    lon2 = lon1;
+    return;
+  }
+  const double delta = distance / radius;  // angular distance
+  const double sinLat1 = std::sin(lat1);
+  const double cosLat1 = std::cos(lat1);
+  const double sinDelta = std::sin(delta);
+  const double cosDelta = std::cos(delta);
+
+  const double sinLat2 =
+      std::clamp(sinLat1 * cosDelta + cosLat1 * sinDelta * std::cos(bearing), -1.0, 1.0);
+  lat2 = std::asin(sinLat2);
+  lon2 = lon1 + std::atan2(std::sin(bearing) * sinDelta * cosLat1,
+                           cosDelta - sinLat1 * sinLat2);
+  lon2 = wrapPi(lon2);
+}
+
 Vec3 sphericalToCartesian(double lat, double lon, double radius) {
   const double cl = std::cos(lat);
   return {radius * cl * std::cos(lon), radius * cl * std::sin(lon), radius * std::sin(lat)};

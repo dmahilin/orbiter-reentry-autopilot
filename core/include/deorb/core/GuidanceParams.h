@@ -71,6 +71,14 @@ struct GuidanceParams {
   double minProfileScale = 0.0;  // key: min_profile_scale
   double maxProfileScale = 0.0;  // key: max_profile_scale
 
+  // How fast range control may move the profile scale, per second. Range
+  // control is an outer loop and has to be slower than the drag loop it drives.
+  // Allowing it to jump means it slams to the scale limit during preentry,
+  // while the vehicle is still too high to produce any drag at all, and the
+  // vehicle then arrives in dense air chasing a reference far above what it
+  // needs, which shows up as a large overshoot on the first drag peak.
+  double profileScaleRate = 0.0;  // key: profile_scale_rate [1/s]
+
   // How much of the theoretical crossrange bound the deorbit targeting is
   // allowed to use. The bound assumes one ideal reversal at the midpoint; the
   // lateral loop flies several smaller ones and each costs energy, so aiming at

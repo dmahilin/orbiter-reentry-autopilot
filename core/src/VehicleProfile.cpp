@@ -211,6 +211,7 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
   g.minProfileScale = nan;
   g.maxProfileScale = nan;
   g.crossrangeMargin = nan;
+  g.profileScaleRate = nan;
 
   // Collected first, then turned into a grid, so the file may list rows in any
   // order and duplicates can be reported rather than silently overwritten.
@@ -314,6 +315,7 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
       else if (key == "min_profile_scale") g.minProfileScale = v;
       else if (key == "max_profile_scale") g.maxProfileScale = v;
       else if (key == "crossrange_margin") g.crossrangeMargin = v;
+      else if (key == "profile_scale_rate") g.profileScaleRate = v;
       else {
         error = "line " + std::to_string(lineNo) + ": unknown key '" + key +
                 "' in [guidance]";

@@ -110,16 +110,22 @@ GUIDANCE = [
     ("taem_range", 60000.0,
      "Ground range the terminal phase eats between the terminal interface "
      "and touchdown. Range control leaves this much unflown [m]."),
-    ("drag_gain", 0.010,
-     "Vertical L/D added per unit drag error. Placeholder until flown [s^2/m]."),
-    ("altrate_gain", 0.0005,
-     "Vertical L/D added per unit altitude rate error. Placeholder [s/m]."),
+    ("drag_gain", 0.20,
+     "Vertical L/D added per unit drag error [s^2/m]. TUNED in 3-DOF against a "
+     "36 case dispersion grid, not yet flown in Orbiter."),
+    ("altrate_gain", 0.004,
+     "Vertical L/D removed per unit altitude rate error [s/m]. Note the sign: "
+     "climbing above the reference calls for less vertical lift, not more. "
+     "TUNED in 3-DOF."),
     ("azimuth_deadband_high_deg", 15.0, None),
     ("azimuth_deadband_low_deg", 5.0, None),
     ("azimuth_deadband_high_velocity", 6000.0, None),
     ("azimuth_deadband_low_velocity", 1000.0, None),
     ("min_profile_scale", 0.5, "How far range control may stretch the profile."),
     ("max_profile_scale", 1.8, None),
+    ("profile_scale_rate", 0.01,
+     "How fast range control may move the profile scale, per second. It is "
+     "an outer loop and must be slower than the drag loop it drives."),
     ("crossrange_margin", 0.7,
      "Fraction of the crossrange bound the deorbit targeting may aim into. "
      "The bound assumes one ideal reversal at the midpoint; the lateral loop "
@@ -234,11 +240,16 @@ def main():
   print("speedbrake_drag_area = %.1f" % AIRBRAKE_DRAG_AREA)
   print("gear_drag_area = %.1f" % GEAR_DRAG_AREA)
   print()
-  print("# CANDIDATE  Entry attitude. Not flown. 40 deg is the Shuttle value and")
-  print("#            gives DeltaGlider L/D %.2f at Mach 20, which is enough lift"
+  print("# TUNED in 3-DOF, not yet flown in Orbiter. 50 deg was chosen by")
+  print("#       sweeping the entry attitude against a 36 case dispersion grid.")
+  print("#       At 40 deg DeltaGlider has L/D %.2f at Mach 20, which is nearly"
         % (lambda c: c[0] / c[1])(coefficients(20.0, 40.0)))
-  print("#            for range control. Validate against sim3dof before trusting.")
-  print("entry_aoa_deg = 40.0")
+  print("#       twice the Shuttle value and too much lift to hold the reference")
+  print("#       profile: the required bank exceeds the limit and the vehicle")
+  print("#       balloons. At 50 deg L/D is %.2f, and the worst case cost across"
+        % (lambda c: c[0] / c[1])(coefficients(20.0, 50.0)))
+  print("#       the grid is five times better than at 45 deg.")
+  print("entry_aoa_deg = 50.0")
   print("entry_aoa_end_mach = 3.0")
   print("taem_aoa_deg = 10.0")
   print()
@@ -253,13 +264,12 @@ def main():
   print("#          torque. Below it roll is an RCS job, above it an aileron one.")
   print("effector_handover_dynp = %.0f" % (RCS_ROLL_TORQUE / AILERON_ROLL_TORQUE_PER_PA))
   print()
-  print("# CANDIDATE  How much bank the guidance may command, and how fast.")
-  print("#            Authority is not the constraint: the measured roll")
-  print("#            acceleration reaches 5 deg/s in well under a second")
-  print("#            everywhere in the entry envelope, and the vehicle hit")
-  print("#            252 deg/s of roll rate during the check. These are")
-  print("#            smoothness limits and belong to the cost function.")
-  print("max_bank_deg = 70.0")
+  print("# TUNED in 3-DOF. Authority is not the constraint: the measured roll")
+  print("#       acceleration reaches 5 deg/s in well under a second everywhere")
+  print("#       in the entry envelope. 70 deg was too tight to hold the early")
+  print("#       reference, which needs a vertical L/D near 0.2 while the")
+  print("#       vehicle has far more lift than that available.")
+  print("max_bank_deg = 82.0")
   print("max_bank_rate_dps = 5.0")
   print()
   print("# DERIVED  Stall speed at CLmax = %.1f, reference landing mass %.0f kg" %

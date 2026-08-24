@@ -1,0 +1,306 @@
+// Flies the entry guidance against the standalone 3-DOF model.
+//
+// This is step 2 of the testing workflow: change core, run its unit tests, then
+// run the trajectory here and look at the drag-velocity plot before anything
+// touches Orbiter. Needs no simulator and no graphics.
+//
+//   deorb_entrysim <profile.cfg> [options]
+//     --range   <km>    ground range from entry interface to the target
+//     --speed   <m/s>   entry interface speed
+//     --alt     <m>     entry interface altitude
+//     --fpa     <deg>   entry flight path angle, negative descending
+//     --cross   <km>    initial crossrange, positive means target lies right
+//     --mass    <kg>
+//     --dt      <s>     integration step
+//     --csv     <path>  telemetry output
+//
+// Exit code is 0 when the entry reaches the terminal interface, 1 when it does
+// not, so the batch harness can treat this as a pass or fail.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <limits>
+#include <string>
+#include <vector>
+
+#include "deorb/core/guidance/DragProfileGuidance.h"
+#include "deorb/core/nav/Nav.h"
+#include "deorb/sim3dof/Sim3dof.h"
+
+namespace {
+
+constexpr double kDeg = 3.14159265358979323846 / 180.0;
+
+deorb::PlanetModel earth() {
+  deorb::PlanetModel p;
+  p.meanRadius = 6371000.0;
+  p.mu = 3.986004418e14;
+  p.rotationRate = 7.292115e-5;
+  p.surfaceDensity = 1.225;
+  p.scaleHeight = 8500.0;
+  p.speedOfSoundSL = 340.0;
+  return p;
+}
+
+struct Options {
+  std::string profilePath;
+  std::string csvPath;
+  double rangeKm = 3700.0;
+  double speed = 7800.0;
+  double altitude = 120000.0;
+  double fpaDeg = -1.2;
+  double crossKm = 0.0;
+  double mass = 15470.0;
+  double dt = 0.5;
+
+  // Overrides for tuning. NaN means "leave the profile value alone". Sweeping
+  // these from a script beats rewriting the profile between runs, and it keeps
+  // the shipped profile honest while candidates are being tried.
+  double aoaDeg = std::numeric_limits<double>::quiet_NaN();
+  double maxBankDeg = std::numeric_limits<double>::quiet_NaN();
+  double dragGain = std::numeric_limits<double>::quiet_NaN();
+  double altRateGain = std::numeric_limits<double>::quiet_NaN();
+  double constantDrag = std::numeric_limits<double>::quiet_NaN();
+  double scaleRate = std::numeric_limits<double>::quiet_NaN();
+  bool quiet = false;
+};
+
+bool parseOptions(int argc, char **argv, Options &out) {
+  if (argc < 2) return false;
+  out.profilePath = argv[1];
+  for (int i = 2; i + 1 < argc; i += 2) {
+    const std::string key = argv[i];
+    const double value = std::atof(argv[i + 1]);
+    if (key == "--range") out.rangeKm = value;
+    else if (key == "--speed") out.speed = value;
+    else if (key == "--alt") out.altitude = value;
+    else if (key == "--fpa") out.fpaDeg = value;
+    else if (key == "--cross") out.crossKm = value;
+    else if (key == "--mass") out.mass = value;
+    else if (key == "--dt") out.dt = value;
+    else if (key == "--csv") out.csvPath = argv[i + 1];
+    else if (key == "--aoa") out.aoaDeg = value;
+    else if (key == "--maxbank") out.maxBankDeg = value;
+    else if (key == "--draggain") out.dragGain = value;
+    else if (key == "--altrategain") out.altRateGain = value;
+    else if (key == "--constdrag") out.constantDrag = value;
+    else if (key == "--scalerate") out.scaleRate = value;
+    else if (key == "--quiet") out.quiet = value != 0.0;
+    else {
+      std::fprintf(stderr, "unknown option %s\n", key.c_str());
+      return false;
+    }
+  }
+  return true;
+}
+
+// Everything worth scoring about one run.
+struct Score {
+  bool reachedTerminal = false;
+  double flightTime = 0.0;
+  double finalSpeed = 0.0;
+  double finalAltitude = 0.0;
+  double rangeErrorAtTerminal = 0.0;  // still to fly, minus what terminal needs
+  double crossrangeAtTerminal = 0.0;
+  double peakDrag = 0.0;
+  double peakDynPressure = 0.0;
+  double peakLoadFactor = 0.0;
+  double peakTrackingError = 0.0;  // largest drag error while closed loop
+  double rmsTrackingError = 0.0;
+  int bankReversals = 0;
+  double bankTravel = 0.0;  // total bank motion, a proxy for control activity
+};
+
+}  // namespace
+
+int main(int argc, char **argv) {
+  Options opt;
+  if (!parseOptions(argc, argv, opt)) {
+    std::fprintf(stderr,
+                 "usage: %s <profile.cfg> [--range km] [--speed m/s] [--alt m] "
+                 "[--fpa deg] [--cross km] [--mass kg] [--dt s] [--csv path]\n",
+                 argv[0]);
+    return 2;
+  }
+
+  std::ifstream in(opt.profilePath);
+  if (!in) {
+    std::fprintf(stderr, "cannot open %s\n", opt.profilePath.c_str());
+    return 2;
+  }
+  deorb::VehicleProfile vehicle;
+  std::string error;
+  if (!deorb::loadVehicleProfile(in, vehicle, error)) {
+    std::fprintf(stderr, "%s\n", error.c_str());
+    return 2;
+  }
+
+  // Apply tuning overrides before anything reads the profile.
+  if (std::isfinite(opt.aoaDeg)) vehicle.entryAoa = opt.aoaDeg * kDeg;
+  if (std::isfinite(opt.maxBankDeg)) vehicle.maxBankAngle = opt.maxBankDeg * kDeg;
+  if (std::isfinite(opt.dragGain)) vehicle.guidance.dragGain = opt.dragGain;
+  if (std::isfinite(opt.altRateGain)) vehicle.guidance.altRateGain = opt.altRateGain;
+  if (std::isfinite(opt.constantDrag)) vehicle.guidance.constantDragLevel = opt.constantDrag;
+  if (std::isfinite(opt.scaleRate)) vehicle.guidance.profileScaleRate = opt.scaleRate;
+
+  const deorb::PlanetModel planet = earth();
+
+  // The Shuttle Landing Facility, which is where this is eventually going.
+  deorb::Target target;
+  target.valid = true;
+  target.lat = 28.6156 * kDeg;
+  target.lon = -80.6944 * kDeg;
+  target.elevation = 3.0;
+  target.heading = 330.0 * kDeg;
+
+  // Place the entry interface up-range of the runway, offset laterally by the
+  // requested crossrange. Approaching from the west, as an entry from a
+  // prograde orbit does.
+  const double approachBearing = 110.0 * kDeg;  // from the interface towards the site
+  double entryLat = 0.0, entryLon = 0.0;
+  deorb::nav::destination(target.lat, target.lon, approachBearing + 180.0 * kDeg,
+                          opt.rangeKm * 1000.0, planet.meanRadius, entryLat, entryLon);
+  if (opt.crossKm != 0.0) {
+    double offLat = 0.0, offLon = 0.0;
+    deorb::nav::destination(entryLat, entryLon, approachBearing - 90.0 * kDeg,
+                            opt.crossKm * 1000.0, planet.meanRadius, offLat, offLon);
+    entryLat = offLat;
+    entryLon = offLon;
+  }
+
+  deorb::sim3dof::InitialConditions ic;
+  ic.latitude = entryLat;
+  ic.longitude = entryLon;
+  ic.altitude = opt.altitude;
+  ic.speed = opt.speed;
+  ic.fpa = opt.fpaDeg * kDeg;
+  ic.heading = deorb::nav::greatCircleBearing(entryLat, entryLon, target.lat, target.lon);
+  ic.mass = opt.mass;
+
+  deorb::sim3dof::Model model(planet, vehicle);
+  model.reset(ic);
+
+  deorb::guidance::DragProfileGuidance guidance;
+  if (!guidance.configure(vehicle, planet, error)) {
+    std::fprintf(stderr, "guidance refused the profile: %s\n", error.c_str());
+    return 2;
+  }
+  deorb::nav::NavSolution solution = deorb::nav::solve(model.state(), target, planet);
+  guidance.reset(model.state(), solution);
+
+  std::FILE *csv = nullptr;
+  if (!opt.csvPath.empty()) {
+    csv = std::fopen(opt.csvPath.c_str(), "w");
+    if (csv) {
+      std::fprintf(csv,
+                   "t,altitude,speed,mach,fpa_deg,drag,drag_ref,drag_error,"
+                   "bank_deg,aoa_deg,range_km,cross_km,az_err_deg,dynp,load_g,"
+                   "profile_scale,phase\n");
+    }
+  }
+
+  Score score;
+  double previousBank = 0.0;
+  int previousSign = 0;
+  double errorSquaredSum = 0.0;
+  int closedLoopSamples = 0;
+
+  const double terminalSpeed = vehicle.guidance.taemVelocity;
+  const double gSurface = planet.mu / (planet.meanRadius * planet.meanRadius);
+
+  // Cap the run so a guidance that never converges cannot spin forever.
+  const int maxSteps = static_cast<int>(4000.0 / opt.dt);
+
+  for (int step = 0; step < maxSteps; ++step) {
+    const deorb::VehicleState &state = model.state();
+    solution = deorb::nav::solve(state, target, planet);
+
+    if (state.altitude <= target.elevation) break;
+    if (state.speed <= terminalSpeed) {
+      score.reachedTerminal = true;
+      break;
+    }
+
+    const deorb::Command command = guidance.update(state, solution, target, opt.dt);
+    const deorb::guidance::Diagnostics &diag = guidance.diagnostics();
+
+    const double loadFactor = std::sqrt(state.dragAccel * state.dragAccel +
+                                        state.liftAccel * state.liftAccel) / gSurface;
+    score.peakDrag = std::max(score.peakDrag, state.dragAccel);
+    score.peakDynPressure = std::max(score.peakDynPressure, state.dynPressure);
+    score.peakLoadFactor = std::max(score.peakLoadFactor, loadFactor);
+
+    if (diag.reference > 0.0) {
+      score.peakTrackingError = std::max(score.peakTrackingError, std::fabs(diag.error));
+      errorSquaredSum += diag.error * diag.error;
+      ++closedLoopSamples;
+    }
+
+    if (previousSign != 0 && diag.bankSign != previousSign) ++score.bankReversals;
+    previousSign = diag.bankSign;
+    score.bankTravel += std::fabs(command.bank - previousBank);
+    previousBank = command.bank;
+
+    if (csv) {
+      std::fprintf(csv,
+                   "%.2f,%.1f,%.2f,%.3f,%.3f,%.4f,%.4f,%.4f,%.2f,%.2f,%.2f,%.2f,"
+                   "%.2f,%.1f,%.3f,%.3f,%s\n",
+                   state.time, state.altitude, state.speed, state.mach, state.fpa / kDeg,
+                   state.dragAccel, diag.reference, diag.error, command.bank / kDeg,
+                   command.aoa / kDeg, solution.rangeToGo / 1000.0,
+                   solution.crossrange / 1000.0, solution.azimuthError / kDeg,
+                   state.dynPressure, loadFactor,
+                   guidance.referenceProfile().scale(), deorb::phaseName(guidance.phase()));
+    }
+
+    model.step(command, opt.dt);
+  }
+
+  if (csv) std::fclose(csv);
+
+  const deorb::VehicleState &final = model.state();
+  score.flightTime = final.time;
+  score.finalSpeed = final.speed;
+  score.finalAltitude = final.altitude;
+  score.rangeErrorAtTerminal = solution.rangeToGo - vehicle.guidance.taemRange;
+  score.crossrangeAtTerminal = solution.crossrange;
+  score.rmsTrackingError =
+      closedLoopSamples > 0 ? std::sqrt(errorSquaredSum / closedLoopSamples) : 0.0;
+
+  if (opt.quiet) {
+    // One comma-separated line per run, so a sweep can be scored by a script
+    // without parsing prose.
+    std::printf("%d,%.1f,%.1f,%.1f,%.2f,%.2f,%.0f,%.3f,%d,%.0f\n",
+                score.reachedTerminal ? 1 : 0, score.flightTime,
+                score.rangeErrorAtTerminal / 1000.0, score.crossrangeAtTerminal / 1000.0,
+                score.peakDrag, score.peakLoadFactor, score.peakDynPressure,
+                score.rmsTrackingError, score.bankReversals, score.bankTravel / kDeg);
+    return score.reachedTerminal ? 0 : 1;
+  }
+
+  std::printf("entry from %.0f m/s at %.0f km, %.0f km to run, %.0f km crossrange\n",
+              opt.speed, opt.altitude / 1000.0, opt.rangeKm, opt.crossKm);
+  std::printf("  reached terminal interface : %s\n", score.reachedTerminal ? "yes" : "NO");
+  std::printf("  flight time                : %8.1f s\n", score.flightTime);
+  std::printf("  final speed                : %8.1f m/s\n", score.finalSpeed);
+  std::printf("  final altitude             : %8.1f km\n", score.finalAltitude / 1000.0);
+  std::printf("  range left, minus terminal : %8.1f km   <- miss distance\n",
+              score.rangeErrorAtTerminal / 1000.0);
+  std::printf("  crossrange left            : %8.1f km\n",
+              score.crossrangeAtTerminal / 1000.0);
+  std::printf("  peak drag                  : %8.2f m/s2\n", score.peakDrag);
+  std::printf("  peak dynamic pressure      : %8.0f Pa    (limit %.0f)\n",
+              score.peakDynPressure, vehicle.maxDynPressure);
+  std::printf("  peak load factor           : %8.2f g\n", score.peakLoadFactor);
+  std::printf("  drag tracking error, peak  : %8.3f m/s2\n", score.peakTrackingError);
+  std::printf("  drag tracking error, rms   : %8.3f m/s2\n", score.rmsTrackingError);
+  std::printf("  bank reversals             : %8d\n", score.bankReversals);
+  std::printf("  total bank travel          : %8.0f deg   <- control activity\n",
+              score.bankTravel / kDeg);
+
+  return score.reachedTerminal ? 0 : 1;
+}

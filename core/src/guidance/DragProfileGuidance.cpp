@@ -117,8 +117,10 @@ Command DragProfileGuidance::update(const VehicleState &state,
   // much still to fly rather than with none.
   const double entryRangeToGo = navSolution.rangeToGo - params_.taemRange;
   bool clamped = false;
-  const double scale = reference_.scaleForRange(entryRangeToGo, speed, radius, clamped);
-  reference_.setScale(scale);
+  const double wantedScale = reference_.scaleForRange(entryRangeToGo, speed, radius, clamped);
+  const double scaleStep = params_.profileScaleRate * std::max(dt, 0.0);
+  const double scaleDelta = std::clamp(wantedScale - reference_.scale(), -scaleStep, scaleStep);
+  reference_.setScale(reference_.scale() + scaleDelta);
 
   const double dragRef = reference_.drag(speed, radius);
   const double altRateRef = reference_.altitudeRate(speed, radius);
@@ -140,8 +142,21 @@ Command DragProfileGuidance::update(const VehicleState &state,
   const double dragError = state.dragAccel - dragRef;
   const double altRate = navSolution.altitudeRate;
   const double altRateError = altRate - altRateRef;
+
+  // Both error terms subtract vertical lift when the vehicle is high on the
+  // profile, and both gains are positive.
+  //
+  // Drag below reference means the vehicle is in air that is too thin, so it
+  // has to come down: less vertical lift. dragError is negative there, so the
+  // term is added.
+  //
+  // Altitude rate above reference means it is climbing relative to plan, which
+  // again calls for less vertical lift. altRateError is positive there, so that
+  // term is subtracted. Adding it instead drives the vehicle further above the
+  // profile, which is a stable-looking sign error: the vehicle balloons, drag
+  // collapses, and the range control saturates trying to compensate.
   const double ldCosCmd =
-      ldCosRef + params_.dragGain * dragError + params_.altRateGain * altRateError;
+      ldCosRef + params_.dragGain * dragError - params_.altRateGain * altRateError;
 
   // Convert the vertical lift-to-drag demand into a bank angle using the
   // lift-to-drag ratio the vehicle actually has at this Mach and attitude.

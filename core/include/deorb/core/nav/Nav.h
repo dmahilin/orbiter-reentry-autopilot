@@ -38,6 +38,13 @@ double greatCircleRange(double lat1, double lon1, double lat2, double lon2, doub
 // Initial bearing from point 1 to point 2, 0 = north, positive east.
 double greatCircleBearing(double lat1, double lon1, double lat2, double lon2);
 
+// The point reached by starting at lat1/lon1 and following a great circle on
+// the given initial bearing for the given surface distance. The inverse of
+// greatCircleRange and greatCircleBearing together, and the way to place an
+// entry interface a stated distance up-range of a runway.
+void destination(double lat1, double lon1, double bearing, double distance, double radius,
+                 double &lat2, double &lon2);
+
 // Planet-fixed cartesian position of a geocentric latitude/longitude/radius.
 Vec3 sphericalToCartesian(double lat, double lon, double radius);
 

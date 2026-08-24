@@ -48,6 +48,7 @@ bool GuidanceParams::validate(std::vector<std::string> &missing) const {
   requireFinite("min_profile_scale", minProfileScale, missing);
   requireFinite("max_profile_scale", maxProfileScale, missing);
   requireFinite("crossrange_margin", crossrangeMargin, missing);
+  requireFinite("profile_scale_rate", profileScaleRate, missing);
 
   // Ordering the phases wrongly produces a guidance that never advances, and
   // the symptom is a vehicle that flies a reasonable-looking profile straight
