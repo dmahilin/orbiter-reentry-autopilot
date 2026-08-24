@@ -14,6 +14,7 @@ list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 
 option(DEORB_BUILD_MODULE "Build the Orbiter plugin (needs the Orbiter SDK, 32-bit)" ON)
 option(DEORB_BUILD_SIM3DOF "Build the standalone 3-DOF trajectory model" ON)
+option(DEORB_BUILD_HARNESS "Build the batch test harness tools" ON)
 option(DEORB_BUILD_TESTS "Build core unit tests" ON)
 
 # The shipped Orbitersdk.lib is built against the dynamic release CRT and there
@@ -35,6 +36,10 @@ if(DEORB_BUILD_SIM3DOF)
   add_subdirectory(sim3dof)
 endif()
 
+if(DEORB_BUILD_HARNESS)
+  add_subdirectory(harness)
+endif()
+
 if(DEORB_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
@@ -51,3 +56,4 @@ message(STATUS "DeorbMFD ${PROJECT_VERSION}")
 message(STATUS "  Orbiter module : ${DEORB_BUILD_MODULE}")
 message(STATUS "  3-DOF model    : ${DEORB_BUILD_SIM3DOF}")
 message(STATUS "  Unit tests     : ${DEORB_BUILD_TESTS}")
+message(STATUS "  Harness        : ${DEORB_BUILD_HARNESS}")

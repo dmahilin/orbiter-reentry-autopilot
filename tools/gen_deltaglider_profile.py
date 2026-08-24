@@ -77,6 +77,47 @@ ROLL_INERTIA_PER_MASS = 7.7  # [m^2]
 # authority the autopilot will actually get.
 AILERON_ROLL_TORQUE_PER_PA = 5.9  # [N m / Pa] at full deflection
 
+# --- Guidance parameters -----------------------------------------------------
+#
+# All CANDIDATE. The reference drag profile shape below was chosen to peak
+# around 14 m/s2, which is 1.4 g and well inside both DeltaGlider damage limits
+# (the wing load limit alone allows about 9 g). The quadratic coefficients are
+# the fit through three chosen reference points rather than anything derived:
+#
+#   segment 1, V >= 6000 m/s:  3.0 m/s2 at 7800, 6.5 at 6800, 9.0 at 6000
+#   segment 2, V <  6000 m/s:  9.0 m/s2 at 6000, 12.0 at 5200, 14.0 at 4500
+#
+# Nothing here has been flown. The 3-DOF model and then the harness decide
+# whether this profile is reachable and whether it lands anywhere useful.
+GUIDANCE = [
+    ("preentry_drag_threshold", 0.5,
+     "Closed loop starts once there is this much drag to steer with [m/s^2]."),
+    ("temp_c0", 1.925000e+01, None),
+    ("temp_c1", -4.583333e-04, None),
+    ("temp_c2", -2.083333e-07, None),
+    ("temp_break_velocity", 6000.0, None),
+    ("temp_d0", 1.292857e+01, None),
+    ("temp_d1", 2.916667e-03, None),
+    ("temp_d2", -5.952381e-07, None),
+    ("temp_end_velocity", 4500.0, None),
+    ("equilibrium_ld_cos", 1.2,
+     "L/D at the entry attitude is 1.85, so this is roughly 50 deg of bank."),
+    ("constant_drag_level", 14.0, "About 1.4 g [m/s^2]."),
+    ("transition_velocity", 1500.0, None),
+    ("taem_velocity", 700.0, "Terminal area interface, roughly Mach 2.3 [m/s]."),
+    ("taem_drag", 9.0, None),
+    ("drag_gain", 0.010,
+     "Vertical L/D added per unit drag error. Placeholder until flown [s^2/m]."),
+    ("altrate_gain", 0.0005,
+     "Vertical L/D added per unit altitude rate error. Placeholder [s/m]."),
+    ("azimuth_deadband_high_deg", 15.0, None),
+    ("azimuth_deadband_low_deg", 5.0, None),
+    ("azimuth_deadband_high_velocity", 6000.0, None),
+    ("azimuth_deadband_low_velocity", 1000.0, None),
+    ("min_profile_scale", 0.5, "How far range control may stretch the profile."),
+    ("max_profile_scale", 1.8, None),
+]
+
 # Reference landing mass used only to turn the stall speed into an approach
 # speed. Empty mass plus a residual propellant load.
 REFERENCE_LANDING_MASS = 13000.0
@@ -227,6 +268,15 @@ def main():
   print("flare_altitude = 300.0")
   print("hac_radius = 5000.0")
   print("gear_down_altitude = 200.0")
+  print()
+  print("# CANDIDATE  Guidance reference profile and gains. None of this has")
+  print("#            been flown. The harness rewrites this section when it")
+  print("#            optimises, so keep it last and keep it machine-editable.")
+  print("[guidance]")
+  for key, value, note in GUIDANCE:
+    if note:
+      print("# %s" % note)
+    print("%s = %s" % (key, repr(value)))
   print()
   print("# SOURCE  Evaluated from VLiftCoeff and HLiftCoeff (DeltaGlider.cpp:107")
   print("#         and 132) with oapiGetInducedDrag and oapiGetWaveDrag as")

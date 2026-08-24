@@ -5,16 +5,22 @@
 
 add_library(deorb_core STATIC
   include/deorb/core/Autopilot.h
+  include/deorb/core/GuidanceParams.h
   include/deorb/core/Phase.h
   include/deorb/core/Types.h
   include/deorb/core/Vec3.h
   include/deorb/core/VehicleProfile.h
+  include/deorb/core/guidance/DragProfile.h
   include/deorb/core/guidance/IGuidance.h
+  include/deorb/core/nav/Kepler.h
   include/deorb/core/nav/Nav.h
   include/deorb/core/terminal/ITerminal.h
   src/Autopilot.cpp
+  src/GuidanceParams.cpp
   src/Phase.cpp
   src/VehicleProfile.cpp
+  src/guidance/DragProfile.cpp
+  src/nav/Kepler.cpp
   src/nav/Nav.cpp
 )
 

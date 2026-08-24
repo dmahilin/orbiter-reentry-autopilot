@@ -156,6 +156,7 @@ bool VehicleProfile::validate(std::vector<std::string> &missing) const {
   requireFinite("hac_radius", hacRadius, missing);
   requireFinite("gear_down_altitude", gearDownAltitude, missing);
   if (aero.empty()) missing.emplace_back("[aero]");
+  guidance.validate(missing);
   return missing.empty();
 }
 
@@ -184,6 +185,31 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
   profile.hacRadius = nan;
   profile.gearDownAltitude = nan;
 
+  // The guidance gains get the same treatment: no key, no flight.
+  GuidanceParams &g = profile.guidance;
+  g.preentryDragThreshold = nan;
+  g.tempC0 = nan;
+  g.tempC1 = nan;
+  g.tempC2 = nan;
+  g.tempBreakVelocity = nan;
+  g.tempD0 = nan;
+  g.tempD1 = nan;
+  g.tempD2 = nan;
+  g.tempEndVelocity = nan;
+  g.equilibriumLdCos = nan;
+  g.constantDragLevel = nan;
+  g.transitionVelocity = nan;
+  g.taemVelocity = nan;
+  g.taemDrag = nan;
+  g.dragGain = nan;
+  g.altRateGain = nan;
+  g.azimuthDeadbandHigh = nan;
+  g.azimuthDeadbandLow = nan;
+  g.azimuthDeadbandHighV = nan;
+  g.azimuthDeadbandLowV = nan;
+  g.minProfileScale = nan;
+  g.maxProfileScale = nan;
+
   // Collected first, then turned into a grid, so the file may list rows in any
   // order and duplicates can be reported rather than silently overwritten.
   struct Cell {
@@ -197,7 +223,8 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
 
   std::string line;
   int lineNo = 0;
-  bool inAero = false;
+  enum class Section { Vehicle, Aero, Guidance };
+  Section section = Section::Vehicle;
 
   while (std::getline(in, line)) {
     ++lineNo;
@@ -208,14 +235,18 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
 
     if (text.front() == '[') {
       if (text == "[aero]") {
-        inAero = true;
+        section = Section::Aero;
+        continue;
+      }
+      if (text == "[guidance]") {
+        section = Section::Guidance;
         continue;
       }
       error = "line " + std::to_string(lineNo) + ": unknown section " + text;
       return false;
     }
 
-    if (inAero) {
+    if (section == Section::Aero) {
       std::istringstream row(text);
       double mach = 0.0, aoaDeg = 0.0, cl = 0.0, cd = 0.0;
       if (!(row >> mach >> aoaDeg >> cl >> cd)) {
@@ -253,6 +284,38 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
     if (!parseDouble(value, v)) {
       error = "line " + std::to_string(lineNo) + ": '" + value + "' is not a number";
       return false;
+    }
+
+    if (section == Section::Guidance) {
+      GuidanceParams &g = profile.guidance;
+      if (key == "preentry_drag_threshold") g.preentryDragThreshold = v;
+      else if (key == "temp_c0") g.tempC0 = v;
+      else if (key == "temp_c1") g.tempC1 = v;
+      else if (key == "temp_c2") g.tempC2 = v;
+      else if (key == "temp_break_velocity") g.tempBreakVelocity = v;
+      else if (key == "temp_d0") g.tempD0 = v;
+      else if (key == "temp_d1") g.tempD1 = v;
+      else if (key == "temp_d2") g.tempD2 = v;
+      else if (key == "temp_end_velocity") g.tempEndVelocity = v;
+      else if (key == "equilibrium_ld_cos") g.equilibriumLdCos = v;
+      else if (key == "constant_drag_level") g.constantDragLevel = v;
+      else if (key == "transition_velocity") g.transitionVelocity = v;
+      else if (key == "taem_velocity") g.taemVelocity = v;
+      else if (key == "taem_drag") g.taemDrag = v;
+      else if (key == "drag_gain") g.dragGain = v;
+      else if (key == "altrate_gain") g.altRateGain = v;
+      else if (key == "azimuth_deadband_high_deg") g.azimuthDeadbandHigh = v * kDegToRad;
+      else if (key == "azimuth_deadband_low_deg") g.azimuthDeadbandLow = v * kDegToRad;
+      else if (key == "azimuth_deadband_high_velocity") g.azimuthDeadbandHighV = v;
+      else if (key == "azimuth_deadband_low_velocity") g.azimuthDeadbandLowV = v;
+      else if (key == "min_profile_scale") g.minProfileScale = v;
+      else if (key == "max_profile_scale") g.maxProfileScale = v;
+      else {
+        error = "line " + std::to_string(lineNo) + ": unknown key '" + key +
+                "' in [guidance]";
+        return false;
+      }
+      continue;
     }
 
     if (key == "reference_area") profile.referenceArea = v;

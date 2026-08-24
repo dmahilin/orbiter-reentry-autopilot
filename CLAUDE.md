@@ -13,7 +13,8 @@ In scope:
 
 - One vehicle: DeltaGlider.
 - One default landing site, selectable but not required to be configured.
-- Full automatic flight from entry interface to wheel stop.
+- Full automatic flight from orbit to wheel stop, including deorbit burn
+  targeting and execution.
 - One MFD mode showing the drag-velocity profile, current phase, and errors.
 - Zero external add-on dependencies.
 - One ready-to-run scenario shipped with the module.
@@ -21,10 +22,27 @@ In scope:
 Out of scope for v1, deliberately:
 
 - HUD rendering.
-- Deorbit burn targeting.
 - Capsule and ballistic entry.
 - Vacuum and powered descent.
 - Any vehicle other than DeltaGlider.
+
+Scope decision, 2026-08-24: deorbit burn targeting was originally deferred and
+has been pulled into v1 by the project owner. It is the one item added to the
+original v1 list, and the reason is sound: without it the autopilot cannot
+produce acceptable entry interface conditions in the first place, so the flight
+does not actually start at the entry interface. It starts at the landing site
+and works backwards.
+
+What the burn has to target is not discovered by flying. It falls out of the
+reference drag profile: the range the entry guidance can fly is the integral of
+V / D_ref dV, evaluated at the minimum and maximum profile scale. That pair of
+numbers is the entry footprint, and it is available from `core/guidance` before
+a single entry has been flown. The burn solves for an entry state inside that
+footprint.
+
+The entry guidance can still be developed and scored independently, because the
+harness generates scenarios directly at the entry interface and does not need a
+burn to do it.
 
 The main project risk is not technical. It is building an excellent guidance
 core, exhausting the effort on integration, and never releasing. Do not add to
@@ -124,6 +142,12 @@ core/        Platform-independent guidance. No Orbiter headers, no Windows
   core/terminal/  Interchangeable terminal phase behind one interface.
                   v1 implements TAEM, HAC and runway landing.
                   Later: parachute sequencing, powered soft landing.
+
+  core/deorbit/   Deorbit burn targeting and execution behind one interface.
+                  v1 solves for the burn that puts the vehicle on the entry
+                  interface conditions the entry guidance asks for. Symmetrical
+                  with guidance/ and terminal/: it produces a command and
+                  reports when it is done, and knows nothing about Orbiter.
 
 adapter/     Orbiter integration. Reads vessel state through the Orbiter API,
              fills the core input struct, applies core output to control

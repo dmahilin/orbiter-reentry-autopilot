@@ -4,6 +4,8 @@ add_executable(deorb_tests
   NavTests.cpp
   VehicleProfileTests.cpp
   DeltaGliderProfileTests.cpp
+  DragProfileTests.cpp
+  KeplerTests.cpp
 )
 
 target_include_directories(deorb_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

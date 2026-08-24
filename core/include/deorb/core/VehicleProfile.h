@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 
+#include "deorb/core/GuidanceParams.h"
+
 namespace deorb {
 
 // Aerodynamic coefficients on a rectangular Mach by angle-of-attack grid.
@@ -97,7 +99,8 @@ struct VehicleProfile {
   double hacRadius = 0.0;        // key: hac_radius
   double gearDownAltitude = 0.0; // key: gear_down_altitude
 
-  AeroTable aero;  // section: [aero]
+  AeroTable aero;          // section: [aero]
+  GuidanceParams guidance; // section: [guidance]
 
   // Appends the names of unset or unusable keys to missing. Returns true when
   // the profile is complete enough to fly.
