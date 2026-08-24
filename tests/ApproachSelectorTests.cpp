@@ -1,0 +1,238 @@
+// Choosing among the four approaches to a runway.
+//
+// The tests set up situations where the right answer is obvious to a human and
+// check the selector agrees: a strong wind down the runway, a vehicle sitting
+// on one side, a vehicle with far too much energy. A selector that only ever
+// picks the nearest threshold would pass none of them.
+
+#include <cmath>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "TestFramework.h"
+#include "deorb/core/nav/Nav.h"
+#include "deorb/core/nav/Runway.h"
+#include "deorb/core/nav/Wind.h"
+#include "deorb/core/terminal/ApproachSelector.h"
+
+using namespace deorb;
+using namespace deorb::terminal;
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kDeg = kPi / 180.0;
+constexpr double kRadius = 6371000.0;
+
+PlanetModel earth() {
+  PlanetModel p;
+  p.meanRadius = kRadius;
+  p.mu = 3.986004418e14;
+  p.rotationRate = 7.292115e-5;
+  p.surfaceDensity = 1.225;
+  p.scaleHeight = 8500.0;
+  p.speedOfSoundSL = 340.0;
+  return p;
+}
+
+// A runway running exactly north-south, so the geometry in the tests is easy to
+// reason about: end 0 lands due north, end 1 due south.
+nav::Runway northSouthRunway() {
+  nav::Runway rw;
+  rw.valid = true;
+  rw.elevation = 0.0;
+  rw.length = 4000.0;
+  rw.width = 100.0;
+
+  const double halfLength = 2000.0;
+  // End 0 is the southern threshold; landing from it flies north.
+  nav::destination(0.0, 0.0, kPi, halfLength, kRadius, rw.end[0].lat, rw.end[0].lon);
+  nav::destination(0.0, 0.0, 0.0, halfLength, kRadius, rw.end[1].lat, rw.end[1].lon);
+  rw.end[0].heading = 0.0;   // north
+  rw.end[1].heading = kPi;   // south
+  return rw;
+}
+
+HacGeometry geometry() {
+  HacGeometry hac;
+  hac.radius = 4700.0;
+  hac.radiusGain = 2350.0;
+  hac.finalDistance = 9400.0;
+  hac.outerGlideSlope = 17.0 * kDeg;
+  hac.innerGlideSlope = 3.0 * kDeg;
+  hac.flareAltitude = 220.0;
+  hac.approachSpeed = 180.0;
+  return hac;
+}
+
+VehicleProfile vehicle() {
+  VehicleProfile p;
+  p.referenceArea = 90.0;
+  p.speedbrakeDragArea = 4.0;
+  p.taemAoa = 10.0 * kDeg;
+  std::string error;
+  p.aero.set({0.2, 1.0}, {0.0, 20.0 * kDeg}, {0.1, 0.1, 1.0, 1.0}, {0.02, 0.02, 0.4, 0.4},
+             error);
+  return p;
+}
+
+// A vehicle a stated distance south of the runway centre, at a stated height,
+// so the tests can place it deliberately.
+VehicleState approaching(double southMetres, double eastMetres, double altitude,
+                         double speed) {
+  VehicleState s;
+  double lat = 0.0, lon = 0.0;
+  nav::destination(0.0, 0.0, kPi, southMetres, kRadius, lat, lon);
+  double lat2 = lat, lon2 = lon;
+  if (eastMetres != 0.0) {
+    nav::destination(lat, lon, eastMetres > 0.0 ? 0.5 * kPi : -0.5 * kPi,
+                     std::fabs(eastMetres), kRadius, lat2, lon2);
+  }
+  s.lat = lat2;
+  s.lon = lon2;
+  s.altitude = altitude;
+  s.radius = kRadius + altitude;
+  s.groundSpeed = speed;
+  s.heading = 0.0;
+  return s;
+}
+
+ApproachSelector makeSelector() {
+  ApproachSelector selector;
+  selector.configure(vehicle(), earth(), geometry());
+  return selector;
+}
+
+}  // namespace
+
+TEST(SelectorConsidersAllFourApproaches) {
+  const ApproachSelector selector = makeSelector();
+  const nav::Runway rw = northSouthRunway();
+  const nav::NoWind still;
+  const VehicleState state = approaching(60000.0, 0.0, 12000.0, 200.0);
+
+  std::vector<ApproachOption> options;
+  selector.select(rw, state, still, &options);
+  CHECK(options.size() == 4);
+
+  // Two ends, two sides, all distinct.
+  int seen = 0;
+  for (const ApproachOption &o : options) {
+    seen |= 1 << (o.runwayEnd * 2 + (o.hacSide > 0 ? 1 : 0));
+  }
+  CHECK(seen == 0x0F);
+}
+
+TEST(StrongWindDecidesWhichEndToLandOn) {
+  const ApproachSelector selector = makeSelector();
+  const nav::Runway rw = northSouthRunway();
+  const VehicleState state = approaching(60000.0, 0.0, 12000.0, 200.0);
+
+  // Wind from the north: landing north, on end 0, is into wind.
+  const nav::LayeredWind northerly = nav::LayeredWind::fromBearing(25.0, 0.0);
+  const ApproachOption intoNortherly = selector.select(rw, state, northerly);
+  CHECK(intoNortherly.runwayEnd == 0);
+  CHECK(intoNortherly.headwind > 20.0);
+
+  // Reverse the wind and the choice must reverse with it, from the same
+  // position: this is the wind deciding, not the geometry.
+  const nav::LayeredWind southerly = nav::LayeredWind::fromBearing(25.0, kPi);
+  const ApproachOption intoSoutherly = selector.select(rw, state, southerly);
+  CHECK(intoSoutherly.runwayEnd == 1);
+  CHECK(intoSoutherly.headwind > 20.0);
+}
+
+TEST(AlignmentCircleGoesOnTheSideTheVehicleIsAlreadyOn) {
+  const ApproachSelector selector = makeSelector();
+  const nav::Runway rw = northSouthRunway();
+  const nav::NoWind still;
+
+  // Well off to the east, approaching from the south. Landing north, east is
+  // the vehicle's right, so the circle belongs on the right.
+  const VehicleState east = approaching(60000.0, 25000.0, 12000.0, 200.0);
+  const ApproachOption fromEast = selector.select(rw, east, still);
+
+  const VehicleState west = approaching(60000.0, -25000.0, 12000.0, 200.0);
+  const ApproachOption fromWest = selector.select(rw, west, still);
+
+  // Whatever end each picks, the two must not choose the same side: a vehicle
+  // to the east and one to the west cannot both be better served by the same
+  // circle.
+  CHECK(fromEast.hacSide != fromWest.hacSide);
+}
+
+TEST(TooLittleEnergyIsRejectedRatherThanFlown) {
+  const ApproachSelector selector = makeSelector();
+  const nav::Runway rw = northSouthRunway();
+  const nav::NoWind still;
+
+  // A long way out and very low: nothing can reach.
+  const VehicleState state = approaching(200000.0, 0.0, 2000.0, 150.0);
+
+  std::vector<ApproachOption> options;
+  selector.select(rw, state, still, &options);
+  for (const ApproachOption &o : options) {
+    CHECK(!o.feasible);
+    CHECK(std::string(o.rejection).find("energy") != std::string::npos);
+  }
+}
+
+TEST(SurplusEnergyBuysALongerApproachRatherThanACloserOne) {
+  const ApproachSelector selector = makeSelector();
+  const nav::Runway rw = northSouthRunway();
+  const nav::NoWind still;
+
+  // Deliberately high and fast for the distance: the vehicle has energy it must
+  // get rid of, and the only way to spend it is to fly further or turn more.
+  const VehicleState rich = approaching(60000.0, 0.0, 34000.0, 320.0);
+
+  std::vector<ApproachOption> options;
+  const ApproachOption best = selector.select(rw, rich, still, &options);
+
+  double shortest = 1e30;
+  for (const ApproachOption &o : options) shortest = std::min(shortest, o.requiredRange);
+
+  // Picking the nearest threshold with surplus energy is the mistake this whole
+  // selection exists to avoid: it arrives with energy and nothing left to spend
+  // it on, which is an overshoot.
+  CHECK(best.requiredRange > shortest);
+}
+
+TEST(ScarceEnergyPicksTheShortestApproachAvailable) {
+  const ApproachSelector selector = makeSelector();
+  const nav::Runway rw = northSouthRunway();
+  const nav::NoWind still;
+
+  // Low for the distance: now the shortest way home is the right answer, and
+  // the same selector has to reach the opposite conclusion.
+  const VehicleState poor = approaching(60000.0, 0.0, 21000.0, 180.0);
+
+  std::vector<ApproachOption> options;
+  const ApproachOption best = selector.select(rw, poor, still, &options);
+
+  double shortest = 1e30;
+  for (const ApproachOption &o : options) shortest = std::min(shortest, o.requiredRange);
+  CHECK_NEAR(best.requiredRange, shortest, 1.0);
+}
+
+TEST(RangeAroundTheSpiralExceedsTheStraightLine) {
+  const nav::Runway rw = northSouthRunway();
+  const HacGeometry hac = geometry();
+  const Target target = rw.target(0);
+
+  const VehicleState state = approaching(60000.0, 0.0, 12000.0, 200.0);
+  double turnAngle = 0.0, turnRadius = 0.0;
+  const double around =
+      groundTrackRange(target, 1, hac, state.lat, state.lon, kRadius, turnAngle, turnRadius);
+  const double direct =
+      nav::greatCircleRange(state.lat, state.lon, target.lat, target.lon, kRadius);
+
+  // The long way is longer, and by enough to matter: this difference is what
+  // makes using straight line distance for the terminal references wrong.
+  CHECK(around > direct);
+  CHECK(around - direct > 1000.0);
+
+  // The spiral opens with the turn still to fly.
+  CHECK(turnRadius >= hac.radius);
+}
