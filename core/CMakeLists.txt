@@ -1,0 +1,29 @@
+# Platform-independent guidance core.
+#
+# This target must configure and build on a machine with no Orbiter installed.
+# If it ever needs an Orbiter or Windows header, the layering is wrong.
+
+add_library(deorb_core STATIC
+  include/deorb/core/Autopilot.h
+  include/deorb/core/Phase.h
+  include/deorb/core/Types.h
+  include/deorb/core/Vec3.h
+  include/deorb/core/VehicleProfile.h
+  include/deorb/core/guidance/IGuidance.h
+  include/deorb/core/nav/Nav.h
+  include/deorb/core/terminal/ITerminal.h
+  src/Autopilot.cpp
+  src/Phase.cpp
+  src/VehicleProfile.cpp
+  src/nav/Nav.cpp
+)
+
+add_library(deorb::core ALIAS deorb_core)
+
+target_include_directories(deorb_core PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+)
+
+target_compile_features(deorb_core PUBLIC cxx_std_17)
+
+set_target_properties(deorb_core PROPERTIES FOLDER core)

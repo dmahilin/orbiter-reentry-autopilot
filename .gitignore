@@ -1,0 +1,22 @@
+# Build output
+build/
+out/
+install/
+*.user
+CMakeUserPresets.json
+.vs/
+.vscode/
+
+# MSVC intermediates
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.idb
+
+# Local telemetry and harness artefacts
+telemetry/
+*.csv
+Orbiter.log

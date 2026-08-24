@@ -1,0 +1,15 @@
+// Orbiter reads IDS_INFO and IDS_TYPE to describe the plugin in the launchpad
+// module list. Without them the entry shows up with no description at all.
+
+#include "resource.h"
+
+#ifdef _WIN32
+LANGUAGE 0x09, 0x01
+#pragma code_page(1252)
+#endif
+
+STRINGTABLE
+BEGIN
+  IDS_INFO  "REENTRY AUTOPILOT:\r\n\r\nAutomatic entry guidance from entry interface to wheel stop, with an MFD mode showing the drag-velocity profile, the current guidance phase and the tracking errors. Select the ""Reentry AP"" MFD mode to use it."
+  IDS_TYPE  "Guidance and control"
+END

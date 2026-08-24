@@ -1,0 +1,156 @@
+#include "deorb/sim3dof/Sim3dof.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "deorb/core/nav/Nav.h"
+
+namespace deorb {
+namespace sim3dof {
+
+namespace {
+
+// Planet angular velocity vector: rotation is about the z axis of the
+// planet-fixed frame by construction of that frame.
+Vec3 omega(const PlanetModel &planet) { return {0.0, 0.0, planet.rotationRate}; }
+
+}  // namespace
+
+Model::Model(const PlanetModel &planet, const VehicleProfile &profile)
+    : planet_(planet), profile_(profile) {}
+
+double Model::density(double altitude) const {
+  if (planet_.scaleHeight <= 0.0) return 0.0;
+  if (altitude < 0.0) altitude = 0.0;
+  return planet_.surfaceDensity * std::exp(-altitude / planet_.scaleHeight);
+}
+
+void Model::reset(const InitialConditions &ic) {
+  state_ = VehicleState{};
+  time_ = 0.0;
+  mass_ = ic.mass;
+
+  const double radius = planet_.meanRadius + ic.altitude;
+  state_.position = nav::sphericalToCartesian(ic.latitude, ic.longitude, radius);
+
+  // Build the velocity from speed, flight path angle and heading in the local
+  // horizon frame, which is the inverse of what nav::velocityToFlightPath does.
+  const double cl = std::cos(ic.latitude);
+  const double sl = std::sin(ic.latitude);
+  const double co = std::cos(ic.longitude);
+  const double so = std::sin(ic.longitude);
+  const Vec3 up{cl * co, cl * so, sl};
+  const Vec3 east{-so, co, 0.0};
+  const Vec3 north = cross(up, east);
+
+  const double vUp = ic.speed * std::sin(ic.fpa);
+  const double vHorizontal = ic.speed * std::cos(ic.fpa);
+  state_.velocity = up * vUp + north * (vHorizontal * std::cos(ic.heading)) +
+                    east * (vHorizontal * std::sin(ic.heading));
+
+  Command none;
+  refreshObservables(none);
+}
+
+void Model::derivative(const Vec3 &position, const Vec3 &velocity, const Command &command,
+                       Vec3 &dPosition, Vec3 &dVelocity) const {
+  dPosition = velocity;
+
+  const double radius = norm(position);
+  const double altitude = radius - planet_.meanRadius;
+  const double speed = norm(velocity);
+
+  // Gravity
+  Vec3 accel{};
+  if (radius > 0.0) accel = position * (-planet_.mu / (radius * radius * radius));
+
+  // Rotating-frame terms. The state is expressed in the planet-fixed frame, so
+  // both must appear explicitly.
+  const Vec3 w = omega(planet_);
+  accel = accel - cross(w, cross(w, position)) - 2.0 * cross(w, velocity);
+
+  if (speed > 1e-6 && mass_ > 0.0) {
+    const double rho = density(altitude);
+    const double qbar = 0.5 * rho * speed * speed;
+    const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0;
+    const double mach = speed / sound;
+
+    const double drag = qbar * profile_.referenceArea * profile_.dragCoefficient(mach);
+    const double lift = qbar * profile_.referenceArea * profile_.liftCoefficient(mach);
+
+    const Vec3 forward = unit(velocity);
+    const Vec3 radial = unit(position);
+    // Component of the local vertical perpendicular to the velocity: the
+    // direction lift points at zero bank.
+    Vec3 liftUp = radial - forward * dot(radial, forward);
+    const double liftUpNorm = norm(liftUp);
+    Vec3 liftDir{};
+    if (liftUpNorm > 1e-9) {
+      liftUp = liftUp / liftUpNorm;
+      const Vec3 right = cross(forward, liftUp);
+      liftDir = liftUp * std::cos(command.bank) + right * std::sin(command.bank);
+    }
+
+    accel = accel + (forward * (-drag) + liftDir * lift) / mass_;
+  }
+
+  dVelocity = accel;
+}
+
+void Model::step(const Command &command, double dt) {
+  if (dt <= 0.0) return;
+
+  // Classic RK4. Entry guidance runs at a few hertz while the trajectory has
+  // time constants of tens of seconds, so this is comfortably stable at the
+  // step sizes the harness uses.
+  Vec3 k1p, k1v, k2p, k2v, k3p, k3v, k4p, k4v;
+  const Vec3 p0 = state_.position;
+  const Vec3 v0 = state_.velocity;
+
+  derivative(p0, v0, command, k1p, k1v);
+  derivative(p0 + k1p * (0.5 * dt), v0 + k1v * (0.5 * dt), command, k2p, k2v);
+  derivative(p0 + k2p * (0.5 * dt), v0 + k2v * (0.5 * dt), command, k3p, k3v);
+  derivative(p0 + k3p * dt, v0 + k3v * dt, command, k4p, k4v);
+
+  state_.position = p0 + (k1p + 2.0 * k2p + 2.0 * k3p + k4p) * (dt / 6.0);
+  state_.velocity = v0 + (k1v + 2.0 * k2v + 2.0 * k3v + k4v) * (dt / 6.0);
+  time_ += dt;
+
+  refreshObservables(command);
+}
+
+void Model::refreshObservables(const Command &command) {
+  state_.time = time_;
+  state_.mass = mass_;
+
+  double radius = 0.0;
+  nav::cartesianToSpherical(state_.position, state_.lat, state_.lon, &radius);
+  state_.radius = radius;
+  state_.altitude = radius - planet_.meanRadius;
+
+  nav::velocityToFlightPath(state_.lat, state_.lon, state_.velocity, state_.speed, state_.fpa,
+                            state_.heading);
+
+  state_.density = density(state_.altitude);
+  state_.dynPressure = 0.5 * state_.density * state_.speed * state_.speed;
+  const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0;
+  state_.mach = state_.speed / sound;
+
+  // Reported as accelerations, matching what the adapter measures in Orbiter
+  // from the vessel force vectors.
+  if (mass_ > 0.0) {
+    const double qs = state_.dynPressure * profile_.referenceArea;
+    state_.dragAccel = qs * profile_.dragCoefficient(state_.mach) / mass_;
+    state_.liftAccel = qs * profile_.liftCoefficient(state_.mach) / mass_;
+  } else {
+    state_.dragAccel = 0.0;
+    state_.liftAccel = 0.0;
+  }
+
+  state_.aoa = command.aoa;
+  state_.bank = command.bank;
+  state_.onGround = false;
+}
+
+}  // namespace sim3dof
+}  // namespace deorb
