@@ -46,6 +46,7 @@ bool GuidanceParams::validate(std::vector<std::string> &missing) const {
   requireFinite("azimuth_deadband_low_velocity", azimuthDeadbandLowV, missing);
   requireFinite("min_profile_scale", minProfileScale, missing);
   requireFinite("max_profile_scale", maxProfileScale, missing);
+  requireFinite("crossrange_margin", crossrangeMargin, missing);
 
   // Ordering the phases wrongly produces a guidance that never advances, and
   // the symptom is a vehicle that flies a reasonable-looking profile straight
@@ -61,6 +62,9 @@ bool GuidanceParams::validate(std::vector<std::string> &missing) const {
   if (std::isfinite(minProfileScale) && std::isfinite(maxProfileScale) &&
       minProfileScale >= maxProfileScale) {
     missing.emplace_back("min_profile_scale must be below max_profile_scale");
+  }
+  if (std::isfinite(crossrangeMargin) && (crossrangeMargin <= 0.0 || crossrangeMargin > 1.0)) {
+    missing.emplace_back("crossrange_margin must lie in (0, 1]");
   }
   return missing.empty();
 }

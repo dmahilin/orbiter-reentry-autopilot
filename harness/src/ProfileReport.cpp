@@ -84,9 +84,11 @@ int main(int argc, char **argv) {
   std::printf("  nominal range  : %8.0f km  (profile scale 1.00)\n", nominal / 1000.0);
   std::printf("  longest range  : %8.0f km  (profile scale %.2f)\n",
               fp.maxRange / 1000.0, vehicle.guidance.minProfileScale);
-  std::printf("  crossrange     : %8.0f km  either side at %.0f deg of bank\n\n",
+  std::printf("  crossrange     : %8.0f km  bound, one reversal at %.0f deg of bank\n",
               fp.maxCrossrange / 1000.0,
               vehicle.maxBankAngle * 180.0 / 3.14159265358979323846);
+  std::printf("  usable         : %8.0f km  what targeting may aim into, margin %.2f\n\n",
+              fp.usableCrossrange / 1000.0, vehicle.guidance.crossrangeMargin);
 
   std::printf("reference drag profile\n");
   std::printf("   speed   mach     phase          D_ref   hdot_ref   scale-1 range\n");

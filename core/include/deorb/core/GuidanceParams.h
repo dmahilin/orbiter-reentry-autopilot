@@ -65,6 +65,12 @@ struct GuidanceParams {
   double minProfileScale = 0.0;  // key: min_profile_scale
   double maxProfileScale = 0.0;  // key: max_profile_scale
 
+  // How much of the theoretical crossrange bound the deorbit targeting is
+  // allowed to use. The bound assumes one ideal reversal at the midpoint; the
+  // lateral loop flies several smaller ones and each costs energy, so aiming at
+  // the edge of the bound would produce entries the lateral loop cannot save.
+  double crossrangeMargin = 0.0;  // key: crossrange_margin
+
   // Azimuth error deadband at a given velocity, linearly interpolated between
   // the two breakpoints and clamped outside them.
   double azimuthDeadband(double speed) const;

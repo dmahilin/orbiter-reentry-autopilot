@@ -25,10 +25,22 @@ namespace guidance {
 // What the entry can still reach from a given speed. The deorbit burn does not
 // have to place the vehicle on the runway centreline: it has to place it inside
 // this, and the entry guidance takes out the rest with bank.
+//
+// maxCrossrange is an upper bound, not a plan. It is computed for a single
+// reversal at the midpoint, which is the most lateral offset the vehicle could
+// ever reach. The lateral loop does not fly that: it holds bank sign until the
+// azimuth error leaves a velocity-dependent deadband and then reverses, several
+// times over an entry, which nulls the error continuously instead of building
+// it up and taking it out again. Several small reversals cost energy that one
+// big one does not, so the flown capability is always below this bound.
+//
+// Targeting must therefore aim well inside it. usableCrossrange applies the
+// margin from the guidance parameters and is the number to compare against.
 struct Footprint {
   double minRange = 0.0;       // at maximum profile scale: steepest, shortest [m]
   double maxRange = 0.0;       // at minimum profile scale: shallowest, longest [m]
-  double maxCrossrange = 0.0;  // either side, flying at the bank limit [m]
+  double maxCrossrange = 0.0;  // theoretical bound, single reversal [m]
+  double usableCrossrange = 0.0;  // maxCrossrange times the targeting margin [m]
 };
 
 class DragProfile {

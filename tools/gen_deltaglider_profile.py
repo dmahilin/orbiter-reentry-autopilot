@@ -14,6 +14,7 @@ Usage:
 """
 
 import math
+import textwrap
 
 # --- Inputs transcribed from Orbiter 2024, build 2024-12-31 -------------------
 
@@ -116,6 +117,10 @@ GUIDANCE = [
     ("azimuth_deadband_low_velocity", 1000.0, None),
     ("min_profile_scale", 0.5, "How far range control may stretch the profile."),
     ("max_profile_scale", 1.8, None),
+    ("crossrange_margin", 0.7,
+     "Fraction of the crossrange bound the deorbit targeting may aim into. "
+     "The bound assumes one ideal reversal at the midpoint; the lateral loop "
+     "flies several smaller ones and each costs energy."),
 ]
 
 # Reference landing mass used only to turn the stall speed into an approach
@@ -275,7 +280,8 @@ def main():
   print("[guidance]")
   for key, value, note in GUIDANCE:
     if note:
-      print("# %s" % note)
+      for line in textwrap.wrap(note, 70):
+        print("# %s" % line)
     print("%s = %s" % (key, repr(value)))
   print()
   print("# SOURCE  Evaluated from VLiftCoeff and HLiftCoeff (DeltaGlider.cpp:107")

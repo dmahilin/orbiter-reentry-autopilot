@@ -192,6 +192,7 @@ Footprint DragProfile::footprint(double speed, double radius) const {
     cross += std::sin(heading) * (v / d) * step;
   }
   fp.maxCrossrange = std::fabs(cross);
+  fp.usableCrossrange = fp.maxCrossrange * params_.crossrangeMargin;
   return fp;
 }
 
