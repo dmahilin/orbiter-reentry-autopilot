@@ -29,6 +29,10 @@ max_dynamic_pressure = 20000.0
 max_wing_load = 15000.0
 max_bank_deg = 70.0
 max_bank_rate_dps = 5.0
+rcs_roll_torque = 30000.0
+roll_inertia_per_mass = 8.0
+aileron_roll_torque_per_pa = 6.0
+effector_handover_dynp = 5000.0
 speedbrake_drag_area = 4.0
 gear_drag_area = 0.8
 approach_speed = 150.0
@@ -72,6 +76,28 @@ TEST(ProfileParsesEveryKey) {
   std::vector<std::string> missing;
   CHECK(profile.validate(missing));
   CHECK(missing.empty());
+}
+
+TEST(RollAuthorityScalesWithMassAndDynamicPressure) {
+  std::istringstream in(kSyntheticProfile);
+  VehicleProfile profile;
+  std::string error;
+  CHECK(loadVehicleProfile(in, profile, error));
+
+  // 30000 N m against 10000 kg * 8 m^2 of roll inertia.
+  CHECK_NEAR(profile.rcsRollAccel(10000.0), 30000.0 / 80000.0, 1e-12);
+  // Aileron torque is proportional to dynamic pressure.
+  CHECK_NEAR(profile.aileronRollAccel(10000.0, 1000.0), 6000.0 / 80000.0, 1e-12);
+  // At the handover pressure the two effectors must be comparable, which is
+  // what makes the threshold meaningful rather than decorative.
+  const double rcs = profile.rcsRollAccel(10000.0);
+  const double aileron = profile.aileronRollAccel(10000.0, profile.effectorHandoverDynP);
+  CHECK(aileron > 0.9 * rcs);
+  CHECK(aileron < 1.1 * rcs);
+
+  // Degenerate inputs must not produce infinities in the effector mapping.
+  CHECK_NEAR(profile.rcsRollAccel(0.0), 0.0, 0.0);
+  CHECK_NEAR(profile.aileronRollAccel(10000.0, 0.0), 0.0, 0.0);
 }
 
 TEST(AeroTableReturnsGridCornersExactly) {
@@ -166,7 +192,7 @@ TEST(EmptyProfileNamesEveryMissingKey) {
 
   std::vector<std::string> missing;
   CHECK(!profile.validate(missing));
-  CHECK(missing.size() >= 17);
+  CHECK(missing.size() >= 21);
   CHECK(missing.front() == "name");
 }
 

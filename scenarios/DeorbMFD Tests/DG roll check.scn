@@ -1,0 +1,49 @@
+BEGIN_HYPERDESC
+<h1>DeltaGlider roll authority check</h1>
+<p>Development scenario, not a user scenario.</p>
+<p>Places a Delta-glider at 20 km altitude on a decaying suborbital arc at
+roughly Mach 2.3, with no control input. The vessel trims itself
+aerodynamically and descends through the transonic region, which sweeps the
+part of the envelope where the wave drag model is most distinctive.</p>
+<p>With Config\DeorbMFD\aerocheck.enable present, the module writes measured
+and predicted aerodynamic coefficients to deorb_aerocheck_DeltaGlider.csv in
+the Orbiter root directory.</p>
+END_HYPERDESC
+
+BEGIN_ENVIRONMENT
+  System Sol
+  Script DeorbMFD/rollcheck
+  Date MJD 51981.6008401528
+END_ENVIRONMENT
+
+BEGIN_FOCUS
+  Ship GL-01
+END_FOCUS
+
+BEGIN_CAMERA
+  TARGET GL-01
+  MODE Cockpit
+  FOV 60.00
+END_CAMERA
+
+BEGIN_HUD
+  TYPE Surface
+END_HUD
+
+BEGIN_MFD Left
+  TYPE Surface
+END_MFD
+
+BEGIN_SHIPS
+GL-01:DeltaGlider
+  STATUS Orbiting Earth
+  ELEMENTS 3366700.0 0.90720 0.00000 0.00000 0.00000 180.00000 51981.60084015
+  AROT 0.00 0.00 0.00
+  RCSMODE 1
+  AFCMODE 7
+  PRPLEVEL 0:0.30 1:1.00
+  NAVFREQ 0 0
+  XPDR 0
+  GEAR 0.0000 0.0000
+END
+END_SHIPS

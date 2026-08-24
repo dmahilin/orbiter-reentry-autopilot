@@ -16,7 +16,7 @@ constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
 
 // Below this the measured coefficients are dominated by division noise.
 constexpr double kMinDynPressure = 10.0;  // [Pa]
-constexpr double kSampleInterval = 0.25;  // [s]
+constexpr double kSampleInterval = 0.10;  // [s]
 
 bool enabled() {
   const std::string dir = configDirectory();
@@ -41,7 +41,8 @@ void AeroCheck::start(const std::string &vesselName) {
 
   std::fprintf(file_,
                "simt,altitude,mach,aoa_deg,slip_deg,dynp,mass,"
-               "lift_N,drag_N,cl_measured,cd_measured,cl_profile,cd_profile\n");
+               "lift_N,drag_N,cl_measured,cd_measured,cl_profile,cd_profile,"
+               "bank_deg,rollrate_dps,rollacc_dps2,aileron,elevator\n");
   oapiWriteLogV("DeorbMFD: aero check writing %s", path.c_str());
 }
 
@@ -65,10 +66,24 @@ void AeroCheck::sample(const VESSEL *vessel, const VehicleProfile &profile, doub
   const double lift = v->GetLift();
   const double drag = v->GetDrag();
 
-  std::fprintf(file_, "%.3f,%.1f,%.4f,%.3f,%.3f,%.2f,%.1f,%.2f,%.2f,%.6f,%.6f,%.6f,%.6f\n",
+  // Roll authority is the other quantity that has to be measured rather than
+  // assumed: a bank rate limit in the profile means nothing until the vehicle
+  // has been shown to achieve it. Roll is rotation about the vessel z axis,
+  // which points forward.
+  VECTOR3 avel{0.0, 0.0, 0.0};
+  VECTOR3 aacc{0.0, 0.0, 0.0};
+  v->GetAngularVel(avel);
+  v->GetAngularAcc(aacc);
+
+  std::fprintf(file_,
+               "%.3f,%.1f,%.4f,%.3f,%.3f,%.2f,%.1f,%.2f,%.2f,%.6f,%.6f,%.6f,%.6f,"
+               "%.3f,%.4f,%.5f,%.4f,%.4f\n",
                simt, v->GetAltitude(), mach, aoa * kRadToDeg, v->GetSlipAngle() * kRadToDeg, q,
                v->GetMass(), lift, drag, lift / (q * area), drag / (q * area),
-               profile.aero.lift(mach, aoa), profile.aero.drag(mach, aoa));
+               profile.aero.lift(mach, aoa), profile.aero.drag(mach, aoa),
+               v->GetBank() * kRadToDeg, avel.z * kRadToDeg, aacc.z * kRadToDeg,
+               v->GetControlSurfaceLevel(AIRCTRL_AILERON),
+               v->GetControlSurfaceLevel(AIRCTRL_ELEVATOR));
 
   lastSample_ = simt;
 }

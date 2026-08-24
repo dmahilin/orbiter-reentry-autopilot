@@ -122,6 +122,16 @@ double AeroTable::liftToDrag(double mach, double aoa) const {
   return lift(mach, aoa) / cd;
 }
 
+double VehicleProfile::rcsRollAccel(double mass) const {
+  if (mass <= 0.0 || rollInertiaPerMass <= 0.0) return 0.0;
+  return rcsRollTorque / (mass * rollInertiaPerMass);
+}
+
+double VehicleProfile::aileronRollAccel(double mass, double dynPressure) const {
+  if (mass <= 0.0 || rollInertiaPerMass <= 0.0 || dynPressure <= 0.0) return 0.0;
+  return aileronRollTorquePerPa * dynPressure / (mass * rollInertiaPerMass);
+}
+
 bool VehicleProfile::validate(std::vector<std::string> &missing) const {
   if (name.empty()) missing.emplace_back("name");
   requireFinite("reference_area", referenceArea, missing);
@@ -132,6 +142,10 @@ bool VehicleProfile::validate(std::vector<std::string> &missing) const {
   requireFinite("max_wing_load", maxWingLoad, missing);
   requireFinite("max_bank_deg", maxBankAngle, missing);
   requireFinite("max_bank_rate_dps", maxBankRate, missing);
+  requireFinite("rcs_roll_torque", rcsRollTorque, missing);
+  requireFinite("roll_inertia_per_mass", rollInertiaPerMass, missing);
+  requireFinite("aileron_roll_torque_per_pa", aileronRollTorquePerPa, missing);
+  requireFinite("effector_handover_dynp", effectorHandoverDynP, missing);
   requireFinite("speedbrake_drag_area", speedbrakeDragArea, missing);
   requireFinite("gear_drag_area", gearDragArea, missing);
   requireFinite("approach_speed", approachSpeed, missing);
@@ -156,6 +170,10 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
   profile.maxWingLoad = nan;
   profile.maxBankAngle = nan;
   profile.maxBankRate = nan;
+  profile.rcsRollTorque = nan;
+  profile.rollInertiaPerMass = nan;
+  profile.aileronRollTorquePerPa = nan;
+  profile.effectorHandoverDynP = nan;
   profile.speedbrakeDragArea = nan;
   profile.gearDragArea = nan;
   profile.approachSpeed = nan;
@@ -245,6 +263,10 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
     else if (key == "max_wing_load") profile.maxWingLoad = v;
     else if (key == "max_bank_deg") profile.maxBankAngle = v * kDegToRad;
     else if (key == "max_bank_rate_dps") profile.maxBankRate = v * kDegToRad;
+    else if (key == "rcs_roll_torque") profile.rcsRollTorque = v;
+    else if (key == "roll_inertia_per_mass") profile.rollInertiaPerMass = v;
+    else if (key == "aileron_roll_torque_per_pa") profile.aileronRollTorquePerPa = v;
+    else if (key == "effector_handover_dynp") profile.effectorHandoverDynP = v;
     else if (key == "speedbrake_drag_area") profile.speedbrakeDragArea = v;
     else if (key == "gear_drag_area") profile.gearDragArea = v;
     else if (key == "approach_speed") profile.approachSpeed = v;

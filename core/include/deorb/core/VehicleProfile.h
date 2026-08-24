@@ -68,6 +68,20 @@ struct VehicleProfile {
   double maxBankAngle = 0.0;    // key: max_bank_deg
   double maxBankRate = 0.0;     // key: max_bank_rate_dps
 
+  // Roll authority. The effector mapping is configuration, not code: the
+  // autopilot emits a bank demand and this decides which effector serves it at
+  // a given dynamic pressure. Handover thresholds are vehicle-specific and must
+  // be measured, never copied from another vehicle.
+  double rcsRollTorque = 0.0;           // key: rcs_roll_torque [N m]
+  double rollInertiaPerMass = 0.0;      // key: roll_inertia_per_mass [m^2]
+  double aileronRollTorquePerPa = 0.0;  // key: aileron_roll_torque_per_pa
+  double effectorHandoverDynP = 0.0;    // key: effector_handover_dynp [Pa]
+
+  // Roll acceleration available from each effector at a given mass and dynamic
+  // pressure [rad/s^2]. Returns 0 when the profile lacks the data.
+  double rcsRollAccel(double mass) const;
+  double aileronRollAccel(double mass, double dynPressure) const;
+
   // Extra drag areas, referenced to the same free stream dynamic pressure as
   // the aerodynamic table. Divide by referenceArea to get a drag coefficient
   // increment.

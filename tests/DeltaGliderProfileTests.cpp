@@ -114,3 +114,24 @@ TEST(DeltaGliderApproachSpeedClearsStall) {
   CHECK(profile.approachSpeed > profile.touchdownSpeed);
   CHECK(profile.touchdownSpeed > stall);
 }
+
+TEST(DeltaGliderRollAuthorityCoversTheEntryEnvelope) {
+  VehicleProfile profile;
+  std::string error;
+  CHECK(loadShippedProfile(profile, error));
+
+  // Measured entry mass in the check runs. The bank rate the guidance is
+  // allowed to command has to be reachable in a fraction of a second, or the
+  // lateral loop is writing cheques the vehicle cannot cash.
+  const double mass = 15470.0;
+  const double rcs = profile.rcsRollAccel(mass);
+  CHECK(rcs > 0.2);  // rad/s^2
+
+  const double timeToRate = profile.maxBankRate / rcs;
+  CHECK(timeToRate < 1.0);  // seconds, on RCS alone with no aerodynamic help
+
+  // The handover pressure must be where the two effectors actually cross over.
+  const double aileron = profile.aileronRollAccel(mass, profile.effectorHandoverDynP);
+  CHECK(aileron > 0.9 * rcs);
+  CHECK(aileron < 1.1 * rcs);
+}

@@ -55,6 +55,28 @@ MAX_DYN_PRESSURE = 300e3  # [Pa]
 # DeltaGlider.h:33, standard (non-scramjet) configuration.
 EMPTY_MASS = 11000.0
 
+# --- Roll authority ----------------------------------------------------------
+
+# DeltaGlider.cpp:1023-1028, THGROUP_ATT_BANKLEFT and BANKRIGHT: two thrusters
+# per direction at x = +-6 m, each MAX_RCS_THRUST = 2500 N (DeltaGlider.h:57).
+RCS_ROLL_TORQUE = 2 * 2500.0 * 6.0  # [N m]
+
+# DeltaGlider.cpp:891, SetPMI(_V(15.5, 22.1, 7.7)). Orbiter's PMI is the
+# principal moment of inertia divided by mass, so the roll inertia about the
+# forward axis is mass * 7.7.
+ROLL_INERTIA_PER_MASS = 7.7  # [m^2]
+
+# MEASURED. Roll acceleration per unit dynamic pressure at full aileron,
+# converted to torque, from the step responses in the roll check run of
+# 2026-08-24: median 2.841e-3 deg/s2/Pa at 15467 kg.
+#
+# Deriving it instead from DeltaGlider.cpp:1058-1059 (two ailerons, area 0.3,
+# dCl 1.7, arm 7.5 m) gives 7.65 N m/Pa, 30 per cent higher. The gap is the
+# 1 second actuator delay in the same CreateControlSurface3 call: the surface
+# is still travelling when the step response is measured, which is also the
+# authority the autopilot will actually get.
+AILERON_ROLL_TORQUE_PER_PA = 5.9  # [N m / Pa] at full deflection
+
 # Reference landing mass used only to turn the stall speed into an approach
 # speed. Empty mass plus a residual propellant load.
 REFERENCE_LANDING_MASS = 13000.0
@@ -140,6 +162,7 @@ def main():
   print("#   SOURCE    transcribed from Orbitersdk/samples/DeltaGlider, the vessel")
   print("#             implementation Orbiter itself flies")
   print("#   DERIVED   computed from SOURCE values by a stated rule")
+  print("#   MEASURED  observed in the simulator, see doc/aero-verification.md")
   print("#   CANDIDATE a design choice that has NOT been flown yet. Every")
   print("#             CANDIDATE is a placeholder until the harness has scored it.")
   print("#")
@@ -170,8 +193,23 @@ def main():
   print("entry_aoa_end_mach = 3.0")
   print("taem_aoa_deg = 10.0")
   print()
-  print("# CANDIDATE  Bank authority. Neither limit has been measured against the")
-  print("#            vessel's actual roll response. Placeholders.")
+  print("# SOURCE  DeltaGlider.cpp:1023-1028 bank thruster group, 2 x 2500 N at")
+  print("#         6 m, and DeltaGlider.cpp:891 SetPMI z component.")
+  print("rcs_roll_torque = %.0f" % RCS_ROLL_TORQUE)
+  print("roll_inertia_per_mass = %.1f" % ROLL_INERTIA_PER_MASS)
+  print("# MEASURED  Aileron step responses, low roll rate so damping is")
+  print("#           negligible. Includes the 1 s actuator delay.")
+  print("aileron_roll_torque_per_pa = %.1f" % AILERON_ROLL_TORQUE_PER_PA)
+  print("# DERIVED  Dynamic pressure at which full aileron matches the RCS bank")
+  print("#          torque. Below it roll is an RCS job, above it an aileron one.")
+  print("effector_handover_dynp = %.0f" % (RCS_ROLL_TORQUE / AILERON_ROLL_TORQUE_PER_PA))
+  print()
+  print("# CANDIDATE  How much bank the guidance may command, and how fast.")
+  print("#            Authority is not the constraint: the measured roll")
+  print("#            acceleration reaches 5 deg/s in well under a second")
+  print("#            everywhere in the entry envelope, and the vehicle hit")
+  print("#            252 deg/s of roll rate during the check. These are")
+  print("#            smoothness limits and belong to the cost function.")
   print("max_bank_deg = 70.0")
   print("max_bank_rate_dps = 5.0")
   print()

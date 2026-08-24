@@ -81,3 +81,68 @@ Everything marked CANDIDATE in the profile: entry angle of attack, bank angle
 and bank rate limits, and the whole terminal area geometry. Those are design
 choices and control authority questions, not vessel constants, and they stay
 placeholders until the harness has flown and scored them.
+
+---
+
+# Roll authority and effector handover
+
+## Why this had to be measured
+
+`max_bank_rate_dps` is a promise that the vehicle can follow the commanded
+roll. The bank magnitude loop and the bank sign loop both depend on it, and
+copying a Shuttle number into a 15-tonne glider would be exactly the mistake
+the release principles warn about.
+
+Two effectors produce roll, and the point where authority passes from one to
+the other is vehicle-specific.
+
+## RCS, derived from source
+
+`DeltaGlider.cpp:1023-1028` creates the bank thruster groups: two thrusters per
+direction at x = +-6 m, each `MAX_RCS_THRUST` = 2500 N. Roll torque is therefore
+2 * 2500 * 6 = **30 000 N m**.
+
+`SetPMI(_V(15.5, 22.1, 7.7))` at `DeltaGlider.cpp:891` gives the roll inertia as
+mass * 7.7 m2. At the 15 470 kg entry mass measured in the check runs that is
+119 000 kg m2, so RCS alone produces **14.4 deg/s2**.
+
+## Ailerons, measured
+
+`scripts/rollcheck.lua` steps the ailerons through alternating deflections while
+the vehicle descends across four decades of dynamic pressure. Alternating rather
+than ramping matters: each reversal gives a clean step response from a known
+roll rate.
+
+The analysis keeps only samples where the roll rate is still under 8 deg/s.
+Above that the `SetRotDrag` damping term dominates and the measured acceleration
+says more about damping than about control power. In this run the vehicle
+reached 252 deg/s of roll rate, which is what the unfiltered data was full of.
+
+46 clean step samples give **2.84e-3 deg/s2 per Pa** at full aileron
+(quartiles 2.14e-3 to 3.52e-3), which converts to **5.9 N m/Pa**.
+
+Deriving the same number from `DeltaGlider.cpp:1058-1059` (two ailerons, area
+0.3 m2, dCl 1.7, arm 7.5 m) gives 7.65 N m/Pa, 30 per cent higher. The gap is
+the 1 second actuator delay in the same `CreateControlSurface3` call: the
+surface is still travelling when the step response happens. The measured value
+is the authority the autopilot actually gets, so that is the one in the profile.
+
+## Handover
+
+Full aileron matches the RCS bank torque at
+
+    30 000 / 5.9 = 5 085 Pa
+
+Below that dynamic pressure roll is an RCS job, above it an aileron one. This is
+`effector_handover_dynp` in the profile, and it is a measured crossover rather
+than a threshold borrowed from another vehicle.
+
+## What this says about the bank rate limit
+
+Authority is not the constraint anywhere in the entry envelope. On RCS alone the
+vehicle reaches 5 deg/s in 0.35 s with no aerodynamic help at all, and the check
+run showed it will happily roll at 250 deg/s.
+
+So `max_bank_rate_dps` is not a vehicle limit. It is a smoothness choice, and it
+belongs in the cost function the harness optimises against, alongside RCS
+propellant used and bank oscillation amplitude. It stays CANDIDATE.
