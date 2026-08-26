@@ -180,7 +180,22 @@ constexpr double kFlareErrorFraction = 0.1;
 // and the arrival is firm; getting to one or two needs the flare to begin
 // higher than the plain geometric threshold allows, which is the open item
 // above rather than something this constant can fix on its own.
-constexpr double kTouchdownSink = 4.0;  // [m/s]
+constexpr double kTouchdownSink = 1.5;  // [m/s]
+
+// Height at which the vehicle stops flying the path and simply holds that sink.
+//
+// A plain number, deliberately, after two derived ones failed. Deriving it from
+// the current sink rate makes the threshold depend on the quantity it controls
+// and the rule chatters; latching that derivation freezes it at whatever the
+// steep slope was doing and the vehicle floats the runway. A constant does
+// neither: it cannot chatter because it does not move, and it cannot run away
+// because it is bounded by construction.
+//
+// Thirty metres is the project owner's call. The shallow line at 132 m/s
+// already produces 3.5 m/s of sink on its own, so the last thirty metres are
+// where the difference between four metres per second and one and a half has to
+// be made, and there is nothing below them to make it in.
+constexpr double kSinkHoldHeight = 30.0;  // [m]
 
 // The reference on final never asks for less sink than this. Not a target: a
 // bound, so that no branch of the reference can flatten the approach out or
@@ -1654,7 +1669,7 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // At 12.66 m/s of sink that puts the start at about twenty-seven metres, and
   // it moves with the sink rate rather than staying put, which is the point: a
   // vehicle arriving faster starts higher.
-  // Back to the height where the reference path crosses the threshold.
+  // A fixed height, and below it the path stops mattering.
   //
   // Two cleverer versions were flown and both failed in ways the simple one
   // does not. Deriving the height from the current sink rate makes the
@@ -1671,7 +1686,7 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // the flare should begin where the sink can still be arrested, and that
   // depends on the sink and on how long the vehicle takes to rotate - but a
   // threshold that works beats two that oscillate.
-  const double sinkHoldHeight = referenceAltitude(0.0);
+  const double sinkHoldHeight = kSinkHoldHeight;
   if (onFinalApproach && heightAboveRunway <= sinkHoldHeight) {
     href = heightAboveRunway;
     hdotRef = -kTouchdownSink;
@@ -2450,15 +2465,29 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     // So the angle of attack is latched at the value the approach arrived with
     // and held. The vehicle settles on the attitude it was trimmed at, which is
     // what a pilot does and what the airframe is shaped for.
-    if (heightAboveRunway <= kAttitudeHoldHeight) {
-      if (!holdingAttitude_) {
-        holdingAttitude_ = true;
-        holdAoa_ = command.aoa;
-      }
-      command.aoa = holdAoa_;
-    } else {
-      holdingAttitude_ = false;
-    }
+    //
+    // ...and that reasoning is now wrong, because what it was a substitute for
+    // exists.
+    //
+    // Latching the attitude was written when the loop could not hold a sink
+    // rate and freezing it was better than letting it thrash. It holds the
+    // ANGLE, and the angle is not what has to stay constant: airspeed is still
+    // decaying through the last twenty metres, lift goes as its square, and a
+    // frozen angle therefore means falling lift and a growing sink exactly when
+    // neither can be afforded.
+    //
+    // Measured on 2026-08-27, with the sink hold from thirty metres working
+    // perfectly above it - 1.8 to 1.9 m/s held for eight hundred metres of
+    // runway - the attitude froze at 1.26 degrees and the sink went 1.91, 2.46,
+    // 3.45, 4.33, 4.84 while the speed fell from 130 to 120. The vehicle
+    // touched down at 4.47 m/s having been at 1.9 twenty metres earlier.
+    //
+    // The loop below thirty metres now holds a sink rate rather than a path,
+    // which is the whole of what the last seconds need, and it has to keep
+    // working to hold it: as the speed decays the angle must RISE to keep the
+    // same lift. That is what a pilot does in the last seconds and it is the
+    // opposite of holding still.
+    holdingAttitude_ = false;
 
     // Speedbrake: the energy surplus is the command. Dynamic pressure is a
     // limit, not a target.
