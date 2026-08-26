@@ -182,6 +182,19 @@ constexpr double kFlareErrorFraction = 0.1;
 // above rather than something this constant can fix on its own.
 constexpr double kTouchdownSink = 1.5;  // [m/s]
 
+// ...and half of that over the last half of the hold.
+//
+// Two stages, at the project owner's request: one to two metres per second down
+// to the middle of the hold, then a half to one for the rest, so the wheels
+// meet the runway at the gentle end of the band rather than the firm one.
+//
+// Ramped rather than stepped. Every threshold in this file that switched
+// abruptly has cost a flight - the sink hold that fired at two kilometres, the
+// below-slope fence that slammed the nose up at every crossing, the flare
+// height that chattered against its own effect. A reference that jumps is a
+// relay however sensible the two values on either side of it are.
+constexpr double kTouchdownSinkFinal = 0.75;  // [m/s]
+
 // Height at which the vehicle stops flying the path and simply holds that sink.
 //
 // A plain number, deliberately, after two derived ones failed. Deriving it from
@@ -1689,7 +1702,11 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   const double sinkHoldHeight = kSinkHoldHeight;
   if (onFinalApproach && heightAboveRunway <= sinkHoldHeight) {
     href = heightAboveRunway;
-    hdotRef = -kTouchdownSink;
+    // Linear from kTouchdownSink at the halfway height to kTouchdownSinkFinal at
+    // the ground, so the two stages meet without a step.
+    const double half = 0.5 * sinkHoldHeight;
+    const double f = std::clamp(heightAboveRunway / std::max(half, 1.0), 0.0, 1.0);
+    hdotRef = -(kTouchdownSinkFinal + f * (kTouchdownSink - kTouchdownSinkFinal));
   }
 
   // On final the reference always descends. It may never ask for level flight
