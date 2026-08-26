@@ -174,6 +174,12 @@ constexpr double kFlareErrorFraction = 0.1;
 // half kilometres along at 64 m/s against a design of 150. At four it takes
 // four and a half seconds and about seven hundred metres, which is where a
 // landing belongs.
+// Sink to hold through the last few metres and to touch down at.
+//
+// The landing gear band is one to four metres per second. Four is the top of it
+// and the arrival is firm; getting to one or two needs the flare to begin
+// higher than the plain geometric threshold allows, which is the open item
+// above rather than something this constant can fix on its own.
 constexpr double kTouchdownSink = 4.0;  // [m/s]
 
 // The reference on final never asks for less sink than this. Not a target: a
@@ -585,7 +591,7 @@ bool TaemTerminal::configure(const VehicleProfile &profile, const PlanetModel &p
       std::max(referenceAltitude(geometry_.finalDistance) - geometry_.flareEntry, 1.0);
   verticalFrequency_ = std::sqrt(allowance / sizingAltitudeError_);
   // The same derivation at the scale of the final straight.
-  finalFrequency_ = std::sqrt(allowance / std::max(0.25 * geometry_.flareEntry, 1.0));
+  finalFrequency_ = std::sqrt(allowance / std::max(0.125 * geometry_.flareEntry, 1.0));
   verticalDamping_ = kVerticalDamping;
 
   // The integral that turns the vertical channel from a PD into a PID.
@@ -1606,8 +1612,67 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // crossed the threshold at 797 m, the condition was satisfied, the reference
   // became "hold the height you have", and it flew eighteen kilometres down the
   // runway at four metres per second of sink.
-  if (frame.x >= geometry_.touchdownAim && onFinalApproach &&
-      heightAboveRunway <= referenceAltitude(geometry_.flareEnd)) {
+  //
+  // On HEIGHT alone, not on where the vehicle is along the runway.
+  //
+  // The position test was the wrong one twice over. It let the rule fire two
+  // thousand metres up on a vehicle that crossed the aim point high, and it
+  // kept the rule OFF for a vehicle in the last twenty metres that had not
+  // reached the aim point yet - which is the case that matters, because that is
+  // where the reference path runs out of usable slope and the vehicle needs a
+  // sink rate rather than a line.
+  //
+  // Measured on 2026-08-26: at twenty-seven metres the vehicle was on its path
+  // to within ten centimetres, and over the next fifteen metres of descent it
+  // rose eleven metres above it, hung there, lost speed from 124 m/s and
+  // dropped on at 3.97 m/s. The flare arrested the sink to nothing instead of
+  // leaving the one to four metres per second a landing gear is built for.
+  //
+  // The height is where the reference path crosses the threshold, which is the
+  // shallow line at its aim point: (0 + touchdownAim) tan(inner), about
+  // eighteen metres for this geometry. Below that the path has nothing left to
+  // say - it is within its own last few metres of the ground - and holding a
+  // sink rate is the whole of the task.
+  // Start pulling at the height where the sink CAN still be arrested, which is
+  // kinematics and nothing else.
+  //
+  //     h = (hdot^2 - hdot_touchdown^2) / (2 a)
+  //
+  // Two earlier answers to this were both wrong. Taking it from where the
+  // reference line crosses the threshold is a geometric number that knows
+  // nothing about how fast the vehicle is falling. Taking it from the speed the
+  // vehicle can afford to give away assumes there is speed spare, and a vehicle
+  // arriving slow has none - it still has to arrest the sink, and it has to
+  // begin sooner rather than later.
+  //
+  // The acceleration is the one the flare arc is designed around: the geometry
+  // states its own peak load factor, 1.3 g for this vehicle, so 0.3 g of it is
+  // available to bend the path. The recordings agree - the vertical command
+  // through the flare sits at 2.5 to 2.8 m/s^2 against the 2.94 that figure
+  // implies.
+  //
+  // At 12.66 m/s of sink that puts the start at about twenty-seven metres, and
+  // it moves with the sink rate rather than staying put, which is the point: a
+  // vehicle arriving faster starts higher.
+  // Back to the height where the reference path crosses the threshold.
+  //
+  // Two cleverer versions were flown and both failed in ways the simple one
+  // does not. Deriving the height from the current sink rate makes the
+  // threshold depend on the quantity it controls: the rule fires, the reference
+  // sink drops, the vehicle slows, the threshold falls below the height the
+  // vehicle has, and it switches off again - a relay, and the shallow approach
+  // hunted visibly. Latching it so it cannot switch off removes the hunting and
+  // replaces it with a hold that never ends: flown, the vehicle carried 1.5 m/s
+  // of sink the whole length of the runway at thirty to sixty metres, raised
+  // the nose to sixteen degrees, decayed from 140 m/s to 42 and landed on the
+  // far end.
+  //
+  // The plain geometric height has neither failure. It is not the last word -
+  // the flare should begin where the sink can still be arrested, and that
+  // depends on the sink and on how long the vehicle takes to rotate - but a
+  // threshold that works beats two that oscillate.
+  const double sinkHoldHeight = referenceAltitude(0.0);
+  if (onFinalApproach && heightAboveRunway <= sinkHoldHeight) {
     href = heightAboveRunway;
     hdotRef = -kTouchdownSink;
   }
@@ -1677,12 +1742,15 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // reason its frequency is the arc's own duration: the arc is the manoeuvre,
   // and an error the size of the whole of it should already be asking for
   // everything the vehicle has.
-  // The straight is sized on a QUARTER of the flare entry height.
+  // The straight is sized on an EIGHTH of the flare entry height.
   //
   // Sized on the whole of it the loop runs at 0.136 rad/s and settles in about
   // thirty-three seconds, which is inside the straight but only just: measured
   // on 2026-08-26 a sixty-six metre error took from 1400 m down to 260 m to
-  // close. A quarter of the height is 0.27 rad/s and settles in seventeen.
+  // close. A quarter of the height is 0.27 rad/s and settles in seventeen, and
+  // flown that way it held the whole straight within four metres with no sign
+  // of a limit cycle - so an eighth, 0.38 rad/s and twelve seconds, is the next
+  // step and the margin below the airframe mode is still a factor of thirteen.
   //
   // This is a choice and it has a price. The bandwidth cannot be raised without
   // limit: at 16 kPa the airframe's own short period sits at 0.82 Hz, and a
@@ -1692,11 +1760,44 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // as fast as the arithmetic would allow, and it must be re-flown if the
   // approach speed or the geometry changes.
   const double sizeUse = inFlare      ? std::max(geometry_.flareEntry, 1.0)
-                         : onStraight ? std::max(0.25 * geometry_.flareEntry, 1.0)
+                         : onStraight ? std::max(0.125 * geometry_.flareEntry, 1.0)
                                       : sizingAltitudeError_;
+  // The reference's OWN vertical acceleration, fed forward.
+  //
+  // On a straight line the reference has none and this is zero. On the flare arc
+  // it is the whole manoeuvre, and a second-order tracker asked to produce it
+  // out of its error term must first BUILD an error to work from. That lag is
+  // proportional to the curvature and it is what the recordings show: through
+  // the flare the vehicle ran three to nine metres under the path, closing
+  // steadily but never caught up until the arc flattened out at twenty-seven
+  // metres. It was not an offset - it was the loop permanently one step behind
+  // a path that was bending away from it.
+  //
+  // Fed forward, the loop only has to correct the error, which is what it is
+  // for. Differentiated along the path rather than in time: the reference sink
+  // is -Vg slope(r), so its rate of change is -Vg d(slope)/dr times dr/dt, and
+  // dr/dt is -Vg. No new constant appears - it is the same slope function the
+  // height and the rate already come from.
+  const double groundSpeed = speed * std::cos(state.fpa);
+  double referenceAccel = 0.0;
+  if (groundSpeed > 1.0) {
+    const double step = 10.0;
+    const double ahead = referenceSlope(hacGeometry(), std::max(referenceRange - step, 0.0));
+    const double here = referenceSlope(hacGeometry(), referenceRange);
+    // d(hdot_ref)/dt = -Vg (dslope/dr)(dr/dt), and dr/dt = -Vg because the range
+    // CLOSES, so the two signs cancel and the result is +Vg^2 dslope/dr. The
+    // slope grows with range, so on the flare arc this is positive: the line is
+    // levelling out and its sink is weakening.
+    //
+    // Written the other way round first time, which is the same magnitude
+    // pushing the wrong way. Flown, the lag through the flare went from nine
+    // metres to twenty and a half.
+    referenceAccel = (here - ahead) / step * groundSpeed * groundSpeed;
+  }
+
   const double nominal =
       verticalCommand(href - heightAboveRunway, hdotRef - hdot, wnUse, sizeUse) +
-      verticalIntegral_;
+      verticalIntegral_ + referenceAccel;
   const double upper = verticalCommand(terminal_.maxEnergy - energy, hdotRef - hdot);
   const double lower = verticalCommand(terminal_.minEnergy - energy, hdotRef - hdot);
   const double energyLimited = median(nominal, upper, lower);
