@@ -77,8 +77,23 @@ struct VehicleState {
 
   // Measured, not predicted. The whole point of drag-profile guidance is that
   // it closes the loop on the drag the vehicle is actually feeling.
+  // Acceleration from the engines, measured rather than commanded. The burn
+  // integrates this to decide when to cut off, because a burn that counts what
+  // it asked for misses by whatever the engine did not deliver, and because the
+  // mass falls throughout so a timed burn is wrong by the mass error.
+  double thrustAccel = 0.0;  // along the thrust axis [m s^-2]
+
   double dragAccel = 0.0;  // along -velocity [m s^-2]
   double liftAccel = 0.0;  // perpendicular to velocity [m s^-2]
+
+  // How much of the pitch authority the controls are actually using, as a
+  // fraction of everything available. One means both the surface and the jets
+  // are on their stops.
+  //
+  // Fed back so the guidance can stop asking for an attitude the vehicle cannot
+  // hold, without anyone having to model the vehicle's pitching moment. The
+  // measurement is the model.
+  double pitchAuthority = 0.0;
 
   double aoa = 0.0;   // [rad]
   double bank = 0.0;  // [rad], positive right wing down
@@ -94,6 +109,64 @@ struct Command {
   double speedbrake = 0.0;   // [0..1]
   double throttle = 0.0;     // [0..1], unused in v1 entry but part of the contract
   bool gearDown = false;
+
+  // Wheel brakes, and the fact that the vehicle is rolling.
+  //
+  // A rolling vehicle is not a flying one and must not be flown. Its wings are
+  // no longer holding it up, its elevator can lift the nose off the runway or
+  // press the gear into it, and its ailerons can put a wingtip down; none of
+  // those is a correction any more, they are ways to lose the vehicle. What is
+  // still worth commanding is the rudder, which steers, and the brakes, which
+  // stop.
+  double wheelBrake = 0.0;   // [0..1]
+  bool rolling = false;      // true from touchdown to wheel stop
+  // Where the thrust has to point, in the planet-fixed frame, for a burn.
+  //
+  // The aerodynamic angles above cannot express this. At three hundred
+  // kilometres there is no airflow to measure an angle of attack against, and
+  // the burn attitude is a statement about the velocity vector rather than
+  // about the air: the vehicle has to face retrograde whether or not that
+  // corresponds to any particular attitude relative to the horizon.
+  //
+  // Only meaningful while thrustAxisValid is set, which is only during the
+  // deorbit phases. Everywhere else the aerodynamic angles govern.
+  Vec3 thrustAxis;
+  bool thrustAxisValid = false;
+
+  // A commanded ATTITUDE, stated as where two body axes should point.
+  //
+  // Two vectors and not three angles. An angle of attack is not an attitude: it
+  // fixes the angle between the nose and the airflow and says nothing about
+  // which way the vehicle is rolled around the airflow, so a controller handed
+  // an angle of attack and a bank has to reconstruct an attitude from them and
+  // can reconstruct a different one every cycle. That is what tumbling looks
+  // like from the outside.
+  //
+  // Stated in the planet-fixed frame, unit, and orthogonal: nose is where body
+  // +z goes, up is where body +y goes. From the pair the whole rotation follows
+  // with no sequence to agree on and no gimbal to lose.
+  Vec3 attitudeNose;
+  Vec3 attitudeUp;
+  bool attitudeValid = false;
+
+  // The attitude error at which the loop holding this command should be
+  // prepared to spend everything it has.
+  //
+  // Not a tolerance and not a deadband: a statement about the manoeuvre. An
+  // entry turn is tens of degrees over minutes and wants a loose yardstick; a
+  // flare is three degrees over four seconds and wants a tight one. The same
+  // controller with the same law serves both, and this is the only thing that
+  // differs. Zero means the loop keeps its own default.
+  double attitudeSaturationError = 0.0;  // [rad]
+
+  // How closely the engine has to be pointed before pointing it better buys
+  // nothing. Not a comfort setting: a pointing error costs the burn a factor of
+  // cos of itself along the wanted direction, so the tolerance is the angle
+  // whose cosine loss equals the tolerance the burn search itself converged to.
+  // Firing thrusters below it spends propellant to improve a number that is
+  // already inside the noise of the thing it feeds.
+  double thrustAxisTolerance = 0.0;  // [rad]
+
   bool valid = false;  // false means "do not touch the controls"
 };
 

@@ -31,21 +31,10 @@
 #include "deorb/core/VehicleProfile.h"
 #include "deorb/core/nav/Runway.h"
 #include "deorb/core/nav/Wind.h"
+#include "deorb/core/terminal/HacGeometry.h"
 
 namespace deorb {
 namespace terminal {
-
-// The alignment path, shared by the selector and the terminal guidance so both
-// are talking about the same circle.
-struct HacGeometry {
-  double radius = 0.0;         // at rollout [m]
-  double radiusGain = 0.0;     // opening of the spiral per radian of turn [m]
-  double finalDistance = 0.0;  // threshold to the alignment tangency point [m]
-  double outerGlideSlope = 0.0;
-  double innerGlideSlope = 0.0;
-  double flareAltitude = 0.0;
-  double approachSpeed = 0.0;
-};
 
 // Ground track range from a position to the runway the long way: to the
 // alignment spiral, around it, and down final. This is the quantity every

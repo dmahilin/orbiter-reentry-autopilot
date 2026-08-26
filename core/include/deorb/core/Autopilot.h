@@ -9,12 +9,17 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "deorb/core/Phase.h"
 #include "deorb/core/Types.h"
 #include "deorb/core/VehicleProfile.h"
+#include "deorb/core/deorbit/DeorbitSolver.h"
 #include "deorb/core/guidance/IGuidance.h"
 #include "deorb/core/nav/Nav.h"
+#include "deorb/core/nav/Runway.h"
+#include "deorb/core/nav/Wind.h"
+#include "deorb/core/terminal/ApproachSelector.h"
 #include "deorb/core/terminal/ITerminal.h"
 
 namespace deorb {
@@ -29,6 +34,12 @@ class Autopilot {
 
   void setPlanet(const PlanetModel &planet);
   void setTarget(const Target &target);
+
+  // The runway, both ends of it. Given this, the autopilot stops flying to a
+  // target somebody nominated and starts choosing between the four approaches
+  // the runway offers. Without it setTarget still works and the choice is not
+  // made, which is what every flight before this did.
+  void setRunway(const nav::Runway &runway);
   void setProfile(const VehicleProfile &profile);
 
   // The autopilot does not create its strategies: the caller chooses which ones
@@ -54,8 +65,55 @@ class Autopilot {
   const PlanetModel &planet() const { return planet_; }
   const Target &target() const { return target_; }
   const VehicleProfile &profile() const { return profile_; }
+  // The deorbit burn, from orbit. Setting a delta-v budget arms it; leaving it
+  // at zero means the vehicle is already on its entry trajectory and the
+  // autopilot starts at the entry interface, which is what the entry-only
+  // scenario does.
+  void setDeorbitBudget(double deltaV, double burnAcceleration);
+
+  const deorbit::Solution &deorbitSolution() const { return burn_; }
+
+  // What the burn search actually did, in a handful of lines.
+  //
+  // "No ignition point reaches the acceptance window" is true and useless. It
+  // does not distinguish a budget too small from a window too narrow from an
+  // orbital plane that never brings the site within reach, and those want three
+  // different fixes. The search knows which, so it says which, and the same
+  // lines go to the log and to the display rather than being reconstructed
+  // twice in two places that can disagree.
+  const std::vector<std::string> &burnReport() const { return burnReport_; }
+  double burnAccumulated() const { return burnAccumulated_; }
+
+  // Seconds until ignition, and the delta-v the burn still owes. Both are the
+  // autopilot's own running numbers rather than something the display
+  // recomputes, because a display that recomputes them can disagree with the
+  // thing that acts on them, and then the instrument lies at exactly the moment
+  // it matters most.
+  double burnCountdown() const { return burnCountdown_; }
+  double burnRemaining() const { return burnRemaining_; }
+
+  // The burn problem exactly as this autopilot posed it.
+  //
+  // Published so an offline tool can re-run the identical search instead of
+  // rebuilding an approximation of it. An approximation is worse than useless
+  // here: a probe that fills the acceptance window slightly differently from
+  // the flight answers a different question and reports the flight is fine.
+  const deorbit::Problem &deorbitProblem() const { return burnProblem_; }
+
   const guidance::IGuidance *guidanceStrategy() const { return guidance_.get(); }
   const terminal::ITerminal *terminalStrategy() const { return terminal_.get(); }
+
+  // The approach chosen and everything that was rejected, so a surprising
+  // choice can be read off the display instead of guessed at.
+  const terminal::ApproachOption &approach() const { return approach_; }
+  const std::vector<terminal::ApproachOption> &approachOptions() const {
+    return approachOptions_;
+  }
+
+  // One line per candidate, formed at the moment of choosing. The choice is
+  // made once and flown to the ground, so the alternatives have to be recorded
+  // then or not at all.
+  const std::vector<std::string> &approachReport() const { return approachReport_; }
 
  private:
   PlanetModel planet_;
@@ -68,6 +126,65 @@ class Autopilot {
 
   Phase phase_ = Phase::Standby;
   bool engaged_ = false;
+
+  // The burn. Solved once at engagement, because the solution is a statement
+  // about an orbit and the orbit does not change while the vehicle coasts on
+  // it. Re-solving every cycle would only re-derive the same answer and let
+  // numerical noise walk the ignition time about.
+  deorbit::Problem burnProblem_;
+  deorbit::Solution burn_;
+  std::vector<std::string> burnReport_;
+  double deorbitBudget_ = 0.0;        // [m/s]
+  double burnAcceleration_ = 0.0;     // [m/s^2]
+  double burnAccumulated_ = 0.0;      // delta-v spent so far [m/s]
+
+  // The previous step's commanded contribution and its length, so the ledger
+  // can be corrected by what the engine actually did without lagging a step
+  // behind the decision that spends it.
+  double burnLastCommanded_ = 0.0;    // [m/s]
+  double burnLastStep_ = 0.0;         // [s]
+  double burnCountdown_ = 0.0;        // to ignition [s]
+  double burnRemaining_ = 0.0;        // delta-v still owed [m/s]
+  double engageTime_ = 0.0;           // vehicle clock at engagement [s]
+  bool burnComplete_ = false;
+
+  // The burn phase, kept out of update() so the entry sequencing stays
+  // readable. Returns false once the burn is finished and the entry should
+  // take over.
+  bool updateDeorbit(const VehicleState &state, double dt, Command &command);
+
+  // Fills burnReport_ from the problem as posed and everything the search saw.
+  void describeBurn(const deorbit::Problem &problem,
+                    const std::vector<deorbit::Sample> &samples);
+
+  // Approach selection. The runway is the input the choice cannot be made
+  // without, so its presence is what switches the choice on.
+  nav::Runway runway_;
+  bool haveRunway_ = false;
+  terminal::ApproachSelector selector_;
+  terminal::ApproachOption approach_;
+  std::vector<terminal::ApproachOption> approachOptions_;
+  std::vector<std::string> approachReport_;
+
+  // Set the moment an approach is chosen, and cleared only by choosing a new
+  // runway or by engaging again. The choice is a commitment, not a preference
+  // held under review.
+  bool approachLocked_ = false;
+
+  // No wind model yet. Stated as an object rather than as a zero so that the
+  // day a real one arrives it is one assignment and not a rewrite of the
+  // scoring.
+  nav::NoWind wind_;
+
+  // Chooses among the four approaches and applies the result: the target for
+  // the runway end, the circle side for the terminal guidance. Safe to call
+  // every cycle; the terminal refuses a swap once it is committed to a turn.
+  void selectApproach(const VehicleState &state);
+
+  // Altitude the entry's reference says the vehicle will reach the terminal
+  // interface at. Kept for the display, which otherwise has no way to show why
+  // the terminal range moved.
+  double terminalInterfaceAltitude_ = 0.0;
   std::string status_ = "DISENGAGED";
 };
 

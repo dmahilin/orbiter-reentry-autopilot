@@ -8,6 +8,8 @@ add_executable(deorb_tests
   KeplerTests.cpp
   RunwayTests.cpp
   ApproachSelectorTests.cpp
+  TerminalTests.cpp
+  DeorbitTests.cpp
 )
 
 target_include_directories(deorb_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

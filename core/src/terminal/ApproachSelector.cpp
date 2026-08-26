@@ -20,22 +20,32 @@ constexpr double kAimHigh = 0.30;
 // Weights. These say what the choice is for, and they are meant to be argued
 // with rather than tuned.
 //
-// Energy fit dominates, because getting it wrong is unrecoverable in one
-// direction. Wind matters next: a tailwind landing is longer, faster and
-// hotter on the brakes. Crossing the centreline to reach the far side is a
-// real cost in turning and therefore in energy, but a small one.
+// Ground track dominates, then the energy fit, then the wind. Nothing here
+// charges for a cost the geometry has already counted.
+// Ground track, in units of the shortest approach the runway offers. This is
+// the primary term: an approach twice as long costs two, which no energy fit
+// can outweigh. It exists because the energy term alone cannot distinguish a
+// good long approach from an absurd one, and at the terminal interface it
+// always prefers the absurd one.
+constexpr double kRangeWeight = 1.0;
 constexpr double kEnergyWeight = 1.0;
 constexpr double kTailwindWeight = 0.06;   // per m/s of tailwind
 constexpr double kCrosswindWeight = 0.02;  // per m/s
-constexpr double kCrossoverPenalty = 0.35;
 
 }  // namespace
 
 double glideSlopeAltitude(const HacGeometry &hac, double range) {
-  if (hac.innerGlideSlope <= 0.0 || hac.outerGlideSlope <= 0.0) return 0.0;
-  const double flareRange = hac.flareAltitude / std::tan(hac.innerGlideSlope);
-  if (range <= flareRange) return range * std::tan(hac.innerGlideSlope);
-  return hac.flareAltitude + (range - flareRange) * std::tan(hac.outerGlideSlope);
+  // Kept as a name because callers use it; the definition now lives in
+  // HacGeometry and is the same one the terminal phase flies.
+  //
+  // This function used to build its own two-segment path out of the two slopes
+  // and a flare height, inventing a shallow segment flareEntry / tan(1.5 deg) =
+  // 30.5 km long and ignoring both aim points. It therefore priced every long
+  // approach 9591.6 m cheaper than the path the vehicle would actually be asked
+  // to fly, and that number is not an estimate: measured on 2026-08-25 the
+  // selection reported 22250 m of surplus against the terminal's 12658, a
+  // difference of 9592, at the same instant.
+  return referenceHeight(hac, range);
 }
 
 double groundTrackRange(const Target &target, int hacSide, const HacGeometry &hac, double lat,
@@ -62,7 +72,20 @@ double groundTrackRange(const Target &target, int hacSide, const HacGeometry &ha
   // Sweep still to fly around the spiral, measured the way the vehicle turns.
   const double vehicleRadial = std::atan2(y - centreY, x - centreX);
   const double rolloutRadial = std::atan2(-centreY, -hac.finalDistance - centreX);
-  double sweep = hacSide > 0 ? vehicleRadial - rolloutRadial : rolloutRadial - vehicleRadial;
+  // Direction matters and getting it backwards costs the complement of the
+  // turn, not a small error.
+  //
+  // At the rollout point the vehicle is at radial -pi/2 from the centre and
+  // heading along the runway. Differentiating the circle there shows the
+  // heading points along +x when the radial angle is INCREASING, so flying
+  // forward means the radial increases and a vehicle still to arrive sits at a
+  // smaller angle. The turn remaining is therefore rollout minus vehicle for a
+  // right-hand cone, and the reverse for a left-hand one.
+  //
+  // Written the other way round it returns 270 degrees where the answer is 90,
+  // which inflates the predicted range by tens of kilometres and quietly
+  // corrupts every reference downstream of it.
+  double sweep = hacSide > 0 ? rolloutRadial - vehicleRadial : vehicleRadial - rolloutRadial;
   sweep = nav::wrapTwoPi(sweep);
 
   turnAngle = sweep;
@@ -135,11 +158,27 @@ ApproachOption ApproachSelector::evaluate(const nav::Runway &runway, int end, in
   // Feasibility. Low is fatal: an unpowered vehicle cannot make energy. High is
   // survivable only while the turn can still absorb it, and the turn shrinks as
   // the alignment angle is used up.
+  // Only a deficit rejects. A surplus is what the approach is built to absorb.
+  //
+  // This used to reject a surplus larger than twice the corridor, which
+  // contradicts the paragraph above it: being high is recoverable with the
+  // speedbrake and the alignment turn, being low is not recoverable at all. It
+  // also fires every single time. At the terminal interface the vehicle is
+  // doing 650 m/s, which is twenty-one kilometres of energy height on its own,
+  // while requiredEnergy assumes it arrives at approach speed. The surplus is
+  // therefore structural, not exceptional.
+  //
+  // Measured on 2026-08-25, the four candidates at handover:
+  //
+  //   end 0, 71 km, 75 deg of turn, surplus 19.5 km   REJECTED
+  //   end 0, 71 km, 93 deg of turn, surplus 19.5 km   REJECTED
+  //   end 1, 121 km, 268 deg of turn, surplus 1.1 km  chosen
+  //
+  // Both sensible approaches were thrown out for having the energy the spiral
+  // and the speedbrake exist to spend, and the vehicle was sent to the far
+  // threshold the long way round. It crashed twenty-four kilometres short.
   if (option.energyMargin < -option.corridorHalfWidth) {
     option.rejection = "not enough energy to reach";
-    option.feasible = false;
-  } else if (option.energyMargin > 2.0 * option.corridorHalfWidth) {
-    option.rejection = "too much energy to lose";
     option.feasible = false;
   } else {
     option.feasible = true;
@@ -150,21 +189,43 @@ ApproachOption ApproachSelector::evaluate(const nav::Runway &runway, int end, in
   const double aim = kAimHigh * option.corridorHalfWidth;
   const double miss = std::fabs(option.energyMargin - aim) / option.corridorHalfWidth;
 
-  double cost = kEnergyWeight * miss;
+  // Range first, energy second.
+  //
+  // Scoring on the energy miss alone picks the longest approach available
+  // whenever the vehicle has energy to spare, and at the terminal interface it
+  // always has: it arrives at 650 m/s, which is twenty-one kilometres of energy
+  // height, against a reference profile that is a pure altitude line and has
+  // nowhere to put it. Worse, the miss is divided by a corridor that is itself
+  // proportional to the required range, so a longer approach is scored against
+  // a wider corridor and wins BECAUSE it is longer.
+  //
+  // Measured on 2026-08-25: an approach needing 116 km of ground track scored
+  // 0.17 against 1.18 for the one needing 72, and the vehicle was sent to the
+  // far threshold and round the back of its own alignment cone. It crashed
+  // twenty-four kilometres short.
+  //
+  // Surplus energy at the interface is not a reason to fly to the far end of
+  // the runway. It is what the alignment spiral and the speedbrake exist to
+  // absorb, and both are sized for it. So the primary term is the ground track
+  // itself, normalised by the shortest approach this runway offers, and the
+  // energy fit is what breaks ties between approaches of similar length.
+  const double shortest = std::max(hac_.finalDistance + 2.0 * hac_.radius, 1.0);
+  double cost = kRangeWeight * (option.requiredRange / shortest) + kEnergyWeight * miss;
   if (option.headwind < 0.0) cost += kTailwindWeight * (-option.headwind);
   cost += kCrosswindWeight * option.crosswind;
 
-  // Which side of the extended centreline the vehicle is on now. Putting the
-  // alignment circle on the other side means crossing it.
-  const double bearing =
-      nav::greatCircleBearing(state.lat, state.lon, option.target.lat, option.target.lon);
-  const double range =
-      nav::greatCircleRange(state.lat, state.lon, option.target.lat, option.target.lon,
-                            planetRadius);
-  const double fromThreshold = nav::wrapPi(bearing + kPi - option.target.heading);
-  const double y = range * std::sin(fromThreshold);
-  const int vehicleSide = y >= 0.0 ? 1 : -1;
-  if (vehicleSide != hacSide) cost += kCrossoverPenalty;
+  // No penalty for being on the far side of the centreline.
+  //
+  // There used to be one, a flat 0.35, on the reasoning that reaching a cone on
+  // the other side costs extra turning. It does, and groundTrackRange has
+  // already charged for it: that function walks the actual path to that cone,
+  // across the centreline and round the circle, and returns its length. Adding
+  // a constant on top counts the same cost twice, the second time with an
+  // invented coefficient.
+  //
+  // It was not a small distortion either. On 2026-08-25 the two candidates for
+  // the near threshold scored 5.497 and 5.144, a difference of 0.353, so the
+  // penalty and nothing else decided which cone the vehicle flew to.
 
   option.cost = option.feasible ? cost : cost + 1000.0;
   return option;

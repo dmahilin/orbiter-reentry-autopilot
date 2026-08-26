@@ -13,6 +13,7 @@
 #include "deorb/core/Types.h"
 #include "deorb/core/VehicleProfile.h"
 #include "deorb/core/nav/Nav.h"
+#include "deorb/core/terminal/HacGeometry.h"
 
 namespace deorb {
 namespace terminal {
@@ -26,6 +27,67 @@ struct Diagnostics {
   double lateralError = 0.0;     // distance from the extended centreline [m]
   double energyMargin = 0.0;     // energy over weight minus the reference [m]
   bool onHac = false;            // flying the heading alignment cone
+
+  // True while the vehicle is deliberately turning AWAY from the alignment
+  // path to spend energy. The plan view needs it: during the S-turn the run in
+  // to the tangent is where the vehicle would go if it stopped now, not where
+  // it is going, and drawing it as a solid path says the opposite.
+  bool sTurning = false;
+
+  // The arc the S-turn is flying, so a plan view can draw the path instead of
+  // only announcing that there is one.
+  //
+  // Dashing the run-in to the tangent, which is what the page did before, says
+  // "this is not where you are going" without saying where you are. The vehicle
+  // in an S-turn is on a circle of a knowable radius, and it will stay on it
+  // until it reaches the extended centreline, which is the bound the leg is not
+  // allowed to cross. Both are geometry the guidance already has.
+  double sTurnRadius = 0.0;   // radius of the arc being flown [m]
+  int sTurnSide = 0;          // +1 turning right, -1 left, 0 not turning
+
+  // What the vertical channel is actually tracking. Without these the channel
+  // cannot be debugged from a recording at all: the commanded attitude alone
+  // says nothing about whether the reference it came from was sensible, and a
+  // whole approach was flown into the ground before it was clear which of the
+  // two references was wrong.
+  double referenceAltitude = 0.0;      // [m above the runway]
+  double referenceAltitudeRate = 0.0;  // [m/s]
+  double verticalAccelCommand = 0.0;   // [m/s^2]
+  double altitudeRate = 0.0;           // what the vehicle is actually doing [m/s]
+
+  // The alignment geometry, so the lateral channel can be read from a recording
+  // instead of guessed at.
+  //
+  // Without these there is no way to tell from a flight whether the acquisition
+  // leg is steering to a tangent that happens to lie close to the runway
+  // bearing, or has degenerated and is steering at the runway itself. Those look
+  // identical in every other number and want completely different fixes.
+  double hacCentreX = 0.0;       // along the runway from threshold [m]
+  double hacCentreY = 0.0;       // across it, signed by the chosen side [m]
+  double hacRadius = 0.0;        // spiral radius where the vehicle is now [m]
+
+  // The spiral itself, which is what is flown. RTURN = RF + R1 psi: it is wide
+  // where the vehicle meets it and tightens to RF at rollout, and only at
+  // rollout is it tangent to the extended centreline. Drawing one circle at the
+  // current radius instead shows a path that crosses the centreline, because
+  // the current radius is larger than the offset of the centre.
+  double hacRolloutRadius = 0.0;  // RF [m]
+  double hacRadiusGain = 0.0;     // R1 [m/rad]
+  double bearingToHacCentre = 0.0;  // [rad]
+  double tangentOffset = 0.0;    // angle from the centre bearing to the tangent [rad]
+  double desiredHeading = 0.0;   // what the acquisition leg is steering to [rad]
+  int hacSide = 0;               // +1 cone right of the centreline, -1 left
+
+  // The vehicle in the same frame as the geometry above, so a plan view can be
+  // drawn from one consistent set of numbers instead of from a range and a
+  // bearing that have to be re-projected by whoever draws them.
+  double vehicleX = 0.0;         // along the runway from the threshold [m],
+                                 // negative while still to arrive
+  double vehicleY = 0.0;         // right of the extended centreline [m]
+  double vehicleHeading = 0.0;   // relative to the landing direction [rad]
+  double predictedRange = 0.0;   // ground track the long way round [m]
+  double finalDistance = 0.0;    // threshold to the alignment tangency point [m]
+  double turnAngle = 0.0;        // alignment turn still to fly [rad]
 };
 
 class ITerminal {
@@ -33,6 +95,17 @@ class ITerminal {
   virtual ~ITerminal() = default;
 
   virtual const char *name() const = 0;
+
+  // What the strategy decided when it was handed the vehicle, in words.
+  //
+  // A strategy that starts in the wrong leg produces a reference for a
+  // trajectory nobody asked for, and from outside that is indistinguishable
+  // from a guidance error. Saying so at the moment of the decision costs one
+  // string and removes a whole class of wrong diagnosis.
+  virtual const std::string &startReport() const {
+    static const std::string none;
+    return none;
+  }
 
   virtual bool configure(const VehicleProfile &profile, const PlanetModel &planet,
                          std::string &error) = 0;
@@ -52,10 +125,36 @@ class ITerminal {
   // by the difference.
   virtual double consumedRange() const = 0;
 
+  // The same figure for a stated interface altitude, so the entry can ask what
+  // the terminal will cost from the state it expects to arrive in rather than
+  // from the one that was assumed when the module was configured. The descent
+  // leg is most of this number and it is linear in that altitude, so getting it
+  // from an assumption instead of from the trajectory is the difference between
+  // the terminal being handed the range it needs and being handed a guess.
+  virtual double consumedRangeFrom(double interfaceAltitude) const = 0;
+
   // True at wheel stop.
   virtual bool finished(const VehicleState &state) const = 0;
 
   virtual const Diagnostics &diagnostics() const = 0;
+
+  // The alignment path this strategy flies, for the approach selection to score
+  // its four candidates against. A strategy with no alignment path returns an
+  // invalid geometry and the selection collapses to the choice of runway end,
+  // which is still worth making.
+  virtual HacGeometry hacGeometry() const { return HacGeometry{}; }
+
+  // The approach chosen for it. Selection needs the runway, the wind and the
+  // vehicle's energy, none of which belong to a guidance law, so the choice is
+  // made outside and handed in. Ignored by strategies that do not align.
+  virtual void setApproachSide(int side) { (void)side; }
+
+  // True once the approach can no longer be changed. The selection is re-run
+  // every cycle until this goes true, because the energy it scores against is
+  // still moving; after it, a change of runway end would ask for a reversal at
+  // the lowest airspeed of the flight. Defaults to committed so a strategy that
+  // does not implement selection is never re-targeted behind its back.
+  virtual bool approachCommitted() const { return true; }
 };
 
 }  // namespace terminal

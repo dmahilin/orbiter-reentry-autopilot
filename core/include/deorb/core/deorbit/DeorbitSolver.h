@@ -17,6 +17,8 @@
 #ifndef DEORB_CORE_DEORBIT_DEORBITSOLVER_H
 #define DEORB_CORE_DEORBIT_DEORBITSOLVER_H
 
+#include <vector>
+
 #include "deorb/core/Types.h"
 #include "deorb/core/nav/Kepler.h"
 
@@ -35,8 +37,36 @@ struct Problem {
   double maxRange = 0.0;
   double maxCrossrange = 0.0;
 
+  // How steeply the entry interface may be crossed.
+  //
+  // The solver used to report the flight path angle and never test it, so the
+  // angle was whatever fell out of hitting the range: on the 400 km flight of
+  // 2026-08-25 that was minus 3.32 degrees against the Shuttle's one, and the
+  // consequence arrived twenty-six minutes later. A steep interface builds
+  // density faster than the drag loop can answer, the dynamic pressure
+  // overshoots the reference by half, and it passes the pressure at which this
+  // vehicle can no longer hold its entry attitude. The vehicle then loses the
+  // attitude and the entry with it.
+  //
+  // Range is bought with the TIMING of the ignition, not with the size of the
+  // burn. Constraining the angle removes the ignition points that would buy it
+  // the wrong way, which is what the constraint is for.
+  //
+  // Both bounds are negative and steepest is the more negative. Zero for either
+  // disables that side.
+  double steepestEntryFpa = 0.0;  // [rad], reject anything steeper
+  double shallowestEntryFpa = 0.0;  // [rad], reject anything shallower
+
   double maxDeltaV = 0.0;      // what the vehicle can actually spend [m/s]
   double searchHorizon = 0.0;  // how far ahead to look for an ignition point [s]
+
+  // Earliest ignition the search may propose, counted from now.
+  //
+  // The vehicle is pointing wherever it was pointing when the autopilot was
+  // engaged, and a deorbit burn is retrograde. Nothing can ignite until the
+  // vehicle has turned, so an ignition point earlier than the turn takes is not
+  // a solution, it is a solution the vehicle will miss.
+  double minLeadTime = 0.0;  // [s]
 
   // Mean acceleration during the burn, used only to move ignition half a burn
   // duration earlier so a finite burn has the same effect as the impulse the
@@ -61,11 +91,35 @@ struct Solution {
 
   double entryRange = 0.0;       // ground range from the interface to the site [m]
   double entryCrossrange = 0.0;  // signed, positive means the site lies right [m]
+
+  // Whether the site is in front of the vehicle at the interface.
+  //
+  // A great-circle range is a distance and says nothing about direction, so a
+  // trajectory that overflies the runway and only then descends to the
+  // interface reports the same range as one that arrives short of it. The
+  // entry guidance cannot fly backwards, so the two are not interchangeable
+  // and the difference has to be carried rather than inferred.
+  bool siteAhead = false;
+};
+
+// Every ignition point the search looked at, and what it made of it. Optional,
+// and collected only when asked for.
+//
+// "No ignition point reaches the acceptance window" is true but useless: it
+// does not say whether the burn was too small, the window too narrow, or the
+// plane wrong, and those want three different fixes. The search already knows
+// which, so it can say so instead of being asked to run again under a debugger.
+struct Sample {
+  double timeToIgnition = 0.0;
+  bool solved = false;         // the velocity bisection converged
+  const char *rejected = "";   // why the search discarded it, empty if kept
+  Solution candidate;
 };
 
 // Solves for the ignition time and retrograde delta-v. The state is
 // planet-fixed, as everything in core is.
-Solution solve(const nav::StateVector &fixedState, const Problem &problem);
+Solution solve(const nav::StateVector &fixedState, const Problem &problem,
+               std::vector<Sample> *samples = nullptr);
 
 // Evaluates one candidate burn without searching, which is what the MFD needs
 // to show the consequences of a manual override and what the tests use to check

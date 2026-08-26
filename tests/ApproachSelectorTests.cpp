@@ -61,8 +61,14 @@ HacGeometry geometry() {
   hac.finalDistance = 9400.0;
   hac.outerGlideSlope = 17.0 * kDeg;
   hac.innerGlideSlope = 3.0 * kDeg;
-  hac.flareAltitude = 220.0;
   hac.approachSpeed = 180.0;
+  // The whole path, as the terminal strategy publishes it, because the
+  // selection now prices approaches against the same definition that is flown.
+  hac.steepAim = 2000.0;
+  hac.touchdownAim = 670.0;
+  hac.flareEntry = 220.0;
+  hac.flareStart = hac.steepAim + hac.flareEntry / std::tan(hac.outerGlideSlope);
+  hac.flareEnd = 216.0;
   return hac;
 }
 
@@ -127,7 +133,13 @@ TEST(SelectorConsidersAllFourApproaches) {
 TEST(StrongWindDecidesWhichEndToLandOn) {
   const ApproachSelector selector = makeSelector();
   const nav::Runway rw = northSouthRunway();
-  const VehicleState state = approaching(60000.0, 0.0, 12000.0, 200.0);
+
+  // Abeam the middle of the runway, well off to one side. From here the two
+  // ends are geometrically identical: the same 64 km of ground track and the
+  // same 198 degrees of turn, mirrored. Nothing but the wind can separate
+  // them, which is what makes this a test of the wind term rather than of the
+  // energy term shouting louder.
+  const VehicleState state = approaching(0.0, 40000.0, 19000.0, 200.0);
 
   // Wind from the north: landing north, on end 0, is into wind.
   const nav::LayeredWind northerly = nav::LayeredWind::fromBearing(25.0, 0.0);
@@ -235,4 +247,69 @@ TEST(RangeAroundTheSpiralExceedsTheStraightLine) {
 
   // The spiral opens with the turn still to fly.
   CHECK(turnRadius >= hac.radius);
+}
+
+TEST(TheTurnIsMeasuredTheWayTheVehicleFlies) {
+  // Direction on the spiral is easy to get backwards and expensive when it is:
+  // the wrong sign returns the complement of the turn, so a quarter turn out
+  // reads as three quarters and the predicted range is inflated by the
+  // difference. That error is invisible in the numbers and obvious in a picture.
+  const HacGeometry hac = geometry();
+  const nav::Runway rw = northSouthRunway();
+  const Target target = rw.target(0);
+
+  // Place a vehicle exactly a quarter turn before rollout on the right-hand
+  // spiral, by construction in the runway frame.
+  const double centreX = -hac.finalDistance;
+  const double centreY = hac.radius;
+  const double theta = -0.5 * kPi - 0.5 * kPi;
+  const double radius = hac.radius + hac.radiusGain * (0.5 * kPi);
+  const double x = centreX + radius * std::cos(theta);
+  const double y = centreY + radius * std::sin(theta);
+
+  // Back to a position: x is along the landing heading, y to the right.
+  double lat = 0.0, lon = 0.0;
+  nav::destination(target.lat, target.lon, target.heading, x, kRadius, lat, lon);
+  double lat2 = lat, lon2 = lon;
+  nav::destination(lat, lon, target.heading + 0.5 * kPi, y, kRadius, lat2, lon2);
+
+  double turnAngle = 0.0, turnRadius = 0.0;
+  groundTrackRange(target, 1, hac, lat2, lon2, kRadius, turnAngle, turnRadius);
+
+  CHECK_NEAR(turnAngle, 0.5 * kPi, 0.08);
+  CHECK(turnAngle < kPi);
+}
+
+TEST(MoreTurnToFlyMeansMoreRangeToFly) {
+  // The same statement as the direction test, without the trigonometry: a
+  // vehicle further around the spiral has further to go. With the direction
+  // inverted this relationship reverses, so it pins the sign from the other
+  // side.
+  const HacGeometry hac = geometry();
+  const nav::Runway rw = northSouthRunway();
+  const Target target = rw.target(0);
+
+  double lastRange = 0.0;
+  double lastTurn = 0.0;
+  for (double quarter = 1.0; quarter <= 3.0; quarter += 1.0) {
+    const double theta = -0.5 * kPi - quarter * 0.5 * kPi;
+    const double radius = hac.radius + hac.radiusGain * (quarter * 0.5 * kPi);
+    const double x = -hac.finalDistance + radius * std::cos(theta);
+    const double y = hac.radius + radius * std::sin(theta);
+
+    double lat = 0.0, lon = 0.0, lat2 = 0.0, lon2 = 0.0;
+    nav::destination(target.lat, target.lon, target.heading, x, kRadius, lat, lon);
+    nav::destination(lat, lon, target.heading + 0.5 * kPi, y, kRadius, lat2, lon2);
+
+    double turn = 0.0, turnRadius = 0.0;
+    const double range =
+        groundTrackRange(target, 1, hac, lat2, lon2, kRadius, turn, turnRadius);
+
+    if (quarter > 1.0) {
+      CHECK(turn > lastTurn);
+      CHECK(range > lastRange);
+    }
+    lastTurn = turn;
+    lastRange = range;
+  }
 }

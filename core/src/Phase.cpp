@@ -15,6 +15,8 @@ const char *phaseName(Phase phase) {
     case Phase::Rollout: return "ROLLOUT";
     case Phase::Complete: return "COMPLETE";
     case Phase::Aborted: return "ABORT";
+    case Phase::DeorbitCoast: return "DEORBIT";
+    case Phase::DeorbitBurn: return "BURN";
   }
   return "UNKNOWN";
 }
@@ -30,6 +32,10 @@ bool isEntryPhase(Phase phase) {
     default:
       return false;
   }
+}
+
+bool isDeorbitPhase(Phase phase) {
+  return phase == Phase::DeorbitCoast || phase == Phase::DeorbitBurn;
 }
 
 }  // namespace deorb

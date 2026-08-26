@@ -1,7 +1,8 @@
 // Guidance phase sequence, following the Shuttle entry guidance design
-// (Harpold and Graves, 1979). Deorbit burn is out of v1 scope and has no
-// enumerator; adding one later must not renumber the entry phases, so keep
-// new values at the end.
+// (Harpold and Graves, 1979), with the deorbit burn ahead of it.
+//
+// New values go at the end so nothing that was written down against the entry
+// phases has to be renumbered.
 
 #ifndef DEORB_CORE_PHASE_H
 #define DEORB_CORE_PHASE_H
@@ -19,8 +20,16 @@ enum class Phase {
   Approach,            // glide slope, then airspeed, then sink rate
   Rollout,             // centreline and deceleration
   Complete,            // wheel stop
-  Aborted              // guidance gave up; controls released to the pilot
+  Aborted,             // guidance gave up; controls released to the pilot
+
+  // Ahead of the entry, and appended rather than placed first so that the
+  // numbering of everything above is untouched.
+  DeorbitCoast,        // solution found, holding attitude until ignition
+  DeorbitBurn          // engine running, counting down the accumulated delta-v
 };
+
+// True while the deorbit burn owns the vehicle.
+bool isDeorbitPhase(Phase phase);
 
 // Short label for the MFD and for telemetry. Never localised: log output and
 // CSV columns stay in English.

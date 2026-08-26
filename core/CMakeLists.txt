@@ -10,6 +10,7 @@ add_library(deorb_core STATIC
   include/deorb/core/Types.h
   include/deorb/core/Vec3.h
   include/deorb/core/VehicleProfile.h
+  include/deorb/core/deorbit/DeorbitSolver.h
   include/deorb/core/guidance/DragProfile.h
   include/deorb/core/guidance/DragProfileGuidance.h
   include/deorb/core/guidance/IGuidance.h
@@ -18,12 +19,14 @@ add_library(deorb_core STATIC
   include/deorb/core/nav/Runway.h
   include/deorb/core/nav/Wind.h
   include/deorb/core/terminal/ApproachSelector.h
+  include/deorb/core/terminal/HacGeometry.h
   include/deorb/core/terminal/ITerminal.h
   include/deorb/core/terminal/TaemTerminal.h
   src/Autopilot.cpp
   src/GuidanceParams.cpp
   src/Phase.cpp
   src/VehicleProfile.cpp
+  src/deorbit/DeorbitSolver.cpp
   src/guidance/DragProfile.cpp
   src/guidance/DragProfileGuidance.cpp
   src/nav/Kepler.cpp
