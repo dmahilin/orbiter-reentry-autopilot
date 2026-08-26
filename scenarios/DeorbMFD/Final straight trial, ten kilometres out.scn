@@ -1,0 +1,64 @@
+BEGIN_HYPERDESC
+<h1>Final straight trial: ten kilometres out, on the steep slope, level</h1>
+<p>A DeltaGlider ten kilometres from the threshold of the Shuttle Landing
+Facility, on the extended centreline, at the height the steep glide slope
+passes through at that range, doing two hundred metres per second in level
+flight. The autopilot is engaged.</p>
+<p>Ten kilometres is 2911.8 metres on the twenty degree line aimed two thousand
+metres short of the threshold, so the vehicle starts exactly ON the reference
+and has only to stay there. Nothing about the approach has to be acquired, no
+energy has to be spent, no cone has to be flown. The only thing under test is
+whether the guidance and the effectors can hold a glide slope.</p>
+<p>Level flight is the one deliberate departure. On the slope the vehicle should
+be descending at twenty degrees; starting level means the loop has to establish
+the descent from a standing start, which is the transient that exposes both a
+sluggish loop and an oscillating one within seconds rather than within a
+kilometre.</p>
+<p>The test it has to pass is the one the project owner set: below a thousand
+metres the height error may not exceed ten metres. The flight of 2026-08-25 was
+374 metres out at that height, with the elevator on both stops in a 0.82 Hz
+limit cycle while the commanded attitude sat perfectly still.</p>
+END_HYPERDESC
+
+BEGIN_ENVIRONMENT
+  System Sol
+  Date MJD 51981.7506627074
+END_ENVIRONMENT
+
+BEGIN_FOCUS
+  Ship GL-01
+END_FOCUS
+
+BEGIN_CAMERA
+  TARGET GL-01
+  MODE Cockpit
+  FOV 60.00
+END_CAMERA
+
+BEGIN_HUD
+  TYPE Surface
+END_HUD
+
+BEGIN_MFD Left
+  TYPE User
+  MODE Reentry AP
+END_MFD
+
+BEGIN_MFD Right
+  TYPE Surface
+END_MFD
+
+BEGIN_SHIPS
+GL-01:DeltaGlider
+  STATUS Orbiting Earth
+  RPOS 5600192.5 2764272.4 1274174.8
+  RVEL -86.597 17.395 342.868
+  AROT 100.030 24.058 105.806
+  RCSMODE 1
+  AFCMODE 7
+  PRPLEVEL 0:0.05 1:1.00
+  NAVFREQ 0 0
+  XPDR 0
+  GEAR 0.0000 0.0000
+END
+END_SHIPS

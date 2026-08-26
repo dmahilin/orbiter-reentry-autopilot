@@ -9,9 +9,60 @@ namespace guidance {
 
 namespace {
 
+// Dynamic pressure below which the angle of attack ceiling does not act. Under
+// it there is no aerodynamic moment to hold and saturated pitch effectors mean
+// a slew, not a loss of attitude.
+constexpr double kAoaCeilingMinDynPressure = 200.0;  // [Pa], fallback only
+
+// Fraction of the measured attitude-holding limit below which the ceiling does
+// not act at all. Half of it: the vehicle demonstrably holds the entry attitude
+// up to the measured point, so a protection that fires well below it is
+// protecting against nothing and costing the entry its attitude.
+// Fraction of the measured attitude-holding pressure at which the bank limit
+// starts closing. The same three quarters the reference profile already keeps
+// to, so the two protections agree instead of arguing.
+constexpr double kBankReliefStart = 0.75;
+
+// Bounds on how far ahead the relief looks. The lead itself is computed from
+// the state; these only keep it sane when the sink or the lift is near zero.
+constexpr double kBankReliefMinLead = 5.0;   // [s]
+constexpr double kBankReliefMaxLead = 60.0;  // [s]
+
+
+// How fast the commanded attitude gives way when the controls are saturated,
+// and how fast it comes back when they are not.
+//
+// Giving up has to be quicker than recovering, or the loop hunts: it would give
+// back exactly what it took and saturate again. Two degrees a second down and
+// half a degree a second up is a four to one ratio, which is enough separation
+// to settle. Both are design choices and both are candidates for the harness to
+// score; what is not a choice is that the vehicle cannot be asked to hold an
+// attitude it has no authority left for.
+constexpr double kAoaGiveUpRate = 2.0 * 3.14159265358979323846 / 180.0;   // [rad/s]
+constexpr double kAoaRecoverRate = 0.5 * 3.14159265358979323846 / 180.0;  // [rad/s]
+
+// Recover only when there is real margin, not the moment saturation ends.
+constexpr double kAoaRecoverAuthority = 0.8;
+
+}  // namespace
+
+namespace {
+
 // Below this there is not enough measured drag for the ratio in the bank
 // solution to mean anything.
 constexpr double kMinDrag = 1e-3;  // [m/s^2]
+
+// Largest azimuth offset the range recovery may ask the lateral loop to hold.
+//
+// A geometric break-even, not a tuned value, and it contains no vehicle
+// property at all, so it transfers unchanged to any vehicle. Holding an azimuth
+// error psi closes great-circle range at V cos psi while building lateral
+// offset at V sin psi. At 45 degrees those are equal: past it every further
+// second spends more track going sideways than it buys in range extension, and
+// the offset has to be flown back out of a budget that is shrinking.
+//
+// The extension it buys is 1 / cos 45 deg = 1.41 on top of max_profile_scale.
+constexpr double kSTurnAzimuthLimit = 0.7853981633974483;  // 45 deg [rad]
 
 }  // namespace
 
@@ -42,6 +93,8 @@ void DragProfileGuidance::reset(const VehicleState &state,
                                 const nav::NavSolution &navSolution) {
   phase_ = Phase::Preentry;
   started_ = false;
+  dragIntegral_ = 0.0;
+  aoaCeiling_ = 0.0;
   commandedBank_ = 0.0;
   reference_.setScale(1.0);
 
@@ -55,23 +108,31 @@ void DragProfileGuidance::reset(const VehicleState &state,
   (void)state;
 }
 
-double DragProfileGuidance::commandedAoa(double mach) const {
+double DragProfileGuidance::commandedAoa(const VehicleState &state) const {
+  // One definition of the schedule, shared with the reference profile. The
+  // profile has to predict with the same schedule the strategy commands, and
+  // two copies of it would only stay equal until one of them was edited.
   const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0;
-  const double taemMach = params_.taemVelocity / sound;
-  const double startMach = vehicle_.entryAoaEndMach;
+  const double scheduled = scheduledAoa(vehicle_, params_.taemVelocity / sound, state.mach);
 
-  if (mach >= startMach) return vehicle_.entryAoa;
-  if (mach <= taemMach || startMach <= taemMach) return vehicle_.taemAoa;
-
-  const double f = (mach - taemMach) / (startMach - taemMach);
-  return vehicle_.taemAoa + f * (vehicle_.entryAoa - vehicle_.taemAoa);
+  // Just the schedule. The energy modulation is solved in update(), where the
+  // profile can be probed at a trial attitude; doing it here from the previous
+  // cycle's answer is the delayed feedback that oscillated.
+  return scheduled;
 }
 
 void DragProfileGuidance::updateBankSign(const VehicleState &state,
-                                         const nav::NavSolution &navSolution) {
+                                         const nav::NavSolution &navSolution,
+                                         double deadbandFloor) {
   // The deadband schedules on ground speed: it is about how much ground
   // track is left to correct in, not about aerodynamics.
-  const double deadband = params_.azimuthDeadband(state.groundSpeed);
+  //
+  // The range loop raises the floor under it when it needs the ground track
+  // lengthened, and that is the whole entry S-turn. Widening the band makes the
+  // lateral loop hold a heading away from the target instead of nulling it, so
+  // the vehicle flies further to cover the same range. Nothing here commands a
+  // bank: the magnitude is still the range loop's alone.
+  const double deadband = std::max(params_.azimuthDeadband(state.groundSpeed), deadbandFloor);
 
   // Positive bank puts the right wing down and turns the vehicle right, which
   // increases the heading and therefore increases the azimuth error. So an
@@ -94,12 +155,63 @@ Command DragProfileGuidance::update(const VehicleState &state,
                                     double dt) {
   (void)target;
   Command command;
-  command.aoa = commandedAoa(state.mach);
+
+  // The schedule says what attitude the reference wants. This says what the
+  // vehicle can actually hold, and the smaller of the two is what gets
+  // commanded.
+  //
+  // Nothing here knows the vehicle's pitching moment, and nothing needs to. The
+  // adapter reports how much of the pitch authority the controls are using; if
+  // that is at its limit the attitude is not being held whatever the schedule
+  // says, so the demand comes down until it is. When the authority frees up
+  // again the demand walks back towards the schedule.
+  //
+  // Measured, this is what was happening without it: at four thousand eight
+  // hundred pascals the elevator and the pitch jets both went to their stops
+  // and stayed there for seven hundred and fifty samples while the angle of
+  // attack fell from the commanded fifty degrees to fourteen and oscillated.
+  // The angle of attack is the schedule and nothing else lowers it.
+  //
+  // An authority based ceiling used to live here, cutting the commanded
+  // attitude whenever the pitch effectors looked saturated. It was wrong twice
+  // over. It measured the wrong thing - pitchAuthority is the larger of the two
+  // effector fractions, so a saturated elevator read as full authority while
+  // the jets still had half their moment unused - and it acted on the wrong
+  // quantity, because the entry attitude is thermal protection and is not the
+  // guidance's to spend. Dynamic pressure is now relieved with bank, below.
+  const double scheduled = commandedAoa(state);
+  command.aoa = scheduled;
+  diagnostics_.aoaCeiling = 0.0;
 
   // Preentry is open loop. There is no useful aerodynamic force yet, so the
   // vehicle holds the entry attitude and waits.
+  //
+  // What counts as useful is asked of the flight condition, not read from a
+  // constant. The closed loop steers by rotating the lift vector, so it can
+  // steer as soon as that lift is a real fraction of what it has to work
+  // against, which is gravity less the centrifugal term. A fixed drag figure
+  // cannot know that: at eighty two kilometres this vehicle reached forty nine
+  // hundredths of a metre per second squared against a threshold of five
+  // tenths, missed it by a hundredth at the bottom of the first long period
+  // oscillation, climbed back out, and flew half its remaining range with the
+  // guidance still waiting and the bank still at zero, which is full lift up
+  // and the very thing holding it out of the atmosphere.
   if (!started_) {
-    if (state.dragAccel < params_.preentryDragThreshold) {
+    const double g = nav::gravity(planet_, state.radius);
+    const double centrifugal =
+        state.radius > 0.0 ? state.groundSpeed * state.groundSpeed / state.radius : 0.0;
+    const double toBalance = std::fabs(g - centrifugal);
+    const double liftToDrag = reference_.liftToDragAt(state.groundSpeed);
+
+    // A quarter is the fraction of that balance the lift has to be able to
+    // supply before rotating it is worth anything. Below it the bank command
+    // moves the trajectory less than the atmosphere's own variation does.
+    double threshold = params_.preentryDragThreshold;
+    if (liftToDrag > 0.0 && toBalance > 0.0) {
+      threshold = std::min(threshold, 0.25 * toBalance / liftToDrag);
+    }
+
+    if (state.dragAccel < threshold) {
       phase_ = Phase::Preentry;
       command.bank = 0.0;
       command.valid = true;
@@ -117,25 +229,102 @@ Command DragProfileGuidance::update(const VehicleState &state,
   // about range against velocity and range is measured over the ground.
   const double speed = std::max(state.groundSpeed, 1.0);
 
-  // The reference needs mass, attitude and Mach. Mach comes from the airspeed,
-  // which is the only velocity the aerodynamics know about.
-  reference_.setFlightCondition(state.mass, command.aoa, state.mach);
-
   // Range control. The terminal phase consumes ground range of its own between
   // the terminal interface and touchdown, so the entry aims to arrive with that
   // much still to fly rather than with none.
   const double entryRangeToGo = navSolution.rangeToGo - terminalRange_;
-  bool clamped = false;
-  const double wantedScale = reference_.scaleForRange(entryRangeToGo, speed, radius, clamped);
+
+  // Attitude as an energy control, solved here rather than scheduled. The
+  // bisection leaves the flight condition set at the attitude it settled on, so
+  // the range solution below is computed for the attitude actually commanded.
+  // That is the whole point: the prediction is of the trajectory the vehicle
+  // will fly, not of one it might have flown.
+  command.aoa = reference_.aoaForRange(entryRangeToGo, speed, radius, command.aoa,
+                                       state.mass, state.mach, speed);
+  rangeSolution_ = reference_.solveForRange(entryRangeToGo, speed, radius);
   const double scaleStep = params_.profileScaleRate * std::max(dt, 0.0);
-  const double scaleDelta = std::clamp(wantedScale - reference_.scale(), -scaleStep, scaleStep);
+  const double scaleDelta =
+      std::clamp(rangeSolution_.scale - reference_.scale(), -scaleStep, scaleStep);
   reference_.setScale(reference_.scale() + scaleDelta);
+
+  // What to do when the profile cannot fly the range. The two directions are
+  // not mirror images and must not share a branch.
+  //
+  // Long. The vehicle has more energy than the range left can absorb at the
+  // steepest reference it is allowed. Section 3.9 answers this with the S-turn:
+  // turn away from the straight-in solution until the energy comes back to
+  // something the direct path can take. The entry has no lateral controller of
+  // its own to do that with and must not grow one, so the range loop states the
+  // azimuth offset it needs and the existing lateral loop holds it as a floor
+  // under its deadband.
+  //
+  // The offset is geometry with nothing tuned in it. Holding an azimuth error
+  // psi closes great-circle range at V cos psi while the profile still flies its
+  // full track, so the range the profile must fly is stretched by 1/cos psi.
+  // Setting that equal to the surplus inverts to psi = acos(rangeToGo/minRange),
+  // which is zero exactly at the footprint edge and grows continuously out of
+  // it. No trigger to arm, no hysteresis to choose, no way to chatter.
+  //
+  // Short. The vehicle cannot reach, and an unpowered vehicle has nothing left
+  // to try: it is already flying the shallowest reference allowed, and turning
+  // to shorten the track is not available because the track is already the
+  // great circle. The document does not invent a manoeuvre for this either, it
+  // raises an alert. So this reports and does not pretend.
+  double sTurnAzimuth = 0.0;
+  if (rangeSolution_.margin < 0.0) {
+    diagnostics_.energyState = EnergyState::High;
+    if (entryRangeToGo > 0.0 && rangeSolution_.minRange > 0.0) {
+      sTurnAzimuth = std::acos(std::clamp(entryRangeToGo / rangeSolution_.minRange, 0.0, 1.0));
+      sTurnAzimuth = std::min(sTurnAzimuth, kSTurnAzimuthLimit);
+
+      // Never build more lateral offset than the vehicle can still take out.
+      // Reversed at the midpoint of the track left, an S at azimuth psi peaks at
+      // half the track times sin psi, and the footprint already knows how much
+      // crossrange this vehicle has in hand at this speed. This is the entry
+      // equivalent of the document's RMINST inhibit, expressed as the vehicle's
+      // own capability rather than as twenty nautical miles.
+      const Footprint fp = reference_.footprint(speed, radius);
+      if (fp.usableCrossrange > 0.0) {
+        const double reach = 2.0 * fp.usableCrossrange / entryRangeToGo;
+        sTurnAzimuth = std::min(sTurnAzimuth, std::asin(std::clamp(reach, 0.0, 1.0)));
+      }
+    }
+    // At or past the range the terminal phase needs there is no track left to
+    // stretch, so the S-turn stays at zero and handover owns the case.
+  } else if (rangeSolution_.margin > 0.0) {
+    diagnostics_.energyState = EnergyState::Low;
+  } else {
+    diagnostics_.energyState = EnergyState::Nominal;
+  }
 
   const double dragRef = reference_.drag(speed, radius);
   const double altRateRef = reference_.altitudeRate(speed, radius);
   const double altAccelRef = reference_.altitudeAccel(speed, radius);
 
-  phase_ = reference_.phaseForVelocity(speed);
+  // The phase only ever advances.
+  //
+  // phaseForVelocity ranks by how much of the drag ceiling the equilibrium glide
+  // is using, and that ratio is no longer monotone now the ceiling carries a
+  // dynamic pressure limit as well as a load factor one. Left alone the display
+  // flickered between temperature control and equilibrium glide four times in a
+  // single entry, which says nothing true about the flight and would send anyone
+  // reading it looking for a fault that is not there.
+  //
+  // The Shuttle sequence is a sequence: each phase names which constraint has
+  // taken over, and constraints do not hand back.
+  const Phase suggested = reference_.phaseForVelocity(speed);
+  // Preentry has to be named explicitly. Left in the catch-all it ranked above
+  // everything else, so the ratchet held the vehicle in preentry for the whole
+  // entry: the guidance was flying, commanding bank and tracking the reference,
+  // while the display insisted nothing had started.
+  const auto rank = [](Phase p) {
+    return p == Phase::Preentry          ? 0
+           : p == Phase::TemperatureControl ? 1
+           : p == Phase::EquilibriumGlide   ? 2
+           : p == Phase::Transition         ? 3
+                                            : 4;
+  };
+  if (rank(suggested) >= rank(phase_)) phase_ = suggested;
 
   // Vertical force balance along the reference: the vertical component of lift
   // has to make up gravity less the centrifugal term, plus whatever vertical
@@ -164,8 +353,51 @@ Command DragProfileGuidance::update(const VehicleState &state,
   // term is subtracted. Adding it instead drives the vehicle further above the
   // profile, which is a stable-looking sign error: the vehicle balloons, drag
   // collapses, and the range control saturates trying to compensate.
-  const double ldCosCmd =
-      ldCosRef + params_.dragGain * dragError - params_.altRateGain * altRateError;
+  // Integral on the drag error, because proportional alone leaves a standing
+  // one and something downstream ends up paying for it.
+  //
+  // Measured on the entry of 2026-08-25: the drag sat about eight tenths of a
+  // metre per second squared below the reference for the whole of the
+  // temperature control phase and never came back. The range error still read
+  // zero, which is what made it hard to see - the range loop was quietly
+  // absorbing the bias by walking the profile scale up, from 1.03 to 1.17 in
+  // seven minutes and still climbing. That works until the scale reaches its
+  // limit of 1.8, and then the range error starts growing with nothing left to
+  // absorb it.
+  //
+  // The scale is meant to move when the trajectory needs a different profile,
+  // not to paper over a loop that cannot hold the profile it has. So the drag
+  // loop takes its own bias out.
+  //
+  // The integral pole is placed a decade below the drag loop's own response, so
+  // it cannot argue with the proportional term or with the altitude rate
+  // damping. This is a candidate value like the two gains beside it and the
+  // harness should score it.
+  const double integralGain = 0.1 * params_.dragGain;
+
+  // Only while the vehicle is ON the profile, not while it is still arriving at
+  // it. This gate was set at the reference itself first time round, and that
+  // was useless: during capture the error runs at eighty per cent of the
+  // reference, comfortably inside such a gate, so the integrator swallowed the
+  // whole approach. It then held ninety degrees of bank for four minutes, drove
+  // the vehicle to fifty four kilometres where the angle of attack collapsed
+  // again, took a drag spike of eight and a half metres per second squared and
+  // was thrown back out to a hundred and twelve kilometres with the entry lost.
+  //
+  // A quarter of the reference is a band the vehicle only reaches once it is
+  // genuinely tracking, which is the only time a standing error means anything.
+  if (std::fabs(dragError) < 0.25 * dragRef) {
+    dragIntegral_ += dragError * dt;
+  } else {
+    // Arriving, not tracking. Whatever was accumulated described a situation
+    // that no longer holds - the same reasoning as the attitude loop's own
+    // integrator, and the same mistake made twice in one day.
+    dragIntegral_ = 0.0;
+  }
+
+  const double ldCosCmd = ldCosRef + params_.dragGain * dragError +
+                          integralGain * dragIntegral_ -
+                          params_.altRateGain * altRateError;
 
   // Convert the vertical lift-to-drag demand into a bank angle using the
   // lift-to-drag ratio the vehicle actually has at this Mach and attitude.
@@ -174,9 +406,75 @@ Command DragProfileGuidance::update(const VehicleState &state,
   double cosBank = 1.0;
   if (ldAvailable > 1e-6) cosBank = ldCosCmd / ldAvailable;
   cosBank = std::clamp(cosBank, std::cos(vehicle_.maxBankAngle), 1.0);
-  const double bankMagnitude = std::acos(cosBank);
+  double bankMagnitude = std::acos(cosBank);
 
-  updateBankSign(state, navSolution);
+  // Dynamic pressure is controlled with BANK, never with the angle of attack.
+  //
+  // The angle of attack on entry is the thermal protection attitude. Giving it
+  // up to keep the nose under control trades the one thing the whole entry
+  // exists to protect for a problem that has a proper actuator, and the proper
+  // actuator is roll: less bank puts more of the lift vector vertical, the
+  // descent slows, the density stops rising and the dynamic pressure comes down
+  // by itself. The attitude stays on its schedule throughout.
+  //
+  // This replaces a protection that lowered the commanded angle of attack
+  // instead. On 2026-08-25 it took forty degrees to six at Mach 22, which is
+  // not a recovery, it is presenting the wrong surface to the flow at twenty
+  // two times the speed of sound.
+  //
+  // The limit closes from the pressure the reference profile already respects,
+  // three quarters of the measured attitude-holding figure, to wings level at
+  // the figure itself. Between them the vehicle rolls out progressively, and
+  // rolling out is exactly what arrests the descent.
+  if (vehicle_.holdDynPressure > 0.0) {
+    // On the dynamic pressure the vehicle is GOING to have, not the one it has.
+    //
+    // Rolling out does not change the dynamic pressure. It changes the vertical
+    // acceleration, which changes the sink rate, which changes the density, and
+    // only then the pressure. That chain takes tens of seconds, so a protection
+    // that waits for the level to be reached has already lost.
+    //
+    // Measured on the 400 km flight of 2026-08-25: the relief rolled the vehicle
+    // to wings level at 3496 Pa, having done everything it can do, and the
+    // pressure went on rising to 3938 anyway because the descent was still
+    // there. Both pitch effectors reached their stops and the attitude went
+    // from forty degrees to eighteen. The protection was right and too late.
+    //
+    // The rate is analytic rather than differenced. With an exponential
+    // atmosphere, q = rho V^2 / 2 gives
+    //
+    //     qdot / q = -hdot / H + 2 Vdot / V
+    //
+    // and both terms come from the state: hdot from the flight path angle, Vdot
+    // from the drag the vehicle is already measuring.
+    const double v = std::max(state.groundSpeed, 1.0);
+    const double hdot = v * std::sin(state.fpa);
+    const double g = nav::gravity(planet_, state.radius);
+    const double vdot = -state.dragAccel + g * std::sin(state.fpa);
+    const double scaleHeight = planet_.scaleHeight > 0.0 ? planet_.scaleHeight : 8425.0;
+    const double qRate = state.dynPressure * (-hdot / scaleHeight + 2.0 * vdot / v);
+
+    // How far ahead to look: the time rolling out would need to arrest the sink
+    // it currently has. Rolling from the commanded bank to level frees
+    // liftAccel (1 - cos bank) of vertical acceleration, and the sink divided by
+    // that is the time it takes to stop descending. Derived from the state, not
+    // chosen.
+    double lead = kBankReliefMinLead;
+    const double freed = state.liftAccel * (1.0 - std::cos(bankMagnitude));
+    if (freed > 1e-3 && hdot < 0.0) {
+      lead = std::clamp(-hdot / freed, kBankReliefMinLead, kBankReliefMaxLead);
+    }
+
+    const double predicted = state.dynPressure + std::max(qRate, 0.0) * lead;
+    const double soft = kBankReliefStart * vehicle_.holdDynPressure;
+    const double hard = vehicle_.holdDynPressure;
+    if (predicted > soft && hard > soft) {
+      const double into = std::clamp((predicted - soft) / (hard - soft), 0.0, 1.0);
+      bankMagnitude = std::min(bankMagnitude, (1.0 - into) * vehicle_.maxBankAngle);
+    }
+  }
+
+  updateBankSign(state, navSolution, sTurnAzimuth);
 
   // Rate limit towards the demand. The vehicle has ample roll authority, so
   // this limit is about smoothness and propellant, not about capability.
@@ -196,13 +494,87 @@ Command DragProfileGuidance::update(const VehicleState &state,
   diagnostics_.commandedBankMagnitude = bankMagnitude;
   diagnostics_.rangeError =
       reference_.predictedRange(speed, params_.taemVelocity, radius) - entryRangeToGo;
+  diagnostics_.rangeMargin = rangeSolution_.margin;
+  diagnostics_.sTurnAzimuth = sTurnAzimuth;
+  diagnostics_.aoaBias =
+      command.aoa - scheduledAoa(vehicle_,
+                                 params_.taemVelocity /
+                                     (planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0),
+                                 state.mach);
   return command;
+}
+
+double DragProfileGuidance::terminalInterfaceAltitude(const VehicleState &state) const {
+  if (!started_) return 0.0;
+  return reference_.referenceAltitude(params_.taemVelocity, state.radius);
+}
+
+Footprint DragProfileGuidance::footprint(const VehicleState &state) const {
+  // The profile is asked at the state the vehicle is in, not at a nominal one,
+  // so the window the burn aims into is the window this vehicle at this mass
+  // and this attitude can actually fly.
+  DragProfile probe = reference_;
+  probe.setFlightCondition(state.mass, vehicle_.entryAoa,
+                           state.mach > 0.0 ? state.mach : 20.0,
+                           std::max(state.groundSpeed, 1.0));
+  const double radius = planet_.meanRadius + entryInterfaceAltitude();
+  return probe.footprint(std::max(state.groundSpeed, params_.taemVelocity + 1.0), radius);
+}
+
+double DragProfileGuidance::entryInterfaceAltitude() const {
+  // Where the vehicle first makes the drag the strategy needs before it will
+  // close its loop, which is the honest definition of the interface: below it
+  // the guidance has something to control with, above it there is nothing.
+  //
+  // Inverting D = rho V^2 S Cd / 2m for the density and then the exponential
+  // atmosphere for the height. No round number appears, and on a planet with a
+  // different scale height the answer moves with it.
+  if (planet_.scaleHeight <= 0.0 || planet_.surfaceDensity <= 0.0) return 0.0;
+  if (vehicle_.referenceArea <= 0.0) return 0.0;
+
+  const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 340.0;
+
+  // At the speed an entry arrives at, which is close enough to orbital that the
+  // answer is insensitive to it: the density varies by a factor of e every
+  // scale height, so a ten per cent speed error moves the interface by a fifth
+  // of a kilometre.
+  const double speed = 7500.0;
+  const double cd = vehicle_.aero.drag(speed / sound, vehicle_.entryAoa);
+  if (cd <= 0.0) return 0.0;
+
+  // Mass enters only through a logarithm, so the wing loading the profile
+  // implies is close enough and no mass has to be carried into a function that
+  // is about the atmosphere. Said out loud rather than hidden: a factor of two
+  // in mass moves the answer by 0.7 of a scale height.
+  const double wingLoading = vehicle_.maxWingLoad > 0.0 ? vehicle_.maxWingLoad : 1.0;
+  const double density = 2.0 * wingLoading * params_.preentryDragThreshold /
+                         (speed * speed * cd);
+  if (density <= 0.0) return 0.0;
+  return -planet_.scaleHeight * std::log(density / planet_.surfaceDensity);
 }
 
 bool DragProfileGuidance::handover(const VehicleState &state,
                                    const nav::NavSolution &navSolution) const {
-  (void)navSolution;
-  return started_ && state.groundSpeed <= params_.taemVelocity;
+  if (!started_) return false;
+
+  // The nominal interface, unchanged, and still the condition that fires on
+  // every entry that works.
+  if (state.groundSpeed <= params_.taemVelocity) return true;
+
+  // The entry has nothing left to give once the range still to fly is the range
+  // the terminal phase consumes. That is not an approximation of the interface,
+  // it is the definition of it: solveForRange has no demand left to solve for
+  // below it, and every further second under entry guidance flies the vehicle
+  // further from the field.
+  //
+  // It is ORed with the speed test and never ANDed. A range condition that has
+  // to be satisfied can fail to be satisfied for ever; one that can only fire
+  // earlier cannot deadlock, because the condition it is added to is untouched.
+  //
+  // Deliberately not symmetric. Arriving with range to spare is the low energy
+  // case, and handing over early there would only shorten a flight that is
+  // already short.
+  return navSolution.rangeToGo <= terminalRange_;
 }
 
 }  // namespace guidance

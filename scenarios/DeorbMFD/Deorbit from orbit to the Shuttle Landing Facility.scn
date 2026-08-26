@@ -1,0 +1,60 @@
+BEGIN_HYPERDESC
+<h1>Reentry autopilot: deorbit from orbit</h1>
+<p>A DeltaGlider in a 200 km circular orbit, inclined 36.6 degrees, placed so that it
+reaches the entry interface 6306 km short of the Shuttle Landing Facility, on a plane that passes over it once the planet has
+turned underneath during the coast.</p>
+<p>Open the <b>Reentry AP</b> MFD mode and press <b>ENG</b>, or the <b>E</b> key.
+The autopilot solves the deorbit burn against the entry footprint it can fly,
+turns the vehicle retrograde, coasts to ignition, burns, and then flies the
+entry, the heading alignment turn and the approach.</p>
+<p>The <b>PHASE</b> line reads DEORBIT while it coasts, BURN while the engine is
+running, then the entry phases, then TAEM and APPROACH. A flight recording is
+written to <i>deorb_flight_DeltaGlider.csv</i> in the Orbiter directory.</p>
+<p>The epoch is 10:00 local time at the Shuttle Landing Facility when the
+scenario starts.</p>
+<p>Time acceleration is useful here: the coast to ignition is most of an orbit.</p>
+END_HYPERDESC
+
+BEGIN_ENVIRONMENT
+  System Sol
+  Date MJD 51981.6408178
+END_ENVIRONMENT
+
+BEGIN_FOCUS
+  Ship GL-01
+END_FOCUS
+
+BEGIN_CAMERA
+  TARGET GL-01
+  MODE Cockpit
+  FOV 60.00
+END_CAMERA
+
+BEGIN_HUD
+  TYPE Orbit
+END_HUD
+
+BEGIN_MFD Left
+  TYPE User
+  MODE Reentry AP
+END_MFD
+
+BEGIN_MFD Right
+  TYPE Orbit
+  PROJ Ship
+END_MFD
+
+BEGIN_SHIPS
+GL-01:DeltaGlider
+  STATUS Orbiting Earth
+  RPOS -2765375.8 -5338131.5 2652399.1
+  RVEL -6928.518 2197.944 -2800.122
+  AROT 0.00 0.00 0.00
+  RCSMODE 1
+  AFCMODE 7
+  PRPLEVEL 0:0.05 1:1.00
+  NAVFREQ 0 0
+  XPDR 0
+  GEAR 0.0000 0.0000
+END
+END_SHIPS

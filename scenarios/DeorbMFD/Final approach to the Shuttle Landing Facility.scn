@@ -1,0 +1,49 @@
+BEGIN_HYPERDESC
+<h1>Reentry autopilot: final approach</h1>
+<p>A DeltaGlider three kilometres up and twelve kilometres out, arriving at the heading
+alignment cone
+to the Shuttle Landing Facility, lined up on runway 33 and on the outer
+glide slope.</p>
+<p>This scenario exists to make the last two minutes iterable. A flight flown
+from orbit takes three quarters of an hour to reach the flare, which is far too
+slow to work on the flare with.</p>
+END_HYPERDESC
+
+BEGIN_ENVIRONMENT
+  System Sol
+  Date MJD 51981.6891173
+END_ENVIRONMENT
+
+BEGIN_FOCUS
+  Ship GL-01
+END_FOCUS
+
+BEGIN_CAMERA
+  TARGET GL-01
+  MODE Cockpit
+  FOV 60.00
+END_CAMERA
+
+BEGIN_HUD
+  TYPE Surface
+END_HUD
+
+BEGIN_MFD Left
+  TYPE User
+  MODE Reentry AP
+END_MFD
+
+BEGIN_SHIPS
+GL-01:DeltaGlider
+  STATUS Orbiting Earth
+  RPOS 5212350.6 3606448.1 -672624.3
+  RVEL 2.002 -24.707 344.225
+  AROT 0.00 0.00 0.00
+  RCSMODE 1
+  AFCMODE 7
+  PRPLEVEL 0:0.02 1:1.00
+  NAVFREQ 0 0
+  XPDR 0
+  GEAR 0.0000 0.0000
+END
+END_SHIPS

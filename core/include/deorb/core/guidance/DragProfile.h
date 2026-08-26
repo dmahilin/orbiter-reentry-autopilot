@@ -39,9 +39,55 @@ namespace guidance {
 struct Footprint {
   double minRange = 0.0;       // at maximum profile scale: steepest, shortest [m]
   double maxRange = 0.0;       // at minimum profile scale: shallowest, longest [m]
+
+  // The range the reference flies at scale one, its own natural shape.
+  //
+  // Published because it is what targeting should aim at, and the midpoint
+  // between the two extremes above is not it. The midpoint is a number halfway
+  // along a line segment and means nothing physically; the nominal is the
+  // profile flying itself. Aiming at the midpoint asked this vehicle for six
+  // thousand three hundred kilometres when its profile wanted four thousand,
+  // which stretched the reference towards its shallow limit, and a stretched
+  // reference is a low drag reference: the vehicle spent six minutes and three
+  // thousand kilometres of range descending at full bank before it caught the
+  // profile at all.
+  double nominalRange = 0.0;   // at profile scale 1.0 [m]
   double maxCrossrange = 0.0;  // theoretical bound, single reversal [m]
   double usableCrossrange = 0.0;  // maxCrossrange times the targeting margin [m]
 };
+
+// What the range loop learned this cycle.
+//
+// This replaced a bool out-parameter, and the reason is not tidiness. The bool
+// said only that a limit had been touched, said it about a value computed from
+// the scale currently flown rather than from what the profile can fly, and was
+// silently false for a range demand of zero or less, which is the worst case
+// there is. A caller cannot size a response to a bool, so it discarded it.
+//
+// Returning numbers means the guidance has to name the case it is in.
+struct RangeSolution {
+  double scale = 1.0;          // clamped; what the reference should be set to
+  double requiredScale = 1.0;  // unclamped; outside the limits means saturated
+  double minRange = 0.0;       // at maxProfileScale: the shortest flyable [m]
+  double maxRange = 0.0;       // at minProfileScale: the longest flyable [m]
+  double demand = 0.0;         // the range asked for, echoed back [m]
+
+  // Signed metres by which the demand lies outside what the profile can fly.
+  // Negative: too much energy for the range left, and nothing steeper is
+  // allowed. Positive: not enough, and nothing shallower reaches. Exactly zero
+  // inside the footprint, so it is continuous across the boundary and there is
+  // no switch to chatter and no hysteresis constant to invent.
+  double margin = 0.0;
+};
+
+// The attitude the entry flies at a given Mach, from the vehicle profile's own
+// schedule: the entry attitude above the bleed-off Mach, the terminal attitude
+// at the terminal interface, linear between them.
+//
+// It lives beside the reference profile rather than inside the guidance
+// strategy because both need it and they must agree. The strategy commands it;
+// the profile predicts with it.
+double scheduledAoa(const VehicleProfile &vehicle, double taemMach, double mach);
 
 class DragProfile {
  public:
@@ -61,11 +107,34 @@ class DragProfile {
   // while the aerodynamic coefficients depend on AIRSPEED. With wind those are
   // different numbers and deriving one from the other silently picks the wrong
   // one. Until this is set, drag() returns the unlimited reference.
-  void setFlightCondition(double mass, double aoa, double mach);
+  void setFlightCondition(double mass, double aoa, double mach, double groundSpeed);
+
+  // The Mach and the attitude the vehicle will have at a given profile speed.
+  //
+  // These exist because a range prediction integrates from the current speed
+  // down to the terminal interface, and the aerodynamics are not the same all
+  // the way down: the angle of attack is scheduled to bleed off, lift to drag
+  // rises with it, and the load factor ceiling on drag falls in proportion.
+  // Predicting with the attitude the vehicle happens to be holding now claims
+  // a braking authority it will not have.
+  double machAt(double speed) const;
+  double aoaAt(double speed) const;
 
   // The drag ceiling at this speed, from the load factor and dynamic
   // pressure limits. Very large when no flight condition has been set.
   double dragCeiling(double speed) const;
+
+  // The dynamic pressure the pitch effectors can hold this attitude against.
+  double dynPressureLimitAt(double aoa) const;
+
+  // The heaviest mass that can fly the whole entry with the nose where the
+  // schedule wants it, at this radius. Zero when the profile cannot answer.
+  //
+  // Every limit of an entry scales with mass, and this one scales with it
+  // exactly one for one: the dynamic pressure a glide needs is m (g - V^2/r)
+  // over S Cl. It is therefore the first thing to check and the cheapest thing
+  // to fix, because propellant that has already done its work is simply mass.
+  double maxEntryMass(double radius) const;
 
   // Which phase the reference is in at this velocity. Preentry is not a
   // reference-profile phase and is decided by measured drag, not velocity.
@@ -76,6 +145,11 @@ class DragProfile {
   // the equilibrium glide segment, where the reference depends on gravity and
   // the centrifugal term.
   double drag(double speed, double radius) const;
+
+  // Lift to drag at the attitude the schedule will be holding at this speed.
+  // Public because the guidance needs it to decide when rotating the lift
+  // vector is worth anything at all, which is what ends the open loop phase.
+  double liftToDragAt(double speed) const;
   double dragSlope(double speed, double radius) const;
 
   // Reference altitude rate [m/s]. Follows from differentiating the exponential
@@ -87,16 +161,58 @@ class DragProfile {
   // altitudeRate along the reference.
   double altitudeAccel(double speed, double radius) const;
 
+  // Altitude the reference implies at a given speed.
+  //
+  // The profile is a drag against velocity relation and the atmosphere turns
+  // that into a height: D = rho(h) V^2 S Cd / 2m inverts for h. It is the same
+  // relation altitudeRate already differentiates, written out rather than
+  // differentiated, and it is how the entry knows what altitude it will be at
+  // when it reaches the terminal interface. That figure was a hardcoded
+  // 30 km, and the vehicle was arriving at 36.8.
+  double referenceAltitude(double speed, double radius) const;
+
+  // Attitude that raises the drag ceiling by the demanded factor, searched in
+  // the vehicle's own table between the scheduled attitude and the entry
+  // attitude. Returns the scheduled attitude when no factor is needed and the
+  // entry attitude when the table cannot supply it.
+  //
+  // This is the entry's largest energy control and it was not being used. The
+  // ceiling is n_max g / sqrt(1 + (L/D)^2), so it is lift to drag that decides
+  // how hard the vehicle may brake, and lift to drag is what angle of attack
+  // moves. Between the scheduled 10 degrees and the entry 50 the ceiling more
+  // than doubles.
+  double aoaForCeilingFactor(double speed, double baseAoa, double factor) const;
+
+  // The attitude at which the shortest track this profile can fly equals the
+  // track that is left, found by bisection on the attitude itself.
+  //
+  // This exists because computing the attitude from LAST cycle's range solution
+  // is a delayed feedback with a loop gain far above one, and it oscillated:
+  // the attitude alternated between the schedule and the entry attitude on
+  // successive half seconds, taking the reference drag with it. Solving the
+  // fixed point inside the cycle removes the delay rather than damping it, so
+  // there is no relaxation factor and nothing to tune.
+  //
+  // Monotone by construction: raising the attitude lowers lift to drag, which
+  // raises the load factor ceiling, which raises the reference and shortens the
+  // track. Mutates the flight condition, which is why it is not const; the
+  // caller must set the condition it wants afterwards.
+  double aoaForRange(double demand, double fromSpeed, double radius, double scheduledAoa,
+                     double mass, double mach, double groundSpeed);
+
   // Range flown between two velocities under the reference, from
   // dR/dV = -V/D. Integrated numerically because the equilibrium glide segment
   // has no closed form once the radius varies.
   double predictedRange(double fromSpeed, double toSpeed, double radius) const;
 
-  // The scale that would make predictedRange equal the range still to fly.
-  // Returns the clamped value; unclamped tells the caller the range demand was
-  // outside what the profile can deliver.
-  double scaleForRange(double rangeToGo, double speed, double radius,
-                       bool &clamped) const;
+  // Solve the reference scale that flies the range still to go, and report how
+  // that demand sits against what this profile can actually deliver.
+  //
+  // The caller is required to act on the report. A range loop pinned to its
+  // limit is flying a reference it already knows cannot make the range, and
+  // every cycle it spends doing that is a cycle the vehicle could have spent
+  // lengthening its ground track instead.
+  RangeSolution solveForRange(double rangeToGo, double speed, double radius) const;
 
   // What the entry can still reach from this speed, independent of the current
   // scale. This is the acceptance region the deorbit burn has to aim into.
@@ -112,8 +228,10 @@ class DragProfile {
  private:
   double unscaledDrag(double speed, double radius) const;
   double equilibriumDrag(double speed, double radius) const;
-  double rangeAtScale(double scale, double fromSpeed, double toSpeed, double radius) const;
-  double liftToDragAt(double speed) const;
+  // Range flown between two velocities at an explicitly given scale. The one
+  // integrator behind both predictedRange and the footprint edges, so those two
+  // can never disagree about what the profile can fly.
+  double rangeIntegral(double scale, double fromSpeed, double toSpeed, double radius) const;
 
   GuidanceParams params_;
   PlanetModel planet_;
@@ -122,6 +240,7 @@ class DragProfile {
   double mass_ = 0.0;
   double aoa_ = 0.0;
   double mach_ = 0.0;
+  double speed_ = 0.0;
 };
 
 }  // namespace guidance

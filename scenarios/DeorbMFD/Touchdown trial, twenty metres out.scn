@@ -1,0 +1,64 @@
+BEGIN_HYPERDESC
+<h1>Touchdown trial: twenty metres from the threshold, on the shallow slope</h1>
+<p>A DeltaGlider twenty metres short of the threshold of the Shuttle Landing
+Facility, on the extended centreline, at 18.07 metres - which is where the
+reference path passes at that range - descending on the one and a half degree
+shallow slope at 160 metres per second with the gear down. The autopilot is
+engaged.</p>
+<p>The height is not computed here. It is HacGeometry::referenceHeight()
+evaluated at twenty metres with the geometry the module prints at startup, so
+the vehicle begins exactly ON the path rather than near it. The trial before
+this one was built from trigonometry on paper instead and started 334 metres
+above the reference, which meant it measured the recovery from an error rather
+than the tracking of a path.</p>
+<p>Fifteen seconds of flight. Everything under test is in them: the last of the
+shallow slope, the flare, the touchdown, and the rollout - which is where the
+control surfaces and the reaction jets went to their stops and turned the
+vehicle onto its back on 2026-08-25.</p>
+<p>What it has to produce: touchdown past the threshold, sink between one and
+four metres per second, and no control input after the wheels are down beyond
+the rudder.</p>
+END_HYPERDESC
+
+BEGIN_ENVIRONMENT
+  System Sol
+  Date MJD 51981.7506627074
+END_ENVIRONMENT
+
+BEGIN_FOCUS
+  Ship GL-01
+END_FOCUS
+
+BEGIN_CAMERA
+  TARGET GL-01
+  MODE Cockpit
+  FOV 60.00
+END_CAMERA
+
+BEGIN_HUD
+  TYPE Surface
+END_HUD
+
+BEGIN_MFD Left
+  TYPE User
+  MODE Reentry AP
+END_MFD
+
+BEGIN_MFD Right
+  TYPE Surface
+END_MFD
+
+BEGIN_SHIPS
+GL-01:DeltaGlider
+  STATUS Orbiting Earth
+  RPOS 5593573.7 2771988.1 1272011.7
+  RVEL -73.814 -20.357 347.975
+  AROT 99.588 22.707 105.630
+  RCSMODE 1
+  AFCMODE 7
+  PRPLEVEL 0:0.05 1:1.00
+  NAVFREQ 0 0
+  XPDR 0
+  GEAR 1.0000 1.0000
+END
+END_SHIPS

@@ -1,0 +1,59 @@
+BEGIN_HYPERDESC
+<h1>Reentry autopilot: entry to the Shuttle Landing Facility</h1>
+<p>A DeltaGlider at the entry interface over the Pacific, 90 km up at 7502 m/s,
+with 10736 km of ground track to run to the Shuttle Landing Facility at the
+Kennedy Space Center.</p>
+<p>The state is the one the deorbit solver says the burn in the companion
+scenario actually produces, converted by <i>tools/scenario_state.py</i>, so the
+two scenarios describe the same flight rather than two flights that resemble
+each other.</p>
+<p>Open the <b>Reentry AP</b> MFD mode and press <b>ENG</b>, or the <b>E</b> key.
+The autopilot flies the entry, the heading alignment turn and the approach on
+its own. It writes a flight recording to
+<i>deorb_flight_DeltaGlider.csv</i> in the Orbiter directory.</p>
+<p>The deorbit burn is not flown here: this scenario begins where the burn would
+have left the vehicle, at the entry interface.</p>
+END_HYPERDESC
+
+BEGIN_ENVIRONMENT
+  System Sol
+  Date MJD 51981.6589659
+END_ENVIRONMENT
+
+BEGIN_FOCUS
+  Ship GL-01
+END_FOCUS
+
+BEGIN_CAMERA
+  TARGET GL-01
+  MODE Cockpit
+  FOV 60.00
+END_CAMERA
+
+BEGIN_HUD
+  TYPE Surface
+END_HUD
+
+BEGIN_MFD Left
+  TYPE User
+  MODE Reentry AP
+END_MFD
+
+BEGIN_MFD Right
+  TYPE Surface
+END_MFD
+
+BEGIN_SHIPS
+GL-01:DeltaGlider
+  STATUS Orbiting Earth
+  RPOS -4719612.9 3258208.9 -2975563.7
+  RVEL 5278.186 5397.182 -2156.197
+  AROT 0.00 0.00 0.00
+  RCSMODE 1
+  AFCMODE 7
+  PRPLEVEL 0:0.02 1:1.00
+  NAVFREQ 0 0
+  XPDR 0
+  GEAR 0.0000 0.0000
+END
+END_SHIPS

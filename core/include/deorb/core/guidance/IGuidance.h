@@ -12,11 +12,35 @@
 
 #include "deorb/core/Phase.h"
 #include "deorb/core/Types.h"
+#include "deorb/core/guidance/DragProfile.h"
 #include "deorb/core/VehicleProfile.h"
 #include "deorb/core/nav/Nav.h"
 
 namespace deorb {
 namespace guidance {
+
+// Whether the range demand is inside the set of trajectories this strategy can
+// produce at all.
+//
+// Not the same statement as "a limit was touched". Every range loop touches its
+// limit briefly without consequence. This says the demand is outside what the
+// law can fly, which has to be annunciated and has to be scored, and which the
+// two directions answer differently: long is recoverable by spending track,
+// short is not recoverable at all in an unpowered vehicle.
+enum class EnergyState {
+  Nominal,  // the range demand is inside what the strategy can fly
+  High,     // too much energy for the range left; nothing steeper is allowed
+  Low       // not enough energy; nothing the law can fly stretches that far
+};
+
+inline const char *energyStateName(EnergyState state) {
+  switch (state) {
+    case EnergyState::Nominal: return "NOMINAL";
+    case EnergyState::High: return "HIGH";
+    case EnergyState::Low: return "LOW";
+  }
+  return "UNKNOWN";
+}
 
 // What the strategy is regulating right now, in whatever unit it regulates.
 // The MFD plots reference against actual without knowing which law is running.
@@ -29,6 +53,33 @@ struct Diagnostics {
   double commandedBankMagnitude = 0.0; // before the sign is applied [rad]
   int bankSign = 1;                    // +1 or -1, set by the lateral loop
   bool lateralReversalPending = false;
+
+  // Whether the range demand is flyable at all, and by how much it is not.
+  //
+  // rangeError above is the tracking error of a loop that still has authority.
+  // These say whether it has any. A run can hold rangeError near zero for ten
+  // minutes and then grow it to 140 km without either number changing
+  // character, so the state has to be reported separately from the error.
+  EnergyState energyState = EnergyState::Nominal;
+  double rangeMargin = 0.0;  // signed [m]: negative long, positive short
+
+  // Azimuth offset the range recovery is holding to lengthen the ground track.
+  // Zero when not recovering. Published rather than acted on directly: it is
+  // handed to the lateral loop as a deadband, never as a bank, so bank
+  // magnitude stays the range loop's and bank sign stays the crossrange loop's.
+  double sTurnAzimuth = 0.0;  // [rad]
+
+  // How far above its schedule the attitude is being held to buy drag. The one
+  // number that says whether the entry is using its largest energy control.
+  double aoaBias = 0.0;  // [rad]
+
+  // The angle of attack ceiling the authority protection is imposing, in
+  // radians, or zero when it is not acting.
+  //
+  // Recorded because it is the only thing that can lower the commanded entry
+  // attitude - the energy modulation can only raise it - and without it in the
+  // black box an attitude of three degrees at Mach 26 has no visible cause.
+  double aoaCeiling = 0.0;
 };
 
 class IGuidance {
@@ -49,6 +100,23 @@ class IGuidance {
   // control can aim to arrive with that much still to fly.
   virtual void setTerminalRange(double range) = 0;
 
+  // What this strategy can reach from the given state: the range window and the
+  // crossrange it can take out. The deorbit burn aims into this and nothing
+  // else, which is what keeps the burn from having to know anything about
+  // aerodynamics.
+  virtual Footprint footprint(const VehicleState &state) const = 0;
+
+  // Altitude at which this strategy expects to start working, so the burn knows
+  // where to aim. Derived from the vehicle and the atmosphere rather than
+  // stated: it is the height at which the vehicle first produces the drag the
+  // strategy needs to close its loop.
+  virtual double entryInterfaceAltitude() const = 0;
+
+  // Altitude this strategy expects to be at when it reaches the terminal
+  // interface, from its own reference rather than from an assumption. Zero when
+  // the strategy has no opinion, which leaves the caller on its nominal.
+  virtual double terminalInterfaceAltitude(const VehicleState &state) const = 0;
+
   virtual Phase phase() const = 0;
 
   virtual Command update(const VehicleState &state, const nav::NavSolution &navSolution,
@@ -60,6 +128,32 @@ class IGuidance {
                         const nav::NavSolution &navSolution) const = 0;
 
   virtual const Diagnostics &diagnostics() const = 0;
+
+  // The heaviest this strategy can fly an entry at, for a planet radius.
+  //
+  // Mass is the one entry limit that scales one for one with everything else:
+  // the dynamic pressure a glide needs is m (g - V^2/r) over S Cl. A strategy
+  // with no reference profile has no opinion and returns zero, which the caller
+  // reads as "no limit stated" rather than as "zero kilograms".
+  virtual double maxEntryMass(double radius) const {
+    (void)radius;
+    return 0.0;
+  }
+
+  // The reference this strategy is tracking, at a speed, so a display can draw
+  // the curve the vehicle is being asked to fly beside the one it flew.
+  //
+  // A drag against velocity plot with only the flown trace on it shows that the
+  // vehicle decelerated, which nobody doubted. The whole content of the picture
+  // is the gap between the two curves.
+  //
+  // Zero means the strategy has no such reference and the display should draw
+  // nothing rather than draw a line through the origin.
+  virtual double referenceAt(double speed, double radius) const {
+    (void)speed;
+    (void)radius;
+    return 0.0;
+  }
 };
 
 }  // namespace guidance

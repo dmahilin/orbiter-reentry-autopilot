@@ -29,12 +29,22 @@ class DragProfileGuidance : public IGuidance {
  public:
   const char *name() const override { return "DRAG PROFILE"; }
 
+  double maxEntryMass(double radius) const override { return reference_.maxEntryMass(radius); }
+  double referenceAt(double speed, double radius) const override {
+    return reference_.drag(speed, radius);
+  }
+
   bool configure(const VehicleProfile &profile, const PlanetModel &planet,
                  std::string &error) override;
 
   void reset(const VehicleState &state, const nav::NavSolution &navSolution) override;
 
   void setTerminalRange(double range) override { terminalRange_ = range; }
+
+  double terminalInterfaceAltitude(const VehicleState &state) const override;
+
+  Footprint footprint(const VehicleState &state) const override;
+  double entryInterfaceAltitude() const override;
 
   Phase phase() const override { return phase_; }
 
@@ -49,15 +59,38 @@ class DragProfileGuidance : public IGuidance {
   // Exposed for the MFD and the harness: the reference the vehicle is chasing.
   const DragProfile &referenceProfile() const { return reference_; }
 
+  // The last range solution, including the scale that was asked for before
+  // clamping. Profile scale is drag-profile vocabulary and has no place in
+  // IGuidance::Diagnostics, so anything wanting to plot it asks the concrete
+  // strategy, the way the harness already asks the concrete terminal for its
+  // derived geometry.
+  const RangeSolution &rangeSolution() const { return rangeSolution_; }
+
  private:
   // Angle of attack schedule: the entry attitude until the vehicle is slow
   // enough to start bleeding it off, then a linear blend to the terminal value.
-  double commandedAoa(double mach) const;
+  // Attitude the entry flies: the profile's schedule, raised while the range
+  // loop has run out of authority.
+  //
+  // Angle of attack is the entry's largest energy control and it was not being
+  // used as one. The drag ceiling is n_max g / sqrt(1 + (L/D)^2), so lift to
+  // drag decides how hard the vehicle may brake, and lift to drag is what this
+  // moves: for DeltaGlider at Mach 2.5 the ceiling goes from 5.5 m/s2 at the
+  // scheduled ten degrees to 12.0 at the entry fifty. The bank magnitude can
+  // only throw away lift the vehicle already has; this changes how much drag it
+  // is allowed to carry at all.
+  double commandedAoa(const VehicleState &state) const;
 
   // Bank sign from the azimuth error deadband. Holds the current sign until the
   // error leaves the band, which is what produces a small number of reversals
   // rather than continuous chatter about zero.
-  void updateBankSign(const VehicleState &state, const nav::NavSolution &navSolution);
+  //
+  // deadbandFloor is the range loop asking for the ground track to be longer:
+  // it widens the band so the lateral loop stops nulling an azimuth error that
+  // is being held on purpose. The lateral loop still decides the sign and still
+  // knows nothing about drag or range.
+  void updateBankSign(const VehicleState &state, const nav::NavSolution &navSolution,
+                      double deadbandFloor);
 
   VehicleProfile vehicle_;
   PlanetModel planet_;
@@ -68,7 +101,16 @@ class DragProfileGuidance : public IGuidance {
   int bankSign_ = 1;
   double commandedBank_ = 0.0;  // magnitude and sign, rate limited [rad]
   bool started_ = false;
+
+  // Attitude ceiling learned from the effectors. Zero means the schedule is
+  // being followed as published.
+  double aoaCeiling_ = 0.0;  // [rad]
+
+  // Running drag error, so the loop can hold the reference rather than leave a
+  // bias for the range loop to absorb by rescaling the profile.
+  double dragIntegral_ = 0.0;  // [m/s]
   double terminalRange_ = 0.0;
+  RangeSolution rangeSolution_;
 
   Diagnostics diagnostics_;
 };

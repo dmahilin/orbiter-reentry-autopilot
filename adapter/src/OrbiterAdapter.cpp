@@ -4,8 +4,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 
 #include "Orbitersdk.h"
+#include "deorb/adapter/Install.h"
 #include "deorb/core/nav/Nav.h"
 
 namespace deorb {
@@ -106,6 +108,21 @@ bool readVehicleState(const VESSEL *vessel, const PlanetModel &planet, double si
   state.dynPressure = v->GetDynPressure();
   state.mach = v->GetMachNumber();
   state.aoa = v->GetAOA();
+
+  // Measured thrust acceleration, so the burn integrates what the engine
+  // delivered rather than what it was asked for.
+  {
+    THGROUP_HANDLE group = v->GetThrusterGroupHandle(THGROUP_MAIN);
+    double thrust = 0.0;
+    if (group) {
+      const DWORD count = v->GetGroupThrusterCount(group);
+      for (DWORD i = 0; i < count; ++i) {
+        THRUSTER_HANDLE th = v->GetGroupThruster(group, i);
+        if (th) thrust += v->GetThrusterMax0(th) * v->GetThrusterLevel(th);
+      }
+    }
+    state.thrustAccel = state.mass > 0.0 ? thrust / state.mass : 0.0;
+  }
   state.bank = v->GetBank();
 
   // Drag and lift as accelerations. Orbiter reports the magnitudes of the
@@ -116,8 +133,264 @@ bool readVehicleState(const VESSEL *vessel, const PlanetModel &planet, double si
     state.liftAccel = v->GetLift() / state.mass;
   }
 
-  state.onGround = v->GetFlightStatus() & 1;
+  // GroundContact, not the flight status bit.
+  //
+  // VesselAPI.h documents bit 0 of GetFlightStatus as "vessel is inactive
+  // (landed)", which is the parked state, not the rolling one: a vehicle that
+  // has just touched down and is doing a hundred and fifty metres per second
+  // down the runway is still active by that flag, and reads as airborne. So
+  // the rollout never began, the wheel brakes were never commanded, and the
+  // attitude loop went on flying a vehicle that was on its wheels, firing
+  // reaction jets against the runway.
+  //
+  // GroundContact is the flag that means what this needs: "at least one of the
+  // vessel's touchdown reference points is in contact with a planet surface".
+  state.onGround = v->GroundContact();
   return true;
+}
+
+MainEngine surveyMainEngine(const VESSEL *vessel) {
+  MainEngine out;
+  if (!vessel) return out;
+  VESSEL *v = const_cast<VESSEL *>(vessel);
+
+  THGROUP_HANDLE group = v->GetThrusterGroupHandle(THGROUP_MAIN);
+  if (!group) return out;
+
+  const DWORD count = v->GetGroupThrusterCount(group);
+  if (count == 0) return out;
+
+  PROPELLANT_HANDLE tank = nullptr;
+  double ispSum = 0.0;
+  for (DWORD i = 0; i < count; ++i) {
+    THRUSTER_HANDLE th = v->GetGroupThruster(group, i);
+    if (!th) continue;
+    out.maxThrust += v->GetThrusterMax0(th);
+    ispSum += v->GetThrusterIsp0(th);
+    if (!tank) tank = v->GetThrusterResource(th);
+  }
+  out.exhaustVelocity = count > 0 ? ispSum / count : 0.0;
+  if (tank) out.propellant = v->GetPropellantMass(tank);
+
+  const double mass = v->GetMass();
+  if (mass > 0.0) out.acceleration = out.maxThrust / mass;
+
+  // Tsiolkovsky, on the propellant this engine can actually reach. Orbiter's
+  // Isp is already an exhaust velocity in metres per second, so no standard
+  // gravity appears and none has to be assumed.
+  if (out.exhaustVelocity > 0.0 && mass > out.propellant && out.propellant > 0.0) {
+    out.deltaV = out.exhaustVelocity * std::log(mass / (mass - out.propellant));
+  }
+  return out;
+}
+
+double dumpMainPropellant(VESSEL *vessel, double maxEntryMass, double reserve) {
+  // Propellant that has already done its work is not fuel, it is ballast, and
+  // an entry pays for ballast at one for one.
+  //
+  // Every limit that ends an entry badly scales with mass. The dynamic pressure
+  // a quasi-equilibrium glide has to fly at is m (g - V^2/r) over S Cl, so a
+  // vehicle a quarter too heavy has to glide a quarter deeper into the
+  // atmosphere, where the pitch effectors may no longer hold the attitude the
+  // thermal schedule requires. On 2026-08-25 that is exactly what happened: the
+  // glider entered at 21 tonnes against a limit near 17, lost the nose at Mach
+  // 11, flew the rest of the entry trimmed flat at a third of the reference
+  // drag, and arrived at the terminal interface with 49 km of surplus energy
+  // height that nothing could absorb. Nine of those tonnes were main propellant
+  // that no part of the flight had any use for: the deorbit burn itself costs
+  // 57 kg at this vessel's exhaust velocity.
+  //
+  // Orbiter has no fuel dump for this vessel - there is none in its source -
+  // but the SDK sanctions doing it from a module. VesselAPI.h:2243-2256 says
+  // SetPropellantMass "should be used to simulate refuelling, fuel leaks,
+  // cross-feeding between tanks", and a controlled dump is a deliberate leak.
+  //
+  // Only as much as necessary, and never below what a pending burn still needs.
+  // A vehicle already inside its limit is left alone: throwing away propellant
+  // the flight does not need to throw away would be a surprise, and surprising
+  // the pilot is its own kind of failure.
+  if (!vessel || maxEntryMass <= 0.0) return 0.0;
+
+  const double mass = vessel->GetMass();
+  const double excess = mass - maxEntryMass;
+  if (excess <= 0.0) return 0.0;
+
+  // The tank the main engine draws from, found through the engine rather than
+  // by index, because the index is a property of how the vessel happened to
+  // create its resources and the module has no business knowing it.
+  THGROUP_HANDLE group = vessel->GetThrusterGroupHandle(THGROUP_MAIN);
+  if (!group || vessel->GetGroupThrusterCount(group) == 0) return 0.0;
+  THRUSTER_HANDLE th = vessel->GetGroupThruster(group, 0);
+  if (!th) return 0.0;
+  PROPELLANT_HANDLE tank = vessel->GetThrusterResource(th);
+  if (!tank) return 0.0;
+
+  const double aboard = vessel->GetPropellantMass(tank);
+  const double dumpable = std::max(aboard - std::max(reserve, 0.0), 0.0);
+  const double dumped = std::min(excess, dumpable);
+  if (dumped <= 0.0) return 0.0;
+
+  vessel->SetPropellantMass(tank, aboard - dumped);
+  return dumped;
+}
+
+namespace {
+
+// The configuration file for a base, found by what is inside it rather than by
+// what it is called.
+//
+// Orbiter reports the base object as "Cape Canaveral" while its file is
+// Canaveral.cfg, so building the path from the object name finds nothing and
+// the base is silently skipped. That is how the vehicle ended up aimed at
+// Edwards, two thousand kilometres from the runway it was sent to. Every base
+// file states its own name on a Name line, so the directory is read once and
+// the two are matched on that.
+std::string baseConfigPath(const std::string &planet, const std::string &baseName) {
+  const std::string directory = orbiterRoot() + "\\Config\\" + planet + "\\Base";
+
+  // The obvious path first, because for most bases the file really is named
+  // after the object and there is no reason to read a directory to find out.
+  const std::string direct = directory + "\\" + baseName + ".cfg";
+  {
+    std::ifstream probe(direct.c_str());
+    if (probe) return direct;
+  }
+
+  WIN32_FIND_DATAA find = {};
+  const std::string pattern = directory + "\\*.cfg";
+  HANDLE handle = FindFirstFileA(pattern.c_str(), &find);
+  if (handle == INVALID_HANDLE_VALUE) return std::string();
+
+  std::string answer;
+  do {
+    const std::string path = directory + "\\" + find.cFileName;
+    std::ifstream in(path.c_str());
+    if (!in) continue;
+
+    std::string line;
+    while (std::getline(in, line)) {
+      // Only the header is worth reading. A base file is thousands of lines of
+      // meshes and the name is in the first few.
+      const std::string::size_type equals = line.find('=');
+      if (equals == std::string::npos) continue;
+      std::string key = line.substr(0, equals);
+      std::string value = line.substr(equals + 1);
+      const auto trim = [](std::string &t) {
+        const auto first = t.find_first_not_of(" \t\r\n");
+        const auto last = t.find_last_not_of(" \t\r\n");
+        t = first == std::string::npos ? std::string() : t.substr(first, last - first + 1);
+      };
+      trim(key);
+      trim(value);
+      if (key == "Name" || key == "NAME") {
+        if (value == baseName) answer = path;
+        break;
+      }
+    }
+    if (!answer.empty()) break;
+  } while (FindNextFileA(handle, &find));
+
+  FindClose(handle);
+  return answer;
+}
+
+}  // namespace
+
+bool findLandingSite(OBJHANDLE hPlanet, double lat, double lon, const std::string &preferred,
+                     std::vector<nav::Runway> &runways, std::string &name,
+                     std::string &error) {
+  runways.clear();
+  name.clear();
+  error.clear();
+  if (!hPlanet) {
+    error = "no planet";
+    return false;
+  }
+
+  const DWORD count = oapiGetBaseCount(hPlanet);
+  if (count == 0) {
+    error = "planet has no bases";
+    return false;
+  }
+
+  char planetName[128] = {0};
+  oapiGetObjectName(hPlanet, planetName, sizeof(planetName) - 1);
+  const double radius = oapiGetSize(hPlanet);
+
+  // Every base, ordered by how good a candidate it is: the preferred one first,
+  // then the rest by distance. Ordering rather than picking is the point. A
+  // base is only a landing site if it has a runway, and whether it does cannot
+  // be known until its configuration has been read, so the choice has to be
+  // able to move on rather than commit to its first guess.
+  struct Candidate {
+    std::string name;
+    double lat = 0.0;
+    double lon = 0.0;
+    double range = 0.0;
+    bool preferred = false;
+  };
+  std::vector<Candidate> candidates;
+  candidates.reserve(count);
+
+  for (DWORD i = 0; i < count; ++i) {
+    OBJHANDLE hBase = oapiGetBaseByIndex(hPlanet, static_cast<int>(i));
+    if (!hBase) continue;
+
+    Candidate c;
+    char buffer[128] = {0};
+    oapiGetObjectName(hBase, buffer, sizeof(buffer) - 1);
+    c.name = buffer;
+    oapiGetBaseEquPos(hBase, &c.lon, &c.lat);
+    c.range = nav::greatCircleRange(lat, lon, c.lat, c.lon, radius);
+
+    // Matched as a substring, not for equality. The base is named "Cape
+    // Canaveral" while its configuration file is Canaveral.cfg, and taking the
+    // file name for the object name is what put the vehicle on approach to
+    // Vandenberg, four thousand kilometres from where it was aimed.
+    c.preferred = !preferred.empty() && c.name.find(preferred) != std::string::npos;
+    candidates.push_back(c);
+  }
+
+  if (candidates.empty()) {
+    error = "no base found";
+    return false;
+  }
+
+  std::sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b) {
+    if (a.preferred != b.preferred) return a.preferred;
+    return a.range < b.range;
+  });
+
+  std::string firstError;
+  for (const Candidate &c : candidates) {
+    const std::string path = baseConfigPath(planetName, c.name);
+    std::ifstream in(path.c_str());
+    if (path.empty() || !in) {
+      if (firstError.empty()) firstError = "no configuration file for " + c.name;
+      continue;
+    }
+
+    const double elevation = oapiSurfaceElevation(hPlanet, c.lon, c.lat);
+    std::vector<nav::Runway> found;
+    std::string parseError;
+    if (!nav::parseBaseRunways(in, c.lat, c.lon, radius, elevation, found, parseError) ||
+        found.empty()) {
+      // A base without a runway is not a landing site. Vandenberg is one:
+      // Orbiter gives it pads and no runway at all.
+      if (firstError.empty()) firstError = c.name + ": " + parseError;
+      continue;
+    }
+
+    // The name is published only now, together with a runway that was actually
+    // read. Setting it earlier made the display contradict itself: it showed a
+    // target while the autopilot reported having none.
+    runways = found;
+    name = c.name;
+    return true;
+  }
+
+  error = firstError.empty() ? "no base with a runway" : firstError;
+  return false;
 }
 
 bool findNearestBase(OBJHANDLE hPlanet, double lat, double lon, Target &target,

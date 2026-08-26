@@ -1,0 +1,64 @@
+BEGIN_HYPERDESC
+<h1>Reentry autopilot: from ten kilometres before the S-turn</h1>
+<p>A DeltaGlider at thirty-two kilometres and 784 m/s, ninety-two kilometres from
+the Shuttle Landing Facility, ten kilometres of ground track before the point at
+which the terminal phase decides it has more energy than the approach can hold
+and turns away to spend it.</p>
+<p>This exists because a flight from a four hundred kilometre orbit takes the
+better part of half an hour to reach this point, and everything still wrong with
+the guidance is downstream of it: the S-turn and the cost of coming back from it,
+the capture of the glide slope, the tracking down the straight, the flare, and
+the rollout. Iterating on any of those through a full deorbit is three orders of
+magnitude more waiting than thinking.</p>
+<p>The state is lifted from a full flight at the moment it passed this range, so
+the vehicle is where the guidance actually put it. It deliberately starts before
+the terminal handover rather than at it, so the handover itself is exercised
+rather than assumed: the entry guidance is still flying when the scenario begins
+and gives the terminal phase the state it would really have given it.</p>
+<p>The heading comes out of the flight recorder rather than out of a numerical
+derivative of two logged positions, which is what had to be used the first time
+this scenario was built and is wrong exactly where the samples are closest.</p>
+END_HYPERDESC
+
+BEGIN_ENVIRONMENT
+  System Sol
+  Date MJD 51981.7506627074
+END_ENVIRONMENT
+
+BEGIN_FOCUS
+  Ship GL-01
+END_FOCUS
+
+BEGIN_CAMERA
+  TARGET GL-01
+  MODE Cockpit
+  FOV 60.00
+END_CAMERA
+
+BEGIN_HUD
+  TYPE Surface
+END_HUD
+
+BEGIN_MFD Left
+  TYPE User
+  MODE Reentry AP
+END_MFD
+
+BEGIN_MFD Right
+  TYPE Surface
+END_MFD
+
+BEGIN_SHIPS
+GL-01:DeltaGlider
+  STATUS Orbiting Earth
+  RPOS 5599280.9 2857219.8 1221187.0
+  RVEL 124.760 -751.924 876.143
+  AROT -43.744 -20.440 62.673
+  RCSMODE 1
+  AFCMODE 7
+  PRPLEVEL 0:0.02 1:1.00
+  NAVFREQ 0 0
+  XPDR 0
+  GEAR 0.0000 0.0000
+END
+END_SHIPS

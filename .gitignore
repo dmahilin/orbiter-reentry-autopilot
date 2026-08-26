@@ -23,3 +23,7 @@ Orbiter.log
 
 # Aero check output, written into the Orbiter tree
 deorb_aerocheck_*.csv
+
+# Python bytecode
+__pycache__/
+*.pyc

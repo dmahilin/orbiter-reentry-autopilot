@@ -44,6 +44,15 @@ class AeroTable {
   double drag(double mach, double aoa) const;
   double liftToDrag(double mach, double aoa) const;
 
+  // The largest lift coefficient this table holds at this Mach.
+  //
+  // This is the edge of flight, not a design point. Below the dynamic pressure
+  // at which this coefficient carries the weight there is no attitude the
+  // vehicle can hold that keeps it up, so it is the only honest place to put a
+  // speed floor. It is emphatically not a landing speed: this vehicle lands far
+  // above it and nothing may treat the two as the same number.
+  double maxLift(double mach) const;
+
   // The angle of attack that produces a given lift coefficient at this Mach.
   //
   // This is what lets the terminal phase fly a glide slope from physics rather
@@ -75,6 +84,17 @@ struct VehicleProfile {
 
   // Structural envelope
   double maxDynPressure = 0.0;  // key: max_dynamic_pressure [Pa]
+
+  // The dynamic pressure at which the vehicle can still HOLD the entry angle of
+  // attack, which is a different and much lower limit than the one above.
+  //
+  // max_dynamic_pressure is a structural figure: past it the vehicle breaks. It
+  // says nothing about whether the attitude can be maintained, and for this
+  // glider the two are sixty times apart. Above this one the aerodynamic
+  // pitching moment at the entry attitude exceeds everything the elevator and
+  // the pitch jets can produce together, both go to their stops, and the nose
+  // falls to whatever the vehicle trims at on its own.
+  double holdDynPressure = 0.0;  // key: hold_dyn_pressure_at_entry_aoa [Pa]
   double maxWingLoad = 0.0;     // key: max_wing_load [N/m^2]
 
   // Design limit on total aerodynamic acceleration, in surface gravities.
@@ -94,6 +114,39 @@ struct VehicleProfile {
   double rcsRollTorque = 0.0;           // key: rcs_roll_torque [N m]
   double rollInertiaPerMass = 0.0;      // key: roll_inertia_per_mass [m^2]
   double aileronRollTorquePerPa = 0.0;  // key: aileron_roll_torque_per_pa
+
+  // The other two aerodynamic axes and the other two jet axes. The roll pair
+  // was measured; these are geometric estimates from the vessel's own control
+  // surface and thruster definitions, and they are marked CANDIDATE in the
+  // profile because the same step response measurement that produced the roll
+  // figure has not been run on them.
+  double elevatorPitchTorquePerPa = 0.0;  // key: elevator_pitch_torque_per_pa
+  double rudderYawTorquePerPa = 0.0;      // key: rudder_yaw_torque_per_pa
+  double rcsPitchTorque = 0.0;            // key: rcs_pitch_torque
+  double rcsYawTorque = 0.0;              // key: rcs_yaw_torque
+
+  // Rotational inertia and aerodynamic damping, so a trajectory model can carry
+  // an attitude that lags its command instead of one that appears instantly.
+  //
+  // Without these the 3-DOF model takes the commanded angle of attack as a
+  // control input and holds it exactly. Measured against Orbiter on 2026-08-25
+  // that is optimistic by a factor of two on the final approach: commanded five
+  // degrees, achieved two and a half, with the elevator at a third of its travel
+  // and the jets idle. The vehicle was not short of authority, it was short of
+  // time - the command was moving faster than the airframe could follow.
+  //
+  // A model that lands and a vehicle that does not is worse than no model.
+  double pitchInertiaPerMass = 0.0;  // key: pitch_inertia_per_mass [m^2]
+  double yawInertiaPerMass = 0.0;    // key: yaw_inertia_per_mass [m^2]
+
+  // Orbiter defines the angular deceleration from atmospheric friction as
+  // a = -w q S_y r, with S_y the cross section projected along the vertical
+  // axis. VesselAPI.h:1866-1878.
+  double crossSectionY = 0.0;    // key: cross_section_y [m^2]
+  double rotDragPitch = 0.0;     // key: rot_drag_pitch
+  double rotDragYaw = 0.0;       // key: rot_drag_yaw
+  double rotDragRoll = 0.0;      // key: rot_drag_roll
+
   double effectorHandoverDynP = 0.0;    // key: effector_handover_dynp [Pa]
 
   // Roll acceleration available from each effector at a given mass and dynamic
@@ -121,9 +174,107 @@ struct VehicleProfile {
   double maxLandingPitch = 0.0;  // key: max_landing_pitch_deg
   double maxLandingBank = 0.0;   // key: max_landing_bank_deg
 
+  // Operational bank limit for the approach, and the height above the runway
+  // at which the guidance starts working down to it.
+  //
+  // Deliberately not derived. Every other limit in this file is a statement
+  // about what the vehicle can do; this one is a statement about what its
+  // operator is willing to do near the ground, which is why transport practice
+  // holds the base-to-final turn to forty degrees on aircraft whose structure
+  // would take far more. It belongs in the profile so a user can change it
+  // without touching code, and it is a ceiling on the physical limits rather
+  // than a replacement for them.
+  double approachBankLimit = 0.0;     // key: approach_bank_limit_deg
+  double approachBankAltitude = 0.0;  // key: approach_bank_limit_altitude
+
   double approachSpeed = 0.0;     // key: approach_speed
   double touchdownSpeed = 0.0;    // key: touchdown_speed
   double gearDownAltitude = 0.0;  // key: gear_down_altitude
+
+  // Where the steep glide slope sits between the clean glide and the fully
+  // braked one. Zero is the clean glide, one is the braked one, and a half is
+  // the midpoint that leaves the speedbrake equal authority in both directions.
+  //
+  // It is a choice and therefore belongs in a text file rather than in a
+  // constant nobody can reach. Steepening it trades height for airspeed: the
+  // vehicle flies the same path faster, arrives with more dynamic pressure and
+  // more lift in hand, and has a longer flare arc to arrest a larger sink rate
+  // on. Shallowing it does the reverse. What it cannot do is change the fact
+  // that this vehicle flies the approach at whatever speed the chosen slope
+  // produces, because nothing regulates airspeed on the approach.
+  //
+  // Measured on the flight of 2026-08-25 at the default half: the slope came
+  // out at 13.19 degrees and the DeltaGlider settled at 164 m/s against the
+  // 180 the profile is sized around.
+  double outerSlopeFraction = 0.5;  // key: outer_slope_fraction
+
+  // The steep slope stated outright, in degrees, overriding the fraction above
+  // when it is set.
+  //
+  // The fraction can only reach slopes the vehicle can hold in equilibrium,
+  // between the clean glide and the fully braked one. That is a real ceiling
+  // and it is lower than the approach this runway is built for: the Orbiter
+  // User Manual, section 12.8, records the PAPI at the Shuttle Landing Facility
+  // as set for twenty degrees, where the DeltaGlider's fully braked equilibrium
+  // is seventeen point four. Above the braked equilibrium the vehicle gains
+  // speed on the way down instead of holding it, which is the whole reason for
+  // asking, so the ceiling is not one to respect.
+  double outerGlideSlopeDeg = 0.0;  // key: outer_glide_slope_deg, 0 = use the fraction
+
+  // The shallow slope stated outright, in degrees, overriding the derivation
+  // when it is set.
+  //
+  // Derived from the energy balance it comes out at 6.6 degrees for this
+  // glider, which is a sink of twenty metres per second at approach speed and
+  // is not a landing. The same manual section that gives the steep slope gives
+  // this one: the VASI at the Shuttle Landing Facility is set for 1.5 degrees
+  // during the final flare up. Stating the slope turns the energy balance into
+  // the LENGTH of the shallow segment instead, which is the right unknown: the
+  // slope belongs to the runway and the length to the vehicle's speed margin.
+  double innerGlideSlopeDeg = 0.0;  // key: inner_glide_slope_deg, 0 = derive it
+
+  // Where the reference path reaches zero height, measured BEYOND the runway
+  // threshold.
+  //
+  // Not at the threshold. A path that arrives at zero on the threshold has the
+  // vehicle touching down on the kerb with the flare only just finished, and
+  // any error at all puts it on the grass: the approach of 2026-08-25 hit the
+  // ground fifteen hundred metres short of a threshold its reference was aiming
+  // exactly at. Aiming past it means the vehicle crosses the threshold still
+  // flying, a few metres up, and puts its wheels on concrete.
+  //
+  // The Orbiter User Manual, section 12.8, places the VASI at the Shuttle
+  // Landing Facility 670 m behind the threshold, which is what that instrument
+  // is for: it marks the touchdown zone.
+  // The two aim points the approach is built on, and the height the flare
+  // begins at.
+  //
+  // A runway lit for a steep approach has two of them. The steep slope is aimed
+  // SHORT of the threshold and the shallow one PAST it, and the flare is the
+  // arc that carries the vehicle from the first line to the second. Aiming the
+  // steep slope at the threshold itself, as this did, leaves the flare nothing
+  // to transition to and puts the vehicle on the ground at the kerb.
+  // The two aim points the approach is built on, and the height the flare
+  // begins at.
+  //
+  // A runway lit for a steep approach has two of them. The steep slope is aimed
+  // SHORT of the threshold and the shallow one PAST it, and the flare is the
+  // arc that carries the vehicle from the first line to the second. Aiming the
+  // steep slope at the threshold itself, as this did, leaves the flare nothing
+  // to transition to and puts the vehicle on the ground at the kerb.
+  double steepAim = 0.0;      // key: steep_aim_point [m short of the threshold]
+  double touchdownAim = 0.0;  // key: touchdown_aim_point [m past the threshold]
+  double flareEntryHeight = 0.0;  // key: flare_entry_height [m]
+
+  // How steeply the entry interface may be crossed, both bounds negative.
+  //
+  // The deorbit solver used to report the flight path angle and never test it,
+  // so it was whatever hitting the range happened to produce. Range is bought
+  // with the TIMING of the ignition; buying it with a bigger burn instead
+  // steepens the interface, and a steep interface builds density faster than
+  // the drag loop can answer.
+  double entryFpaSteepest = 0.0;   // key: entry_fpa_steepest_deg
+  double entryFpaShallowest = 0.0; // key: entry_fpa_shallowest_deg
 
   AeroTable aero;          // section: [aero]
   GuidanceParams guidance; // section: [guidance]

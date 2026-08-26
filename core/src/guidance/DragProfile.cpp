@@ -23,6 +23,15 @@ constexpr double kMinSpeed = 1.0;  // [m/s]
 // steps over a whole entry is ample and costs nothing at guidance rates.
 constexpr int kRangeSteps = 200;
 
+// How much of the measured attitude-holding pressure the reference is allowed
+// to use. The figure in the profile is where the attitude was LOST, not where
+// it is safe, and the drag loop overshoots its reference by about a seventh.
+constexpr double kHoldMargin = 0.75;
+
+// Velocity resolution of the entry mass limit. A limit sampled coarsely is a
+// limit that is too high somewhere between the samples.
+constexpr double kMassStep = 5.0;  // [m/s]
+
 }  // namespace
 
 void DragProfile::configure(const GuidanceParams &params, const PlanetModel &planet,
@@ -33,30 +42,109 @@ void DragProfile::configure(const GuidanceParams &params, const PlanetModel &pla
   scale_ = 1.0;
 }
 
-double DragProfile::liftToDragAt(double speed) const {
-  // Follows the attitude actually being flown when one has been set, because
-  // the angle of attack bleeds off during the entry and lift-to-drag moves a
-  // long way with it. Falls back to the entry attitude for queries made before
-  // the vehicle is in the loop, such as footprint reports.
-  const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0;
-  const double aoa = mass_ > 0.0 ? aoa_ : vehicle_.entryAoa;
-  const double mach = mach_ > 0.0 ? mach_ : speed / sound;
-  return vehicle_.aero.liftToDrag(mach, aoa);
+double scheduledAoa(const VehicleProfile &vehicle, double taemMach, double mach) {
+  if (mach >= vehicle.entryAoaEndMach) return vehicle.entryAoa;
+  if (mach <= taemMach || vehicle.entryAoaEndMach <= taemMach) return vehicle.taemAoa;
+  const double f = (mach - taemMach) / (vehicle.entryAoaEndMach - taemMach);
+  return vehicle.taemAoa + f * (vehicle.entryAoa - vehicle.taemAoa);
 }
 
-void DragProfile::setFlightCondition(double mass, double aoa, double mach) {
+double DragProfile::machAt(double speed) const {
+  const double v = std::max(speed, kMinSpeed);
+  const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0;
+
+  // With no flight condition there is nothing to anchor to, so fall back to sea
+  // level sound speed, which is what the still-air case amounts to anyway.
+  if (mach_ <= 0.0 || speed_ <= kMinSpeed) return v / sound;
+
+  // Scale the measured Mach by the speed ratio. That holds the local speed of
+  // sound fixed across the prediction, which is wrong by a few per cent over an
+  // entry and exactly right at the one point that matters: at the current speed
+  // it reproduces the measured Mach, so the reference the vehicle is asked to
+  // fly never disagrees with the reference it is scored against.
+  return mach_ * v / speed_;
+}
+
+double DragProfile::aoaAt(double speed) const {
+  if (mass_ <= 0.0) return vehicle_.entryAoa;
+
+  const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0;
+  const double taemMach = params_.taemVelocity / sound;
+
+  // Anchored to what is actually being flown: the schedule supplies the shape,
+  // the measured attitude supplies the offset. If the guidance ever holds an
+  // attitude the schedule does not call for, the prediction follows the vehicle
+  // rather than arguing with it.
+  const double here = scheduledAoa(vehicle_, taemMach, machAt(speed_));
+  const double there = scheduledAoa(vehicle_, taemMach, machAt(speed));
+  const double aoa = aoa_ + (there - here);
+
+  const double low = std::min(vehicle_.taemAoa, vehicle_.entryAoa);
+  const double high = std::max(vehicle_.taemAoa, vehicle_.entryAoa);
+  return std::clamp(aoa, low, high);
+}
+
+double DragProfile::liftToDragAt(double speed) const {
+  // At the attitude the vehicle will be holding when it gets to this speed,
+  // not the one it is holding now. Lift to drag moves by a factor of five over
+  // an entry and the drag ceiling moves with it, so freezing the current value
+  // across a prediction is not a small approximation.
+  return vehicle_.aero.liftToDrag(machAt(speed), aoaAt(speed));
+}
+
+void DragProfile::setFlightCondition(double mass, double aoa, double mach, double groundSpeed) {
   mass_ = mass;
   aoa_ = aoa;
   mach_ = mach;
+  speed_ = groundSpeed;
+}
+
+double DragProfile::dynPressureLimitAt(double aoa) const {
+  // Two limits, and the one that used to be missing is the one that binds. The
+  // structural figure is what the airframe survives. The holding figure is what
+  // the pitch effectors can still fly the scheduled attitude against, and for
+  // this glider it is sixty times smaller. Without it the reference happily
+  // asked for drag that could only be had at a dynamic pressure where the nose
+  // will not stay up, and the entry ended with the elevator and the jets both
+  // on their stops and the angle of attack down at a quarter of the schedule.
+  //
+  // The holding limit is stated at the entry attitude, where it is worst, and
+  // relaxes towards the structural one as the schedule bleeds the attitude off:
+  // less angle of attack, less pitching moment to hold against. Linear between
+  // the two attitudes, which is a first cut and is marked as one - the shape of
+  // the moment curve between them has not been measured.
+  double limit = vehicle_.maxDynPressure;
+  if (vehicle_.holdDynPressure > 0.0 && vehicle_.entryAoa > vehicle_.taemAoa) {
+    const double span = vehicle_.entryAoa - vehicle_.taemAoa;
+    const double f = std::clamp((aoa - vehicle_.taemAoa) / span, 0.0, 1.0);
+    const double holding =
+        vehicle_.maxDynPressure + f * (vehicle_.holdDynPressure - vehicle_.maxDynPressure);
+
+    // Three quarters of it, because the figure in the profile is where the
+    // attitude was LOST, not where it is safe.
+    //
+    // Put in at its face value first time round and the entry lost the attitude
+    // anyway: the reference sat just under the limit, the drag loop overshot it
+    // by fourteen per cent as it always does, and that was enough. The margin
+    // has to cover the loop's own overshoot, and fourteen per cent measured is
+    // what a quarter comfortably covers.
+    //
+    // The same run also settled something the model had wrong. The limit was
+    // measured at fifty degrees and extrapolated down to forty on the
+    // assumption that less attitude means less moment to hold. It does not:
+    // forty degrees let go at four and a half thousand pascals, within a few
+    // per cent of where fifty did. Two measured points, both near 4775 Pa, and
+    // the interpolation between them is nearly flat.
+    limit = std::min(limit, kHoldMargin * holding);
+  }
+  return limit;
 }
 
 double DragProfile::dragCeiling(double speed) const {
   if (mass_ <= 0.0) return 1e30;
 
-  // Falls back to deriving Mach from the profile speed only when no flight
-  // condition has been given, which is the still-air case anyway.
-  const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0;
-  const double mach = mach_ > 0.0 ? mach_ : std::max(speed, kMinSpeed) / sound;
+  const double mach = machAt(speed);
+  const double aoa = aoaAt(speed);
   const double g0 = planet_.meanRadius > 0.0
                         ? planet_.mu / (planet_.meanRadius * planet_.meanRadius)
                         : 9.81;
@@ -71,19 +159,94 @@ double DragProfile::dragCeiling(double speed) const {
   // bled off to the terminal value, lift-to-drag is around 4.5, and a drag
   // demand of 1.4 g arrives with 4.3 g of lift attached to it.
   if (vehicle_.maxLoadFactor > 0.0) {
-    const double ld = vehicle_.aero.liftToDrag(mach, aoa_);
+    const double ld = vehicle_.aero.liftToDrag(mach, aoa);
     const double perDrag = std::sqrt(1.0 + ld * ld);
     if (perDrag > 0.0) ceiling = vehicle_.maxLoadFactor * g0 / perDrag;
   }
 
   // Dynamic pressure, from D = q S Cd / m.
-  if (vehicle_.maxDynPressure > 0.0 && vehicle_.referenceArea > 0.0) {
-    const double cd = vehicle_.aero.drag(mach, aoa_);
-    const double atLimit = vehicle_.maxDynPressure * vehicle_.referenceArea * cd / mass_;
+  const double limit = dynPressureLimitAt(aoa);
+  if (limit > 0.0 && vehicle_.referenceArea > 0.0) {
+    const double cd = vehicle_.aero.drag(mach, aoa);
+    const double atLimit = limit * vehicle_.referenceArea * cd / mass_;
     ceiling = std::min(ceiling, atLimit);
   }
 
   return ceiling;
+}
+
+double DragProfile::maxEntryMass(double radius) const {
+  // The heaviest the vehicle may enter and still be able to fly the whole
+  // entry with its nose where the schedule wants it.
+  //
+  // A quasi-equilibrium glide needs vertical lift equal to the weight less the
+  // centrifugal relief, so q S Cl = m (g - V^2/r), and the dynamic pressure it
+  // therefore has to fly at is
+  //
+  //     q_eq = m (g - V^2/r) / (S Cl)
+  //
+  // which is proportional to mass and has nothing to do with lift-to-drag. Set
+  // that equal to the pressure the pitch effectors can hold the scheduled
+  // attitude against and the mass falls out. Taken as the worst point over the
+  // entry, because the constraint has to hold all the way down, not on average.
+  //
+  // Nothing here is chosen. Every term is already in the profile: the holding
+  // pressure is measured, the lift coefficient is the vehicle's own table, the
+  // attitude is the schedule, and the margin is the one the reference already
+  // applies to itself.
+  //
+  // Why this exists at all: the entry of 2026-08-25 was flown at 21 tonnes
+  // against a limit of about 17. At Mach 11 the equilibrium glide asked for
+  // 3373 Pa, the effectors let go at 3853, and there was no bank angle that
+  // could have prevented it, because at wings level all the lift is already
+  // vertical and it still was not enough. The vehicle finished the entry
+  // trimmed at fifteen degrees, arrived at the terminal interface with 49 km
+  // of surplus energy height, and was destroyed. Mass was the cause and the
+  // only cure, and it was nine tonnes of propellant that no part of the flight
+  // had any use for.
+  if (vehicle_.referenceArea <= 0.0 || radius <= 0.0) return 0.0;
+
+  const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 340.0;
+  const double taemMach = params_.taemVelocity / sound;
+  const double g = nav::gravity(planet_, radius);
+
+  // Deliberately NOT machAt/aoaAt. Those are anchored to the flight condition
+  // the vehicle is in right now, and this question is asked in vacuum, before
+  // entry, where there is no Mach number and no meaningful attitude. The limit
+  // is a property of the vehicle and its schedule and must give the same answer
+  // whenever it is asked.
+  //
+  // The top of the range is circular orbital speed at this radius, which is the
+  // fastest anything can arrive at the interface from a closed orbit.
+  const double from = planet_.mu > 0.0 ? std::sqrt(planet_.mu / radius) : 8000.0;
+  const double to = std::max(params_.taemVelocity, kMinSpeed);
+  if (from <= to) return 0.0;
+
+  // Finely, and on a fixed velocity step rather than a fixed number of steps.
+  // The attitude schedule has a kink where it starts bleeding off, and the
+  // worst point of the whole entry usually sits close to it: sampled at the
+  // resolution the range integral uses, the limit came out one part in a
+  // thousand optimistic, which is exactly the wrong direction for a limit.
+  // This is computed once per flight, so the resolution costs nothing.
+  const int steps = std::max(static_cast<int>((from - to) / kMassStep), kRangeSteps);
+
+  double limit = 1e30;
+  for (int i = 0; i <= steps; ++i) {
+    const double v = from + (to - from) * static_cast<double>(i) / steps;
+    const double net = g - v * v / radius;
+    if (net <= 0.0) continue;  // still supported by its own speed, nothing binds
+
+    const double mach = v / sound;
+    const double aoa = scheduledAoa(vehicle_, taemMach, mach);
+    const double cl = vehicle_.aero.lift(mach, aoa);
+    if (cl <= 1e-6) continue;
+
+    const double q = dynPressureLimitAt(aoa);
+    if (q <= 0.0) continue;
+
+    limit = std::min(limit, q * vehicle_.referenceArea * cl / net);
+  }
+  return limit >= 1e29 ? 0.0 : limit;
 }
 
 void DragProfile::setScale(double scale) {
@@ -202,8 +365,94 @@ double DragProfile::altitudeAccel(double speed, double radius) const {
   return -dhdotdv * drag(v, radius);
 }
 
-double DragProfile::predictedRange(double fromSpeed, double toSpeed, double radius) const {
-  if (fromSpeed <= toSpeed) return 0.0;
+double DragProfile::referenceAltitude(double speed, double radius) const {
+  if (planet_.scaleHeight <= 0.0 || planet_.surfaceDensity <= 0.0) return 0.0;
+  if (mass_ <= 0.0 || vehicle_.referenceArea <= 0.0) return 0.0;
+
+  const double v = std::max(speed, kMinSpeed);
+  const double d = drag(v, radius);
+  if (d <= 0.0) return 0.0;
+
+  const double cd = vehicle_.aero.drag(machAt(v), aoaAt(v));
+  if (cd <= 0.0) return 0.0;
+
+  // Density that produces the reference drag at this speed, then the height
+  // that density belongs to.
+  const double density = 2.0 * mass_ * d / (v * v * vehicle_.referenceArea * cd);
+  if (density <= 0.0) return 0.0;
+  return -planet_.scaleHeight * std::log(density / planet_.surfaceDensity);
+}
+
+double DragProfile::aoaForCeilingFactor(double speed, double baseAoa, double factor) const {
+  if (!(factor > 1.0)) return baseAoa;
+  if (vehicle_.entryAoa <= baseAoa) return baseAoa;
+
+  const double mach = machAt(speed);
+  const double here = vehicle_.aero.liftToDrag(mach, baseAoa);
+  // The ceiling scales as 1/sqrt(1 + (L/D)^2), so the lift to drag that gives
+  // the demanded factor follows in closed form. Only the attitude that produces
+  // it has to be looked for.
+  const double target =
+      std::sqrt(std::max((1.0 + here * here) / (factor * factor) - 1.0, 0.0));
+
+  // Bisection on the continuous interpolation rather than a walk along the
+  // table's own angle of attack axis. The axis is five degrees apart in places,
+  // and a command that can only take table values is a command that steps.
+  double lo = baseAoa;
+  double hi = vehicle_.entryAoa;
+  if (vehicle_.aero.liftToDrag(mach, hi) > target) return hi;
+  for (int i = 0; i < 24; ++i) {
+    const double mid = 0.5 * (lo + hi);
+    if (vehicle_.aero.liftToDrag(mach, mid) > target) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return hi;
+}
+
+double DragProfile::aoaForRange(double demand, double fromSpeed, double radius,
+                                double scheduledAoa, double mass, double mach,
+                                double groundSpeed) {
+  if (demand <= 0.0 || fromSpeed <= params_.taemVelocity) return scheduledAoa;
+
+  const double probe = [&](double aoa) {
+    setFlightCondition(mass, aoa, mach, groundSpeed);
+    return rangeIntegral(params_.maxProfileScale, fromSpeed, params_.taemVelocity, radius);
+  }(scheduledAoa);
+
+  // Already able to fly a shorter track than is left: nothing to raise.
+  if (probe <= demand) {
+    setFlightCondition(mass, scheduledAoa, mach, groundSpeed);
+    return scheduledAoa;
+  }
+
+  double lo = scheduledAoa;
+  double hi = std::max(vehicle_.entryAoa, scheduledAoa);
+  if (hi <= lo) {
+    setFlightCondition(mass, scheduledAoa, mach, groundSpeed);
+    return scheduledAoa;
+  }
+
+  for (int i = 0; i < 16; ++i) {
+    const double mid = 0.5 * (lo + hi);
+    setFlightCondition(mass, mid, mach, groundSpeed);
+    const double range =
+        rangeIntegral(params_.maxProfileScale, fromSpeed, params_.taemVelocity, radius);
+    if (range > demand) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  setFlightCondition(mass, hi, mach, groundSpeed);
+  return hi;
+}
+
+double DragProfile::rangeIntegral(double scale, double fromSpeed, double toSpeed,
+                                  double radius) const {
+  if (scale <= 0.0 || fromSpeed <= toSpeed) return 0.0;
   const double step = (fromSpeed - toSpeed) / kRangeSteps;
   double range = 0.0;
   // Trapezoid over dR/dV = -V/D. The integrand is smooth and strictly
@@ -211,7 +460,11 @@ double DragProfile::predictedRange(double fromSpeed, double toSpeed, double radi
   double previous = 0.0;
   for (int i = 0; i <= kRangeSteps; ++i) {
     const double v = toSpeed + i * step;
-    const double d = drag(v, radius);
+    // The ceiling clips the reference before the vehicle is ever asked to fly
+    // it, so the integral has to see the clip. Scaling one integral by 1/scale,
+    // which is what this used to do, reports a footprint edge that is out of
+    // reach wherever the clip bites.
+    const double d = std::min(scale * unscaledDrag(v, radius), dragCeiling(v));
     const double integrand = d > 0.0 ? v / d : 0.0;
     if (i > 0) range += 0.5 * (previous + integrand) * step;
     previous = integrand;
@@ -219,12 +472,8 @@ double DragProfile::predictedRange(double fromSpeed, double toSpeed, double radi
   return range;
 }
 
-double DragProfile::rangeAtScale(double scale, double fromSpeed, double toSpeed,
-                                 double radius) const {
-  if (scale <= 0.0 || fromSpeed <= toSpeed) return 0.0;
-  // predictedRange is inversely proportional to the scale, so there is no need
-  // to re-integrate at a different one.
-  return predictedRange(fromSpeed, toSpeed, radius) * scale_ / scale;
+double DragProfile::predictedRange(double fromSpeed, double toSpeed, double radius) const {
+  return rangeIntegral(scale_, fromSpeed, toSpeed, radius);
 }
 
 Footprint DragProfile::footprint(double speed, double radius) const {
@@ -232,8 +481,9 @@ Footprint DragProfile::footprint(double speed, double radius) const {
   const double vEnd = params_.taemVelocity;
   if (speed <= vEnd) return fp;
 
-  fp.minRange = rangeAtScale(params_.maxProfileScale, speed, vEnd, radius);
-  fp.maxRange = rangeAtScale(params_.minProfileScale, speed, vEnd, radius);
+  fp.minRange = rangeIntegral(params_.maxProfileScale, speed, vEnd, radius);
+  fp.maxRange = rangeIntegral(params_.minProfileScale, speed, vEnd, radius);
+  fp.nominalRange = rangeIntegral(1.0, speed, vEnd, radius);
 
   // Crossrange at the bank limit.
   //
@@ -268,20 +518,49 @@ Footprint DragProfile::footprint(double speed, double radius) const {
   return fp;
 }
 
-double DragProfile::scaleForRange(double rangeToGo, double speed, double radius,
-                                  bool &clamped) const {
-  clamped = false;
-  if (rangeToGo <= 0.0 || speed <= params_.taemVelocity) return scale_;
+RangeSolution DragProfile::solveForRange(double rangeToGo, double speed, double radius) const {
+  RangeSolution out;
+  out.scale = scale_;
+  out.requiredScale = scale_;
+  out.demand = rangeToGo;
+  if (speed <= params_.taemVelocity) return out;
 
-  // Predicted range is inversely proportional to the scale, so the scale that
-  // nulls the range error is available in closed form.
-  const double predicted = predictedRange(speed, params_.taemVelocity, radius);
-  if (predicted <= 0.0) return scale_;
+  // The two edges of what this profile can fly from here. These are the honest
+  // saturation test. The flag they replace compared the demand against a scale
+  // derived from the scale currently flown, which lags the truth by the whole
+  // travel of the scale rate limiter.
+  out.minRange = rangeIntegral(params_.maxProfileScale, speed, params_.taemVelocity, radius);
+  out.maxRange = rangeIntegral(params_.minProfileScale, speed, params_.taemVelocity, radius);
+  if (out.maxRange <= 0.0) return out;
 
-  const double wanted = scale_ * predicted / rangeToGo;
-  const double limited = std::clamp(wanted, params_.minProfileScale, params_.maxProfileScale);
-  clamped = std::fabs(limited - wanted) > 1e-9;
-  return limited;
+  if (rangeToGo < out.minRange) {
+    out.margin = rangeToGo - out.minRange;
+  } else if (rangeToGo > out.maxRange) {
+    out.margin = rangeToGo - out.maxRange;
+  }
+
+  // A demand of zero or less is not a missing input. It is the extreme long
+  // case: the vehicle is already at or inside the range the terminal phase
+  // needs, with entry speed still on it. Returning here reporting nothing is
+  // what let the range loop go quiet for the last stretch of a flight that
+  // ended tens of kilometres out, so it reports the margin and asks for
+  // everything the profile has before it returns.
+  if (rangeToGo <= 0.0) {
+    out.requiredScale = params_.maxProfileScale;
+    out.scale = params_.maxProfileScale;
+    return out;
+  }
+
+  const double predicted = rangeIntegral(scale_, speed, params_.taemVelocity, radius);
+  if (predicted <= 0.0) return out;
+
+  // Predicted range is inversely proportional to the scale while the ceiling is
+  // clear of the reference, so the scale that nulls the range error needs no
+  // search. Where the ceiling does clip, this is an estimate and minRange above
+  // is not, which is why the decision is taken on margin and never on this.
+  out.requiredScale = scale_ * predicted / rangeToGo;
+  out.scale = std::clamp(out.requiredScale, params_.minProfileScale, params_.maxProfileScale);
+  return out;
 }
 
 }  // namespace guidance

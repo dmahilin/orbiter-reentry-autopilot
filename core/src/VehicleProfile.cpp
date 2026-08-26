@@ -148,6 +148,19 @@ double AeroTable::aoaForLift(double mach, double cl) const {
   return aoa_[peak];
 }
 
+double AeroTable::maxLift(double mach) const {
+  if (empty()) return 0.0;
+
+  // Walk the whole angle of attack axis rather than assuming the peak sits at
+  // the top of it. Tables that stop before the peak and tables that carry the
+  // post-stall fall-off both have to give the same answer.
+  double peak = lift(mach, aoa_.front());
+  for (std::size_t i = 1; i < aoa_.size(); ++i) {
+    peak = std::max(peak, lift(mach, aoa_[i]));
+  }
+  return peak;
+}
+
 double AeroTable::liftToDrag(double mach, double aoa) const {
   const double cd = drag(mach, aoa);
   if (cd <= 0.0) return 0.0;
@@ -171,18 +184,31 @@ bool VehicleProfile::validate(std::vector<std::string> &missing) const {
   requireFinite("entry_aoa_end_mach", entryAoaEndMach, missing);
   requireFinite("taem_aoa_deg", taemAoa, missing);
   requireFinite("max_dynamic_pressure", maxDynPressure, missing);
+  requireFinite("hold_dyn_pressure_at_entry_aoa", holdDynPressure, missing);
   requireFinite("max_wing_load", maxWingLoad, missing);
   requireFinite("max_load_factor", maxLoadFactor, missing);
   requireFinite("max_bank_deg", maxBankAngle, missing);
   requireFinite("max_bank_rate_dps", maxBankRate, missing);
   requireFinite("rcs_roll_torque", rcsRollTorque, missing);
   requireFinite("roll_inertia_per_mass", rollInertiaPerMass, missing);
+  requireFinite("pitch_inertia_per_mass", pitchInertiaPerMass, missing);
+  requireFinite("yaw_inertia_per_mass", yawInertiaPerMass, missing);
+  requireFinite("cross_section_y", crossSectionY, missing);
+  requireFinite("rot_drag_pitch", rotDragPitch, missing);
+  requireFinite("rot_drag_yaw", rotDragYaw, missing);
+  requireFinite("rot_drag_roll", rotDragRoll, missing);
   requireFinite("aileron_roll_torque_per_pa", aileronRollTorquePerPa, missing);
+  requireFinite("elevator_pitch_torque_per_pa", elevatorPitchTorquePerPa, missing);
+  requireFinite("rudder_yaw_torque_per_pa", rudderYawTorquePerPa, missing);
+  requireFinite("rcs_pitch_torque", rcsPitchTorque, missing);
+  requireFinite("rcs_yaw_torque", rcsYawTorque, missing);
   requireFinite("effector_handover_dynp", effectorHandoverDynP, missing);
   requireFinite("speedbrake_drag_area", speedbrakeDragArea, missing);
   requireFinite("gear_drag_area", gearDragArea, missing);
   requireFinite("max_landing_pitch_deg", maxLandingPitch, missing);
   requireFinite("max_landing_bank_deg", maxLandingBank, missing);
+  requireFinite("approach_bank_limit_deg", approachBankLimit, missing);
+  requireFinite("approach_bank_limit_altitude", approachBankAltitude, missing);
   requireFinite("approach_speed", approachSpeed, missing);
   requireFinite("touchdown_speed", touchdownSpeed, missing);
   requireFinite("gear_down_altitude", gearDownAltitude, missing);
@@ -199,18 +225,31 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
   profile.entryAoaEndMach = nan;
   profile.taemAoa = nan;
   profile.maxDynPressure = nan;
+  profile.holdDynPressure = nan;
   profile.maxWingLoad = nan;
   profile.maxLoadFactor = nan;
   profile.maxBankAngle = nan;
   profile.maxBankRate = nan;
   profile.rcsRollTorque = nan;
   profile.rollInertiaPerMass = nan;
+  profile.pitchInertiaPerMass = nan;
+  profile.yawInertiaPerMass = nan;
+  profile.crossSectionY = nan;
+  profile.rotDragPitch = nan;
+  profile.rotDragYaw = nan;
+  profile.rotDragRoll = nan;
   profile.aileronRollTorquePerPa = nan;
+  profile.elevatorPitchTorquePerPa = nan;
+  profile.rudderYawTorquePerPa = nan;
+  profile.rcsPitchTorque = nan;
+  profile.rcsYawTorque = nan;
   profile.effectorHandoverDynP = nan;
   profile.speedbrakeDragArea = nan;
   profile.gearDragArea = nan;
   profile.maxLandingPitch = nan;
   profile.maxLandingBank = nan;
+  profile.approachBankLimit = nan;
+  profile.approachBankAltitude = nan;
   profile.approachSpeed = nan;
   profile.touchdownSpeed = nan;
   profile.gearDownAltitude = nan;
@@ -335,19 +374,42 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
     else if (key == "entry_aoa_end_mach") profile.entryAoaEndMach = v;
     else if (key == "taem_aoa_deg") profile.taemAoa = v * kDegToRad;
     else if (key == "max_dynamic_pressure") profile.maxDynPressure = v;
+    else if (key == "hold_dyn_pressure_at_entry_aoa") profile.holdDynPressure = v;
     else if (key == "max_wing_load") profile.maxWingLoad = v;
     else if (key == "max_load_factor") profile.maxLoadFactor = v;
     else if (key == "max_bank_deg") profile.maxBankAngle = v * kDegToRad;
     else if (key == "max_bank_rate_dps") profile.maxBankRate = v * kDegToRad;
     else if (key == "rcs_roll_torque") profile.rcsRollTorque = v;
     else if (key == "roll_inertia_per_mass") profile.rollInertiaPerMass = v;
+    else if (key == "pitch_inertia_per_mass") profile.pitchInertiaPerMass = v;
+    else if (key == "yaw_inertia_per_mass") profile.yawInertiaPerMass = v;
+    else if (key == "cross_section_y") profile.crossSectionY = v;
+    else if (key == "rot_drag_pitch") profile.rotDragPitch = v;
+    else if (key == "rot_drag_yaw") profile.rotDragYaw = v;
+    else if (key == "rot_drag_roll") profile.rotDragRoll = v;
     else if (key == "aileron_roll_torque_per_pa") profile.aileronRollTorquePerPa = v;
+    else if (key == "elevator_pitch_torque_per_pa") profile.elevatorPitchTorquePerPa = v;
+    else if (key == "rudder_yaw_torque_per_pa") profile.rudderYawTorquePerPa = v;
+    else if (key == "rcs_pitch_torque") profile.rcsPitchTorque = v;
+    else if (key == "rcs_yaw_torque") profile.rcsYawTorque = v;
     else if (key == "effector_handover_dynp") profile.effectorHandoverDynP = v;
     else if (key == "speedbrake_drag_area") profile.speedbrakeDragArea = v;
     else if (key == "gear_drag_area") profile.gearDragArea = v;
     else if (key == "max_landing_pitch_deg") profile.maxLandingPitch = v * kDegToRad;
     else if (key == "max_landing_bank_deg") profile.maxLandingBank = v * kDegToRad;
+    else if (key == "approach_bank_limit_deg") profile.approachBankLimit = v * kDegToRad;
+    else if (key == "approach_bank_limit_altitude") profile.approachBankAltitude = v;
     else if (key == "approach_speed") profile.approachSpeed = v;
+    else if (key == "outer_slope_fraction") profile.outerSlopeFraction = v;
+    else if (key == "outer_glide_slope_deg") profile.outerGlideSlopeDeg = v;
+    else if (key == "inner_glide_slope_deg") profile.innerGlideSlopeDeg = v;
+    else if (key == "touchdown_aim_point") profile.touchdownAim = v;
+    else if (key == "steep_aim_point") profile.steepAim = v;
+    else if (key == "flare_entry_height") profile.flareEntryHeight = v;
+    else if (key == "entry_fpa_steepest_deg") profile.entryFpaSteepest = v * kDegToRad;
+    else if (key == "entry_fpa_shallowest_deg") profile.entryFpaShallowest = v * kDegToRad;
+    else if (key == "steep_aim_point") profile.steepAim = v;
+    else if (key == "flare_entry_height") profile.flareEntryHeight = v;
     else if (key == "touchdown_speed") profile.touchdownSpeed = v;
     else if (key == "gear_down_altitude") profile.gearDownAltitude = v;
     else {

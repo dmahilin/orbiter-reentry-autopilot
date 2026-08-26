@@ -1,0 +1,66 @@
+BEGIN_HYPERDESC
+<h1>Reentry autopilot: terminal area from 25 km</h1>
+<p>A DeltaGlider at twenty five kilometres and 650 m/s, sixty-nine kilometres from the
+Shuttle Landing Facility and nine kilometres off its extended centreline,
+entering the terminal area.</p>
+<p>That range is not a choice. It is what the terminal phase says it costs from
+this altitude at the glide slope the vehicle profile configures: the descent leg
+is the interface altitude flown off on that slope, and the alignment leg is the
+spiral and the final straight. Change the slope in the profile and this range
+changes with it, so the start is derived from consumedRangeFrom rather than
+copied out of a past flight. Copied, it was correct only for the slope that
+flight happened to be flown at, and a scenario that silently contradicts the
+configuration is worse than no scenario.</p>
+<p>The state is taken from a full flight at the moment it passed this altitude,
+so the vehicle is where the guidance actually put it rather than where a hand
+written scenario supposes it should be. Two earlier attempts at a short approach
+scenario failed for exactly that reason: started from an invented position the
+terminal phase planned a complete circuit of the alignment cone and demanded an
+altitude the vehicle did not have.</p>
+<p>This exists to make the last two minutes iterable. A flight from orbit takes
+three quarters of an hour to reach the flare, which is far too slow to work on
+the flare with.</p>
+END_HYPERDESC
+
+BEGIN_ENVIRONMENT
+  System Sol
+  Date MJD 51981.6862108
+END_ENVIRONMENT
+
+BEGIN_FOCUS
+  Ship GL-01
+END_FOCUS
+
+BEGIN_CAMERA
+  TARGET GL-01
+  MODE Cockpit
+  FOV 60.00
+END_CAMERA
+
+BEGIN_HUD
+  TYPE Surface
+END_HUD
+
+BEGIN_MFD Left
+  TYPE User
+  MODE Reentry AP
+END_MFD
+
+BEGIN_MFD Right
+  TYPE Surface
+END_MFD
+
+BEGIN_SHIPS
+GL-01:DeltaGlider
+  STATUS Orbiting Earth
+  RPOS 5224540.5 3612070.1 -755760.4
+  RVEL -285.603 323.154 291.375
+  AROT 97.565 32.686 87.546
+  RCSMODE 1
+  AFCMODE 7
+  PRPLEVEL 0:0.02 1:1.00
+  NAVFREQ 0 0
+  XPDR 0
+  GEAR 0.0000 0.0000
+END
+END_SHIPS

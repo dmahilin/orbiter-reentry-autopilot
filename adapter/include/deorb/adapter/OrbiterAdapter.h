@@ -8,8 +8,10 @@
 #define DEORB_ADAPTER_ORBITERADAPTER_H
 
 #include <string>
+#include <vector>
 
 #include "deorb/core/Types.h"
+#include "deorb/core/nav/Runway.h"
 
 class VESSEL;
 typedef void *OBJHANDLE;
@@ -31,6 +33,47 @@ bool readVehicleState(const VESSEL *vessel, const PlanetModel &planet, double si
 // geometry needs the base configuration file and is a separate step.
 bool findNearestBase(OBJHANDLE hPlanet, double lat, double lon, Target &target,
                      std::string &name);
+
+// The landing site, with its runway.
+//
+// A base position is not a landing site: the terminal phase is built entirely
+// in the runway frame, so without a heading it has nothing to align with and
+// puts the alignment circle wherever due north happens to be. Orbiter has no
+// call that returns runway geometry, so the base configuration file is read
+// directly, which is also release principle five: do not maintain a hardcoded
+// runway list, read the simulator's own.
+//
+// preferred names the base to use. When it is empty, or names a base this
+// planet does not have, the nearest one is taken instead and reported back
+// through name so the display can say which.
+// What the main engine can do, measured off the vessel rather than configured.
+//
+// The deorbit burn needs two numbers and neither of them belongs in the vehicle
+// profile: how much velocity change the propellant on board can still buy, and
+// how hard the engine pushes. Both are properties of this vessel at this moment,
+// and a profile that stated them would be wrong the first time someone flew with
+// half tanks.
+struct MainEngine {
+  double maxThrust = 0.0;        // [N], all thrusters in the main group
+  double exhaustVelocity = 0.0;  // [m/s], Isp in the units Orbiter uses
+  double propellant = 0.0;       // [kg] currently available to it
+  double deltaV = 0.0;           // [m/s] the rocket equation allows
+  double acceleration = 0.0;     // [m/s^2] at the current mass
+};
+
+MainEngine surveyMainEngine(const VESSEL *vessel);
+
+// Dumps main propellant until the vessel is inside maxEntryMass, keeping at
+// least reserve aboard. Returns the mass dumped [kg], zero when the vehicle was
+// already light enough or when there is nothing spare to dump.
+//
+// The mass limit comes from the guidance, which derives it from the vehicle's
+// own lift curve and the dynamic pressure its pitch effectors can hold the
+// scheduled attitude against. Nothing about it is configured here.
+double dumpMainPropellant(VESSEL *vessel, double maxEntryMass, double reserve);
+
+bool findLandingSite(OBJHANDLE hPlanet, double lat, double lon, const std::string &preferred,
+                     std::vector<nav::Runway> &runways, std::string &name, std::string &error);
 
 }  // namespace adapter
 }  // namespace deorb
