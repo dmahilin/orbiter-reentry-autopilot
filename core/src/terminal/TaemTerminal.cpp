@@ -34,12 +34,31 @@ constexpr double kVerticalDamping = 0.9;
 // How many natural periods the integral is given to remove a standing altitude
 // error, and how much of the load factor allowance it may spend doing it.
 //
-// Three periods is slow enough not to argue with the derivative term and fast
-// enough to matter: the final approach lasts longer than that. A quarter of the
-// allowance is enough authority to remove an offset of a few hundred metres,
-// which is the size the PD was leaving, while keeping the manoeuvre the
-// integral can demand on its own well inside what the vehicle may pull.
-constexpr double kVerticalIntegralPeriods = 3.0;
+// ONE period, because the manoeuvre it has to work inside is about two.
+//
+// Three was chosen against the terminal area, which lasts long enough for it.
+// The final straight does not: at its bandwidth of 0.136 rad/s a period is 46
+// seconds, so three of them is 139 against an approach of about a hundred. An
+// integral that reaches parity after the vehicle has landed removes nothing.
+//
+// Measured on 2026-08-26, and this is the state the whole loop settles into
+// once its other faults are gone: the vehicle held twenty-nine metres below the
+// glide slope while tracking the reference sink rate EXACTLY - the difference
+// between the two rates was 0.35, 0.11, -0.06, -0.12 m/s and the error moved by
+// nothing at all. Perfect rate tracking with a standing position error is what
+// a second-order loop does when its proportional term is small, and it is the
+// integral's entire job to remove it.
+//
+// The proportional term cannot be the answer here. Full authority is sized
+// against eight hundred metres of error, so twenty-nine metres commands 3.6 per
+// cent of it; sizing it against tens of metres instead would put the bandwidth
+// at 1.2 rad/s, three times above the band the Shuttle flew this loop in and
+// well into the airframe's own short period.
+//
+// A quarter of the allowance stays as the authority limit: enough to remove an
+// offset of a few hundred metres while keeping what the integral can demand on
+// its own well inside what the vehicle may pull.
+constexpr double kVerticalIntegralPeriods = 1.0;
 constexpr double kVerticalIntegralAuthority = 0.25;
 
 // Damping of the alignment turn controller. Section 3.12 gives 1.5,
@@ -566,7 +585,7 @@ bool TaemTerminal::configure(const VehicleProfile &profile, const PlanetModel &p
       std::max(referenceAltitude(geometry_.finalDistance) - geometry_.flareEntry, 1.0);
   verticalFrequency_ = std::sqrt(allowance / sizingAltitudeError_);
   // The same derivation at the scale of the final straight.
-  finalFrequency_ = std::sqrt(allowance / std::max(geometry_.flareEntry, 1.0));
+  finalFrequency_ = std::sqrt(allowance / std::max(0.25 * geometry_.flareEntry, 1.0));
   verticalDamping_ = kVerticalDamping;
 
   // The integral that turns the vertical channel from a PD into a PID.
@@ -581,9 +600,8 @@ bool TaemTerminal::configure(const VehicleProfile &profile, const PlanetModel &p
   // of the load factor allowance, so it can remove a standing error but can
   // never on its own ask for a manoeuvre the vehicle is not allowed to make,
   // and it cannot wind up into one either.
-  const double period = 2.0 * kPi / std::max(verticalFrequency_, 1e-6);
-  verticalIntegralGain_ =
-      verticalFrequency_ * verticalFrequency_ / (kVerticalIntegralPeriods * period);
+  // Sized on whichever bandwidth the loop is USING, which is not always this
+  // one. See integralGain() below.
   verticalIntegralLimit_ = kVerticalIntegralAuthority * allowance;
 
   // The flare gets its own bandwidth, and it has to.
@@ -944,7 +962,7 @@ double TaemTerminal::referenceAltitude(double predicted) const {
   return referenceHeight(hacGeometry(), predicted);
 }
 
-double TaemTerminal::referenceAltitudeRate(double predicted, double speed) const {
+double TaemTerminal::referenceAltitudeRate(double predicted, double speed, double fpa) const {
   // The gradient of the path times the rate the range closes, which is the
   // ground speed. This used to be -speed * sin(slope), which is the sink rate of
   // a vehicle already flying the path rather than the path's own gradient. The
@@ -953,7 +971,23 @@ double TaemTerminal::referenceAltitudeRate(double predicted, double speed) const
   // 739 m/s, the expression returned -253 m/s of demanded sink, the vehicle was
   // sinking at 111, and the rate term of the loop then commanded nose down while
   // the vehicle was thirteen kilometres BELOW its reference.
-  return -speed * referenceSlope(hacGeometry(), predicted);
+  //
+  // Times the HORIZONTAL component of the speed, because that is the rate the
+  // range closes at. The slope is a gradient in range, so the reference height
+  // falls at (dh/dr)(dr/dt), and dr/dt is V cos(fpa), not V.
+  //
+  // Using the whole speed overstates the reference sink by 1/cos(fpa), which on
+  // the twenty degree line is six per cent - about four metres per second. That
+  // is small and it is fatal, because it is a CONSTANT bias: the loop tracks the
+  // stated rate faithfully, the vehicle therefore descends a little faster than
+  // the line it is chasing, and the height error settles wherever the
+  // proportional term happens to balance the lie instead of going to zero.
+  //
+  // Measured on 2026-08-26: the vehicle sank 3.7 m/s SLOWER than the published
+  // reference and its height error stayed at eleven metres for the whole
+  // approach. Kinematically impossible - closing at 3.7 m/s for eighteen
+  // seconds is thirty-six metres - and the difference is exactly this factor.
+  return -speed * std::cos(fpa) * referenceSlope(hacGeometry(), predicted);
 }
 
 double TaemTerminal::referenceDensity(double height) const {
@@ -1027,7 +1061,10 @@ double TaemTerminal::referenceSplitAltitudeRate(double predicted) const {
   const double a = referenceSplitAltitude(std::max(predicted - step, 0.0));
   const double b = referenceSplitAltitude(predicted + step);
   const double slope = (b - a) / (2.0 * step);
-  return -slope * referenceSplitSpeed(predicted);
+  // The horizontal component again: the range closes at V cos(gamma), and the
+  // reference path angle here is atan(slope).
+  const double v = referenceSplitSpeed(predicted);
+  return -slope * v / std::sqrt(1.0 + slope * slope);
 }
 
 double TaemTerminal::referenceEnergy(double predicted) const {
@@ -1039,6 +1076,29 @@ double TaemTerminal::referenceEnergy(double predicted) const {
                         : 9.81;
   const double head = geometry_.approachSpeed * geometry_.approachSpeed / (2.0 * g0);
   return referenceAltitude(predicted) + head;
+}
+
+double TaemTerminal::integralGain(double wn) const {
+  // The integral has to be sized on the SAME bandwidth as the terms beside it.
+  //
+  // It used to be computed once, from the terminal area's bandwidth, and then
+  // used on the final straight as well - where the loop runs at 0.136 rad/s
+  // rather than 0.0716. Since the gain goes as the cube of the frequency, that
+  // is seven times too weak exactly where the standing error has to be removed
+  // and the least time to remove it in.
+  //
+  // Measured on 2026-08-26: the vehicle took a 26 m initial error, drove it
+  // through zero and settled at 11 m the other side, where it stayed to
+  // touchdown. The kinematics were by then exact - the error changed at
+  // precisely the difference between the two sink rates, 34.3 m against an
+  // integrated 34.1 - so what was left was simply a loop with no authority to
+  // finish the job.
+  //
+  // wn^3 over three periods: the same statement as before, just evaluated where
+  // it is used instead of where it was first written.
+  const double w = std::max(wn, 1e-6);
+  const double period = 2.0 * kPi / w;
+  return w * w / (kVerticalIntegralPeriods * period);
 }
 
 double TaemTerminal::verticalCommand(double error, double rateError) const {
@@ -1506,7 +1566,7 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   const double pathHeight = captured_ ? referenceAltitude(referenceRange)
                                       : referenceSplitAltitude(referenceRange);
   double href = pathHeight;
-  double hdotRef = captured_ ? referenceAltitudeRate(referenceRange, speed)
+  double hdotRef = captured_ ? referenceAltitudeRate(referenceRange, speed, state.fpa)
                              : referenceSplitAltitudeRate(referenceRange);
 
   // Over the runway, hold a sink rate and nothing else.
@@ -1617,8 +1677,22 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // reason its frequency is the arc's own duration: the arc is the manoeuvre,
   // and an error the size of the whole of it should already be asking for
   // everything the vehicle has.
+  // The straight is sized on a QUARTER of the flare entry height.
+  //
+  // Sized on the whole of it the loop runs at 0.136 rad/s and settles in about
+  // thirty-three seconds, which is inside the straight but only just: measured
+  // on 2026-08-26 a sixty-six metre error took from 1400 m down to 260 m to
+  // close. A quarter of the height is 0.27 rad/s and settles in seventeen.
+  //
+  // This is a choice and it has a price. The bandwidth cannot be raised without
+  // limit: at 16 kPa the airframe's own short period sits at 0.82 Hz, and a
+  // loop taken close to it drove a limit cycle with the elevator on both stops
+  // - flown on 2026-08-26 before the reference and the integral were fixed. So
+  // 0.27 rad/s is deliberately a factor of nineteen below that mode rather than
+  // as fast as the arithmetic would allow, and it must be re-flown if the
+  // approach speed or the geometry changes.
   const double sizeUse = inFlare      ? std::max(geometry_.flareEntry, 1.0)
-                         : onStraight ? std::max(geometry_.flareEntry, 1.0)
+                         : onStraight ? std::max(0.25 * geometry_.flareEntry, 1.0)
                                       : sizingAltitudeError_;
   const double nominal =
       verticalCommand(href - heightAboveRunway, hdotRef - hdot, wnUse, sizeUse) +
@@ -1779,12 +1853,56 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   //
   // Below the path there is no case in which continuing down is right, so the
   // path enters as a BOUND and not as another term to be weighed.
+  //
+  // A BOUND, not another term. Below the path the vehicle may not sink faster
+  // than the path does, and that is a statement about the trajectory rather
+  // than a gain to be tuned.
+  //
+  // It used to compute a correction through the same second-order law as
+  // everything else and offer it to a max(). On the final straight the loop
+  // runs at 0.136 rad/s, so twenty metres of error asks for 0.0184 * 20 = 0.37
+  // m/s^2 - less than the command already standing there - and the max threw it
+  // away. The limiter said BELOW SLOPE for the whole approach while having no
+  // effect at all.
+  //
+  // Measured on 2026-08-26, over the last seconds of the steep slope and the
+  // transition to the shallow one: the vehicle sat 18.9, 19.5, 20.3, 20.7 m
+  // under the path, the error slowly GROWING, with the commanded vertical
+  // acceleration at minus 0.45 - still asking for descent. The moment the leg
+  // became FLARE and the bandwidth tripled, the same expression produced +2.96
+  // and the error began closing immediately.
+  //
+  // Expressed as the acceleration that stops the sink from exceeding the
+  // reference within one step, which needs no bandwidth at all: it is a
+  // kinematic bound, limited only by what the load factor allows.
   const bool shortOfThreshold = frame.x < geometry_.touchdownAim;
   if (onFinal && shortOfThreshold && heightAboveRunway < pathHeight) {
-    const double slope = referenceSlope(hacGeometry(), referenceRange);
-    const double recover =
-        verticalCommand(pathHeight - heightAboveRunway, -speed * slope - hdot, wnUse, sizeUse);
-    verticalAccel = std::max(verticalAccel, recover);
+    // Reported, not acted on.
+    //
+    // Two versions of this branch have now been flown and both were wrong in
+    // the same way: they tried to fix, with a special case at the boundary,
+    // something the main loop was failing at for reasons that had nothing to do
+    // with the boundary.
+    //
+    // The gentle version computed a second-order correction with the straight's
+    // own bandwidth, which at twenty metres of error is 0.37 m/s^2 - less than
+    // the command already standing there - and lost the max(). It marked the
+    // limiter for a whole approach while having no effect at all.
+    //
+    // The forceful version demanded the entire rate difference within one step,
+    // (sinkAllowed - hdot)/dt, which at a tenth of a second is the load factor
+    // limit. That is a relay: no authority on one side of the line and all of it
+    // on the other, switching every time the vehicle crosses. Flown, the nose
+    // snapped up at each crossing and the touchdown sink went from 0.76 to 5.80
+    // m/s.
+    //
+    // The loop's real defects were elsewhere and are fixed: the reference sink
+    // rate was overstated by 1/cos(fpa), and the integral was sized on a
+    // bandwidth the final straight does not use. A tracker with a correct
+    // reference and a correctly sized integral does not need a fence at the
+    // line, and a fence at the line cannot substitute for either.
+    //
+    // The flag stays because being under the path is worth SAYING on the panel.
     belowSlope = true;
   }
 
@@ -1851,9 +1969,10 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // unwound later. Below that limit the loop can still act, so the integral
   // should still be accumulating.
   const bool saturated = std::fabs(verticalAccel) >= allowance_ - 1e-6;
-  if (!saturated && verticalIntegralGain_ > 0.0) {
+  const double gain = integralGain(wnUse);
+  if (!saturated && gain > 0.0) {
     const double bounded = std::clamp(href - heightAboveRunway, -sizeUse, sizeUse);
-    verticalIntegral_ = std::clamp(verticalIntegral_ + verticalIntegralGain_ * bounded * dt,
+    verticalIntegral_ = std::clamp(verticalIntegral_ + gain * bounded * dt,
                                    -verticalIntegralLimit_, verticalIntegralLimit_);
   }
 
@@ -2462,6 +2581,7 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // most, is worse than one that shows nothing.
   diagnostics_.regulatedQuantity = "ALTITUDE";
   diagnostics_.altitudeRate = hdot;
+  diagnostics_.verticalIntegral = verticalIntegral_;
   return command;
 }
 

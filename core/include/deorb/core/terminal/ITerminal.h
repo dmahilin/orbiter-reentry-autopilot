@@ -54,6 +54,7 @@ struct Diagnostics {
   double referenceAltitudeRate = 0.0;  // [m/s]
   double verticalAccelCommand = 0.0;   // [m/s^2]
   double altitudeRate = 0.0;           // what the vehicle is actually doing [m/s]
+  double verticalIntegral = 0.0;       // the vertical loop's integrator state
 
   // The alignment geometry, so the lateral channel can be read from a recording
   // instead of guessed at.

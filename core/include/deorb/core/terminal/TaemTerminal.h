@@ -168,7 +168,7 @@ class TaemTerminal : public ITerminal {
   // energy line, but divided into height and speed by the dynamic pressure the
   // approach is flown at rather than by a fixed velocity head.
   double referenceAltitude(double predicted) const;
-  double referenceAltitudeRate(double predicted, double speed) const;
+  double referenceAltitudeRate(double predicted, double speed, double fpa) const;
   double referenceEnergy(double predicted) const;
   double referenceDensity(double height) const;
   double referenceSplitAltitude(double predicted) const;
@@ -223,6 +223,7 @@ class TaemTerminal : public ITerminal {
   // Second order controller, gains from the natural frequency and damping
   // ratio rather than tuned separately. Returns commanded vertical
   // acceleration.
+  double integralGain(double wn) const;
   double verticalCommand(double error, double rateError) const;
   double verticalCommand(double error, double rateError, double wn, double sizingError) const;
 
