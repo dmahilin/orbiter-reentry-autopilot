@@ -266,6 +266,11 @@ class TaemTerminal : public ITerminal {
   // Controller design constants, chosen once from a natural frequency and a
   // damping ratio instead of being tuned individually.
   std::string startReport_;
+  // The sink hold, latched at its top so the reference is a line between two
+  // fixed points rather than a function of what it is controlling.
+  bool sinkHoldStarted_ = false;
+  double sinkHoldEntry_ = 0.0;   // sink rate when the hold began [m/s]
+  double sinkHoldTop_ = 1.0;     // height it began at [m]
   bool captured_ = false;   // the glide slope has been reached from above
   // The vertical acceleration the load factor allows, kept because the
   // integrator has to know where saturation is to know when to stop.

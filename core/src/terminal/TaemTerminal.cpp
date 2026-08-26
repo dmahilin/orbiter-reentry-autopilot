@@ -180,20 +180,8 @@ constexpr double kFlareErrorFraction = 0.1;
 // and the arrival is firm; getting to one or two needs the flare to begin
 // higher than the plain geometric threshold allows, which is the open item
 // above rather than something this constant can fix on its own.
-constexpr double kTouchdownSink = 1.5;  // [m/s]
+constexpr double kTouchdownSink = 1.0;  // [m/s]
 
-// ...and half of that over the last half of the hold.
-//
-// Two stages, at the project owner's request: one to two metres per second down
-// to the middle of the hold, then a half to one for the rest, so the wheels
-// meet the runway at the gentle end of the band rather than the firm one.
-//
-// Ramped rather than stepped. Every threshold in this file that switched
-// abruptly has cost a flight - the sink hold that fired at two kilometres, the
-// below-slope fence that slammed the nose up at every crossing, the flare
-// height that chattered against its own effect. A reference that jumps is a
-// relay however sensible the two values on either side of it are.
-constexpr double kTouchdownSinkFinal = 0.75;  // [m/s]
 
 // Height at which the vehicle stops flying the path and simply holds that sink.
 //
@@ -716,6 +704,7 @@ void TaemTerminal::reset(const VehicleState &state, const nav::NavSolution &navS
                          const Target &target) {
   phase_ = Phase::Taem;
   captured_ = false;
+  sinkHoldStarted_ = false;
   leg_ = Leg::Acquire;
 
   // ...unless the vehicle is already on the final straight.
@@ -1702,11 +1691,28 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   const double sinkHoldHeight = kSinkHoldHeight;
   if (onFinalApproach && heightAboveRunway <= sinkHoldHeight) {
     href = heightAboveRunway;
-    // Linear from kTouchdownSink at the halfway height to kTouchdownSinkFinal at
-    // the ground, so the two stages meet without a step.
-    const double half = 0.5 * sinkHoldHeight;
-    const double f = std::clamp(heightAboveRunway / std::max(half, 1.0), 0.0, 1.0);
-    hdotRef = -(kTouchdownSinkFinal + f * (kTouchdownSink - kTouchdownSinkFinal));
+
+    // From whatever the vehicle was doing at the top of the hold, down to one
+    // metre per second at the ground, in proportion to the height left.
+    //
+    // Latched once at entry rather than recomputed, and this matters: a
+    // reference derived from the CURRENT sink is a threshold that depends on
+    // what it controls, and that has already produced one relay oscillation in
+    // this file. Latched, it is simply a line drawn between two points - where
+    // the vehicle is and where it has to be - and it cannot chatter.
+    //
+    // Starting from the sink the vehicle already has also removes the step. The
+    // previous version jumped from 5.87 m/s to 1.5 the instant the hold began
+    // and let the loop absorb the difference; this begins where the vehicle is
+    // and asks for nothing it is not already doing.
+    if (!sinkHoldStarted_) {
+      sinkHoldStarted_ = true;
+      sinkHoldEntry_ = std::max(-speed * std::sin(state.fpa), kTouchdownSink);
+      sinkHoldTop_ = std::max(heightAboveRunway, 1.0);
+    }
+    const double f = std::clamp(heightAboveRunway / sinkHoldTop_, 0.0, 1.0);
+    hdotRef = -(kTouchdownSink + f * (sinkHoldEntry_ - kTouchdownSink));
+
   }
 
   // On final the reference always descends. It may never ask for level flight
