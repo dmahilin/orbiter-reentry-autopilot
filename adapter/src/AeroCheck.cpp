@@ -42,7 +42,8 @@ void AeroCheck::start(const std::string &vesselName) {
   std::fprintf(file_,
                "simt,altitude,mach,aoa_deg,slip_deg,dynp,mass,"
                "lift_N,drag_N,cl_measured,cd_measured,cl_profile,cd_profile,"
-               "bank_deg,rollrate_dps,rollacc_dps2,aileron,elevator\n");
+               "bank_deg,aerobank_deg,hdg_deg,rollrate_dps,rollacc_dps2,"
+               "aileron,elevator\n");
   oapiWriteLogV("DeorbMFD: aero check writing %s", path.c_str());
 }
 
@@ -75,13 +76,53 @@ void AeroCheck::sample(const VESSEL *vessel, const VehicleProfile &profile, doub
   v->GetAngularVel(avel);
   v->GetAngularAcc(aacc);
 
+  // Ground track heading, from the horizon frame the header defines as y up,
+  // z north, x east. This is logged for one reason: it is the only quantity
+  // here whose physical meaning is not open to interpretation. A right bank
+  // turns the velocity to the right and the heading increases, whatever any
+  // sign convention says, so it settles which way GetBank and the aileron
+  // actually go instead of leaving it to be derived twice and disagreed on.
+  double heading = 0.0;
+  VECTOR3 vh{0.0, 0.0, 0.0};
+  if (v->GetGroundspeedVector(FRAME_HORIZON, vh)) {
+    heading = std::atan2(vh.x, vh.z);
+    if (heading < 0.0) heading += 2.0 * 3.14159265358979323846;
+  }
+
+  // Aerodynamic bank: the rotation of the lift vector about the velocity
+  // vector, which is what the guidance commands. GetBank is measured against
+  // the local horizon and is a different angle whenever the angle of attack is
+  // large, which on this vehicle means the whole entry.
+  double aeroBank = 0.0;
+  VECTOR3 va{0.0, 0.0, 0.0};
+  if (v->GetAirspeedVector(FRAME_LOCAL, va) && length(va) > 1.0) {
+    VECTOR3 up{0.0, 0.0, 0.0};
+    v->HorizonInvRot(_V(0.0, 1.0, 0.0), up);
+    const VECTOR3 forward = unit(va);
+
+    // Both references, taken perpendicular to the airflow: where the lift
+    // would point at zero bank, and where it points now.
+    VECTOR3 level = up - forward * dotp(up, forward);
+    VECTOR3 lift = _V(0.0, 1.0, 0.0) - forward * dotp(_V(0.0, 1.0, 0.0), forward);
+    if (length(level) > 1e-6 && length(lift) > 1e-6) {
+      level = unit(level);
+      lift = unit(lift);
+      // Negated so that positive means the lift has rotated towards the
+      // starboard side, which is the right wing down convention core/Types.h
+      // declares. Deriving that sign twice produced two different answers, so
+      // it is stated here once and checked against the heading column.
+      aeroBank = std::atan2(-dotp(crossp(level, lift), forward), dotp(level, lift));
+    }
+  }
+
   std::fprintf(file_,
                "%.3f,%.1f,%.4f,%.3f,%.3f,%.2f,%.1f,%.2f,%.2f,%.6f,%.6f,%.6f,%.6f,"
-               "%.3f,%.4f,%.5f,%.4f,%.4f\n",
+               "%.3f,%.3f,%.3f,%.4f,%.5f,%.4f,%.4f\n",
                simt, v->GetAltitude(), mach, aoa * kRadToDeg, v->GetSlipAngle() * kRadToDeg, q,
                v->GetMass(), lift, drag, lift / (q * area), drag / (q * area),
                profile.aero.lift(mach, aoa), profile.aero.drag(mach, aoa),
-               v->GetBank() * kRadToDeg, avel.z * kRadToDeg, aacc.z * kRadToDeg,
+               v->GetBank() * kRadToDeg, aeroBank * kRadToDeg, heading * kRadToDeg,
+               avel.z * kRadToDeg, aacc.z * kRadToDeg,
                v->GetControlSurfaceLevel(AIRCTRL_AILERON),
                v->GetControlSurfaceLevel(AIRCTRL_ELEVATOR));
 

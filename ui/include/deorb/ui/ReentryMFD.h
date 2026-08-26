@@ -6,6 +6,7 @@
 #ifndef DEORB_UI_REENTRYMFD_H
 #define DEORB_UI_REENTRYMFD_H
 
+#include "deorb/core/guidance/IGuidance.h"
 #include <windows.h>
 
 #include <deque>
@@ -38,11 +39,22 @@ class ReentryMFD : public MFD2 {
   static OAPI_MSGTYPE MsgProc(UINT msg, UINT mfd, WPARAM wparam, LPARAM lparam);
 
  private:
+  // Two pages rather than a smaller version of both on one. The numbers page
+  // answers "is it doing the right thing"; the plan view answers "where is it
+  // going", and that one is a picture or it is nothing: an MFD is 256 pixels
+  // across and a shrunken plan view is unreadable at exactly the moment the
+  // alignment turn is worth looking at.
+  enum class Page { Status = 0, Plan = 1 };
+
   void drawStatusBlock(oapi::Sketchpad *skp, int &line);
-  void drawDragProfile(oapi::Sketchpad *skp, int top);
+  void drawDragProfile(oapi::Sketchpad *skp, int top,
+                       const deorb::guidance::IGuidance *g, double radius);
+  void drawPlanView(oapi::Sketchpad *skp);
   void writeLine(oapi::Sketchpad *skp, int line, const char *label, const char *value);
 
   void toggleEngage();
+
+  Page page_ = Page::Status;
 
   int lineHeight_ = 0;
   int charWidth_ = 0;

@@ -38,3 +38,15 @@ add_custom_command(TARGET DeorbMFD POST_BUILD
   COMMENT "Installing vehicle profiles into ${Orbiter_ROOT_DIR}/Config/DeorbMFD"
   VERBATIM
 )
+
+# Scenarios ship with the module. Release principle three is a result within
+# five minutes of install, and that is not possible if the user has to build a
+# starting state themselves.
+file(GLOB DEORB_SCENARIOS "${CMAKE_SOURCE_DIR}/scenarios/DeorbMFD/*.scn")
+add_custom_command(TARGET DeorbMFD POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${Orbiter_ROOT_DIR}/Scenarios/DeorbMFD"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DEORB_SCENARIOS}
+          "${Orbiter_ROOT_DIR}/Scenarios/DeorbMFD"
+  COMMENT "Installing scenarios into ${Orbiter_ROOT_DIR}/Scenarios/DeorbMFD"
+  VERBATIM
+)

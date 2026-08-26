@@ -113,7 +113,11 @@ struct Score {
   double flightTime = 0.0;
   double finalSpeed = 0.0;
   double finalAltitude = 0.0;
-  double rangeErrorAtTerminal = 0.0;  // still to fly, minus what terminal needs
+  // Measured once, at the terminal interface, and never again: it scores how
+  // well the ENTRY delivered. Positive means the entry arrived with more range
+  // left than the terminal phase needs, negative means it arrived too close.
+  // It is not the miss distance; the touchdown figures below are.
+  double rangeErrorAtTerminal = 0.0;
   double crossrangeAtTerminal = 0.0;
   double peakDrag = 0.0;
   double peakDynPressure = 0.0;
@@ -130,6 +134,26 @@ struct Score {
   double touchdownAlongTrack = 0.0;  // past the threshold, negative is short
   double touchdownCrossTrack = 0.0;  // positive is right of the centreline
   double touchdownHeadingError = 0.0;
+
+  // Whether the entry had range authority throughout, and how badly it did not.
+  // A run that saturates has stopped being guided, and a touchdown after that
+  // is luck rather than performance. An optimiser given only touchdown accuracy
+  // will happily buy it with saturation, so saturation has to appear in the
+  // score in its own right. Weighting it is a human decision, not made here.
+  double worstRangeMargin = 0.0;   // most negative reached, so most long [m]
+  double timeEnergyHigh = 0.0;     // seconds with no range authority [s]
+  double timeEnergyLow = 0.0;      // [s]
+  double peakRequiredScale = 0.0;  // largest scale the range loop asked for
+  double peakSTurnAzimuth = 0.0;   // largest recovery offset commanded [rad]
+  double peakCrossrange = 0.0;     // largest lateral offset built [m]
+
+  // A run the airspeed floor had to save is not a good run even if it lands,
+  // and one that reached the recovery latch is a failure whatever the miss
+  // distance says. Both are recorded so the cost function can price them;
+  // deciding what they are worth against touchdown accuracy is the human part.
+  double speedLimitedTime = 0.0;
+  double speedRecoveryTime = 0.0;
+  double minSpeedMargin = 1e30;  // smallest q over q_floor in the terminal phase
 };
 
 }  // namespace
@@ -212,7 +236,9 @@ int main(int argc, char **argv) {
   autopilot.setPlanet(planet);
   autopilot.setTarget(target);
   autopilot.setProfile(vehicle);
-  autopilot.setGuidance(std::make_unique<deorb::guidance::DragProfileGuidance>());
+  auto guidance = std::make_unique<deorb::guidance::DragProfileGuidance>();
+  deorb::guidance::DragProfileGuidance *guidanceView = guidance.get();
+  autopilot.setGuidance(std::move(guidance));
   auto terminal = std::make_unique<deorb::terminal::TaemTerminal>();
   deorb::terminal::TaemTerminal *terminalView = terminal.get();
   autopilot.setTerminal(std::move(terminal));
@@ -228,7 +254,7 @@ int main(int argc, char **argv) {
     std::printf("  outer glide slope : %6.2f deg\n", geom.outerGlideSlope / kDeg);
     std::printf("  inner glide slope : %6.2f deg\n", geom.innerGlideSlope / kDeg);
     std::printf("  alignment radius  : %6.0f m\n", geom.hacRadius);
-    std::printf("  flare altitude    : %6.0f m\n", geom.flareAltitude);
+    std::printf("  flare entry       : %6.0f m\n", geom.flareEntry);
     std::printf("  range consumed    : %6.1f km   (profile says %.1f km)\n\n",
                 geom.consumedRange / 1000.0);
   }
@@ -238,8 +264,10 @@ int main(int argc, char **argv) {
     csv = std::fopen(opt.csvPath.c_str(), "w");
     if (csv) {
       std::fprintf(csv,
-                   "t,altitude,speed,mach,fpa_deg,drag,bank_deg,aoa_deg,speedbrake,"
-                   "range_km,cross_km,az_err_deg,dynp,load_g,phase,leg\n");
+                   "t,lat_deg,lon_deg,altitude,speed,mach,fpa_deg,drag,bank_deg,"
+                   "aoa_deg,speedbrake,range_km,cross_km,az_err_deg,dynp,load_g,"
+                   "d_ref,rng_err,hac_r,hac_trim,e_err,q_min,limiter,phase,leg,"
+                   "e_state,rng_margin,scale,req_scale,sturn_deg\n");
     }
   }
 
@@ -286,6 +314,29 @@ int main(int argc, char **argv) {
     score.peakDynPressure = std::max(score.peakDynPressure, state.dynPressure);
     score.peakLoadFactor = std::max(score.peakLoadFactor, loadFactor);
 
+    if (deorb::isEntryPhase(autopilot.phase())) {
+      const deorb::guidance::Diagnostics &gd = guidanceView->diagnostics();
+      score.worstRangeMargin = std::min(score.worstRangeMargin, gd.rangeMargin);
+      score.peakSTurnAzimuth = std::max(score.peakSTurnAzimuth, gd.sTurnAzimuth);
+      score.peakRequiredScale =
+          std::max(score.peakRequiredScale, guidanceView->rangeSolution().requiredScale);
+      score.peakCrossrange = std::max(score.peakCrossrange, std::fabs(solution.crossrange));
+      if (gd.energyState == deorb::guidance::EnergyState::High)
+        score.timeEnergyHigh += opt.dt;
+      if (gd.energyState == deorb::guidance::EnergyState::Low)
+        score.timeEnergyLow += opt.dt;
+    }
+
+    if (!deorb::isEntryPhase(autopilot.phase())) {
+      const deorb::terminal::TerminalState &ts = terminalView->terminalState();
+      if (ts.speedLimited) score.speedLimitedTime += opt.dt;
+      if (ts.speedRecovery) score.speedRecoveryTime += opt.dt;
+      if (ts.minDynPressure > 0.0) {
+        score.minSpeedMargin =
+            std::min(score.minSpeedMargin, state.dynPressure / ts.minDynPressure);
+      }
+    }
+
     const deorb::guidance::IGuidance *g = autopilot.guidanceStrategy();
     if (g && deorb::isEntryPhase(autopilot.phase()) && g->diagnostics().reference > 0.0) {
       const double error = g->diagnostics().error;
@@ -299,15 +350,30 @@ int main(int argc, char **argv) {
     previousBank = command.bank;
 
     if (csv) {
+      const deorb::terminal::TerminalState &ts = terminalView->terminalState();
+      const deorb::guidance::Diagnostics &gd = guidanceView->diagnostics();
+      const double dRef = gd.reference;
+      const double rngErr = gd.rangeError;
       std::fprintf(csv,
-                   "%.2f,%.1f,%.2f,%.3f,%.3f,%.4f,%.2f,%.2f,%.3f,%.2f,%.2f,%.2f,"
-                   "%.1f,%.3f,%s,%s\n",
-                   state.time, heightAboveRunway, state.groundSpeed, state.mach, state.fpa / kDeg,
+                   "%.2f,%.6f,%.6f,%.1f,%.2f,%.3f,%.3f,%.4f,%.2f,%.2f,%.3f,%.2f,%.2f,"
+                   "%.2f,%.1f,%.3f,%.4f,%.0f,%.0f,%.0f,%.0f,%.0f,%s,%s,%s,"
+                   "%s,%.0f,%.3f,%.3f,%.2f\n",
+                   state.time, state.lat / kDeg, state.lon / kDeg,
+                   heightAboveRunway, state.groundSpeed, state.mach, state.fpa / kDeg,
                    state.dragAccel, command.bank / kDeg, command.aoa / kDeg,
                    command.speedbrake, solution.rangeToGo / 1000.0,
                    solution.crossrange / 1000.0, solution.azimuthError / kDeg,
-                   state.dynPressure, loadFactor, deorb::phaseName(autopilot.phase()),
-                   deorb::terminal::TaemTerminal::legName(terminalView->leg()));
+                   state.dynPressure, loadFactor, dRef, rngErr,
+                   ts.turnRadius, ts.turnRadiusTrim,
+                   ts.energyError, ts.minDynPressure, ts.limiter,
+                   deorb::phaseName(autopilot.phase()),
+                   deorb::terminal::TaemTerminal::legName(terminalView->leg()),
+                   deorb::guidance::energyStateName(gd.energyState), gd.rangeMargin,
+                   guidanceView->rangeSolution().scale,
+                   guidanceView->rangeSolution().requiredScale, gd.sTurnAzimuth / kDeg,
+                   gd.aoaBias / kDeg,
+                   guidanceView->referenceProfile().referenceAltitude(state.groundSpeed,
+                                                                     state.radius));
     }
 
     previousAltitude = state.altitude;
@@ -321,8 +387,12 @@ int main(int argc, char **argv) {
   score.flightTime = final.time;
   score.finalSpeed = final.groundSpeed;
   score.finalAltitude = final.altitude;
-  score.rangeErrorAtTerminal = solution.rangeToGo - terminalView->consumedRange();
-  score.crossrangeAtTerminal = solution.crossrange;
+  if (!score.reachedTerminal) {
+    // Never got there. Record the end of run instead, so a run that skipped out
+    // still scores something, and let the reachedTerminal flag say which it is.
+    score.rangeErrorAtTerminal = solution.rangeToGo - terminalView->consumedRange();
+    score.crossrangeAtTerminal = solution.crossrange;
+  }
   score.rmsTrackingError =
       closedLoopSamples > 0 ? std::sqrt(errorSquaredSum / closedLoopSamples) : 0.0;
 
@@ -343,7 +413,7 @@ int main(int argc, char **argv) {
   std::printf("  flight time                : %8.1f s\n", score.flightTime);
   std::printf("  final speed                : %8.1f m/s\n", score.finalSpeed);
   std::printf("  final altitude             : %8.1f km\n", score.finalAltitude / 1000.0);
-  std::printf("  range left, minus terminal : %8.1f km   <- miss distance\n",
+  std::printf("  entry delivery error       : %8.1f km   <- + long, - short, at handover\n",
               score.rangeErrorAtTerminal / 1000.0);
   std::printf("  crossrange left            : %8.1f km\n",
               score.crossrangeAtTerminal / 1000.0);
@@ -351,8 +421,19 @@ int main(int argc, char **argv) {
   std::printf("  peak dynamic pressure      : %8.0f Pa    (limit %.0f)\n",
               score.peakDynPressure, vehicle.maxDynPressure);
   std::printf("  peak load factor           : %8.2f g\n", score.peakLoadFactor);
+  std::printf("  airspeed margin, worst     : %8.2f      (1.0 is the floor)\n",
+              score.minSpeedMargin < 1e29 ? std::sqrt(score.minSpeedMargin) : 0.0);
+  std::printf("  time on the airspeed floor : %8.1f s\n", score.speedLimitedTime);
+  std::printf("  time in speed recovery     : %8.1f s   <- a failure, not a cost\n",
+              score.speedRecoveryTime);
   std::printf("  drag tracking error, peak  : %8.3f m/s2\n", score.peakTrackingError);
   std::printf("  drag tracking error, rms   : %8.3f m/s2\n", score.rmsTrackingError);
+  std::printf("  entry with no range authy  : %8.1f s high, %.1f s low\n",
+              score.timeEnergyHigh, score.timeEnergyLow);
+  std::printf("  worst range margin         : %8.1f km  (negative is long)\n",
+              score.worstRangeMargin / 1000.0);
+  std::printf("  largest S-turn offset      : %8.1f deg\n", score.peakSTurnAzimuth / kDeg);
+  std::printf("  largest crossrange built   : %8.1f km\n", score.peakCrossrange / 1000.0);
   std::printf("  bank reversals             : %8d\n", score.bankReversals);
   std::printf("  total bank travel          : %8.0f deg   <- control activity\n",
               score.bankTravel / kDeg);

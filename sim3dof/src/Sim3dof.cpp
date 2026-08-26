@@ -85,15 +85,16 @@ void Model::derivative(const Vec3 &position, const Vec3 &velocity, const Command
     const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0;
     const double mach = speed / sound;
 
-    // The commanded angle of attack is assumed to be held exactly; attitude
-    // dynamics are the adapter's problem, not this model's.
+    // The FLOWN angle of attack, which lags the command. See advanceAttitude.
+    const double aoa = aoa_;
+    const double bank = bank_;
     const double refArea = profile_.referenceArea;
     const double extraArea = command.speedbrake * profile_.speedbrakeDragArea +
                              (command.gearDown ? profile_.gearDragArea : 0.0);
 
     const double drag =
-        qbar * (refArea * profile_.aero.drag(mach, command.aoa) + extraArea);
-    const double lift = qbar * refArea * profile_.aero.lift(mach, command.aoa);
+        qbar * (refArea * profile_.aero.drag(mach, aoa) + extraArea);
+    const double lift = qbar * refArea * profile_.aero.lift(mach, aoa);
 
     const Vec3 forward = unit(airVelocity);
     const Vec3 radial = unit(position);
@@ -105,7 +106,7 @@ void Model::derivative(const Vec3 &position, const Vec3 &velocity, const Command
     if (liftUpNorm > 1e-9) {
       liftUp = liftUp / liftUpNorm;
       const Vec3 right = cross(forward, liftUp);
-      liftDir = liftUp * std::cos(command.bank) + right * std::sin(command.bank);
+      liftDir = liftUp * std::cos(bank) + right * std::sin(bank);
     }
 
     accel = accel + (forward * (-drag) + liftDir * lift) / mass_;
@@ -114,8 +115,79 @@ void Model::derivative(const Vec3 &position, const Vec3 &velocity, const Command
   dVelocity = accel;
 }
 
+double Model::pitchAuthority(double dynPressure) const {
+  const double inertia = mass_ * profile_.pitchInertiaPerMass;
+  if (inertia <= 0.0) return 0.0;
+  // Both effectors, on the one axis. The elevator scales with dynamic pressure
+  // and the jets do not, which is why the axis behaves so differently at 500 Pa
+  // and at 10000.
+  return (profile_.elevatorPitchTorquePerPa * dynPressure + profile_.rcsPitchTorque) / inertia;
+}
+
+double Model::rollAuthority(double dynPressure) const {
+  const double inertia = mass_ * profile_.rollInertiaPerMass;
+  if (inertia <= 0.0) return 0.0;
+  return (profile_.aileronRollTorquePerPa * dynPressure + profile_.rcsRollTorque) / inertia;
+}
+
+double Model::pitchDamping(double dynPressure) const {
+  const double inertia = mass_ * profile_.pitchInertiaPerMass;
+  if (inertia <= 0.0) return 0.0;
+  // VesselAPI.h:1866-1878 states a = -w q S_y r. Taken here as a moment and
+  // divided by the inertia, because as written the expression is dimensionally
+  // an angular acceleration with no mass in it, and at entry dynamic pressure it
+  // returns a time constant of a tenth of a millisecond, which no airframe has.
+  //
+  // CANDIDATE interpretation. AeroCheck already measures angular accelerations
+  // in flight and can settle it: command a rate, release, and time the decay.
+  return dynPressure * profile_.crossSectionY * profile_.rotDragPitch / inertia;
+}
+
+double Model::rollDamping(double dynPressure) const {
+  const double inertia = mass_ * profile_.rollInertiaPerMass;
+  if (inertia <= 0.0) return 0.0;
+  return dynPressure * profile_.crossSectionY * profile_.rotDragRoll / inertia;
+}
+
+void Model::advanceAttitude(const Command &command, double dt) {
+  const double q = state_.dynPressure;
+
+  // A critically damped servo on each axis, bounded by what the axis can
+  // actually produce. The bandwidth is not chosen: it is the fastest a
+  // critically damped loop can be while its peak demand still fits inside the
+  // available angular acceleration over the largest error it will meet.
+  //
+  // This deliberately does NOT model the aerodynamic pitching moment the
+  // elevator must trim against, because nobody has measured it. So the model
+  // reproduces the LAG that was measured in Orbiter and not the standing offset
+  // that went with it. Measuring Cm against angle of attack is the next thing
+  // this model needs, and until it exists the model remains optimistic in the
+  // steady state and honest in the transient.
+  const auto axis = [dt](double &value, double &rate, double target, double authority,
+                         double damping) {
+    if (authority <= 0.0) {
+      value = target;
+      rate = 0.0;
+      return;
+    }
+    const double error = target - value;
+    // Bang-bang optimal turn: the rate this error can still be stopped from.
+    const double stoppable = std::sqrt(2.0 * authority * std::fabs(error));
+    const double wanted = std::copysign(std::min(stoppable, 0.5), error);
+    double accel = (wanted - rate) / std::max(dt, 1e-3);
+    accel = std::clamp(accel, -authority, authority);
+    rate += (accel - damping * rate) * dt;
+    value += rate * dt;
+  };
+
+  axis(aoa_, aoaRate_, command.aoa, pitchAuthority(q), pitchDamping(q));
+  axis(bank_, bankRate_, command.bank, rollAuthority(q), rollDamping(q));
+}
+
 void Model::step(const Command &command, double dt) {
   if (dt <= 0.0) return;
+
+  advanceAttitude(command, dt);
 
   // Classic RK4. Entry guidance runs at a few hertz while the trajectory has
   // time constants of tens of seconds, so this is comfortably stable at the
@@ -167,15 +239,15 @@ void Model::refreshObservables(const Command &command) {
     const double q = state_.dynPressure;
     const double qs = q * profile_.referenceArea;
     state_.dragAccel =
-        (qs * profile_.aero.drag(state_.mach, command.aoa) + q * extraArea) / mass_;
-    state_.liftAccel = qs * profile_.aero.lift(state_.mach, command.aoa) / mass_;
+        (qs * profile_.aero.drag(state_.mach, aoa_) + q * extraArea) / mass_;
+    state_.liftAccel = qs * profile_.aero.lift(state_.mach, aoa_) / mass_;
   } else {
     state_.dragAccel = 0.0;
     state_.liftAccel = 0.0;
   }
 
-  state_.aoa = command.aoa;
-  state_.bank = command.bank;
+  state_.aoa = aoa_;
+  state_.bank = bank_;
   state_.onGround = false;
 }
 

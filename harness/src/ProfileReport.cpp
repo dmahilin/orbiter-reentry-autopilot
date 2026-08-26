@@ -69,7 +69,7 @@ int main(int argc, char **argv) {
   dp.configure(vehicle.guidance, planet, vehicle);
   // Without a flight condition the load factor ceiling cannot be computed and
   // the reference falls back to the equilibrium drag alone.
-  dp.setFlightCondition(mass, vehicle.entryAoa, entrySpeed / sound);
+  dp.setFlightCondition(mass, vehicle.entryAoa, entrySpeed / sound, entrySpeed);
 
   const double radius = planet.meanRadius + entryAltitude;
 

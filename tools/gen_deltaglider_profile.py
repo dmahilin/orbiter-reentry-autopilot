@@ -76,7 +76,12 @@ ROLL_INERTIA_PER_MASS = 7.7  # [m^2]
 # 1 second actuator delay in the same CreateControlSurface3 call: the surface
 # is still travelling when the step response is measured, which is also the
 # authority the autopilot will actually get.
-AILERON_ROLL_TORQUE_PER_PA = 5.9  # [N m / Pa] at full deflection
+# MEASURED in Orbiter, SurfaceCheck of 2026-08-25, at entry dynamic pressure.
+# The earlier 5.9 came from low rate step responses; this one includes the
+# aerodynamic damping present at 5220 Pa, so it is a lower bound on the control
+# moment rather than the moment itself. Used for the handover pressure as well
+# as for the profile, so the two cannot disagree.
+AILERON_ROLL_TORQUE_PER_PA = 3.97  # [N m / Pa] at full deflection
 
 # --- Ground contact geometry -------------------------------------------------
 #
@@ -140,10 +145,17 @@ GUIDANCE = [
      "Vertical L/D added per unit drag error [s^2/m]. TUNED in 3-DOF against a "
      "36 case dispersion grid with the load factor as a hard ceiling, not yet "
      "flown in Orbiter."),
-    ("altrate_gain", 0.006,
+    ("altrate_gain", 0.036,
      "Vertical L/D removed per unit altitude rate error [s/m]. Note the sign: "
      "climbing above the reference calls for less vertical lift, not more. "
-     "TUNED in 3-DOF."),
+     "SIZED against the phugoid measured in Orbiter on 2026-08-25, not tuned. "
+     "The entry oscillates in altitude with a period of about 350 seconds, so "
+     "0.018 rad/s. This gain acts on the vertical channel through the drag, "
+     "which is of order one metre per second squared where it matters, so "
+     "critical damping wants 2 zeta omega over D, about 0.036. The previous "
+     "0.006 came from the 3-DOF model and left the oscillation undamped: the "
+     "vehicle dipped to 73 km, ballooned back to 80, and the drag deficit grew "
+     "to a metre per second squared with the bank already at eighty degrees."),
     ("azimuth_deadband_high_deg", 15.0, None),
     ("azimuth_deadband_low_deg", 5.0, None),
     ("azimuth_deadband_high_velocity", 6000.0, None),
@@ -273,6 +285,28 @@ def main():
   print()
   print("# SOURCE  DeltaGlider.h:138, DYNP_MAX, the vessel's own damage limit.")
   print("max_dynamic_pressure = %.0f" % MAX_DYN_PRESSURE)
+  print("# MEASURED  Entry run of 2026-08-25. Holding the fifty degree entry")
+  print("#           attitude, the elevator and the pitch jets both reached their")
+  print("#           stops at this dynamic pressure and the angle of attack fell")
+  print("#           away to about fourteen degrees and stayed there.")
+  print("#")
+  print("#           This is a CONTROLLABILITY limit and has nothing to do with")
+  print("#           the structural one above, which is sixty times larger. The")
+  print("#           reference profile has to respect it or it will ask for drag")
+  print("#           that can only be had where the nose will not stay up.")
+  print("#")
+  print("#           Confirmed at forty degrees on the entry of the same day: the")
+  print("#           attitude was lost at about 4500 Pa, within a few per cent of")
+  print("#           where fifty degrees lost it. The moment barely falls between")
+  print("#           the two, so this is close to a flat limit across the entry")
+  print("#           attitude range rather than something that relaxes as the")
+  print("#           schedule bleeds off.")
+  print("#")
+  print("#           This is the LOSS point. The guidance applies its own margin")
+  print("#           below it, because the drag loop overshoots the reference and")
+  print("#           a limit set exactly at the loss point is reached by the")
+  print("#           overshoot alone.")
+  print("hold_dyn_pressure_at_entry_aoa = 4775")
   print("# SOURCE  DeltaGlider.h:134, WINGLOAD_MAX, the vessel's own damage limit.")
   print("max_wing_load = %.0f" % MAX_WING_LOAD)
   print("# CANDIDATE  Design limit on total aerodynamic acceleration, far below")
@@ -286,7 +320,20 @@ def main():
   print("speedbrake_drag_area = %.1f" % AIRBRAKE_DRAG_AREA)
   print("gear_drag_area = %.1f" % GEAR_DRAG_AREA)
   print()
-  print("# TUNED in 3-DOF, not yet flown in Orbiter. 50 deg was chosen by")
+  print("# MEASURED constraint, then chosen. 50 deg was the earlier choice and it")
+  print("#       cannot be held: the pitching moment at fifty degrees exceeds the")
+  print("#       elevator and the pitch jets together below 5800 m/s, and the entry")
+  print("#       run of 2026-08-25 shows exactly that, both effectors on their stops")
+  print("#       for 750 samples with the angle of attack down at fourteen degrees.")
+  print("#       At forty it holds all the way to the terminal phase.")
+  print("#")
+  print("#       Forty glides further, and the objection to it was that the vehicle")
+  print("#       could not then fly a short enough entry. That objection assumed the")
+  print("#       entry interface was fixed. It is not: the deorbit solver places it,")
+  print("#       so a vehicle that glides ten thousand kilometres is simply given an")
+  print("#       interface ten thousand kilometres out and a slightly larger burn.")
+  print("#")
+  print("#       Superseded reasoning, kept because it is where 50 came from:")
   print("#       sweeping the entry attitude against a 36 case dispersion grid.")
   print("#       At 40 deg DeltaGlider has L/D %.2f at Mach 20, which is nearly"
         % (lambda c: c[0] / c[1])(coefficients(20.0, 40.0)))
@@ -295,7 +342,7 @@ def main():
   print("#       balloons. At 50 deg L/D is %.2f, and the worst case cost across"
         % (lambda c: c[0] / c[1])(coefficients(20.0, 50.0)))
   print("#       the grid is five times better than at 45 deg.")
-  print("entry_aoa_deg = 50.0")
+  print("entry_aoa_deg = 40.0")
   print("entry_aoa_end_mach = 8.0")
   print("taem_aoa_deg = 10.0")
   print()
@@ -303,9 +350,45 @@ def main():
   print("#         6 m, and DeltaGlider.cpp:891 SetPMI z component.")
   print("rcs_roll_torque = %.0f" % RCS_ROLL_TORQUE)
   print("roll_inertia_per_mass = %.1f" % ROLL_INERTIA_PER_MASS)
-  print("# MEASURED  Aileron step responses, low roll rate so damping is")
-  print("#           negligible. Includes the 1 s actuator delay.")
-  print("aileron_roll_torque_per_pa = %.1f" % AILERON_ROLL_TORQUE_PER_PA)
+  print("# MEASURED  SurfaceCheck, entry run of 2026-08-25: full positive deflection")
+  print("#           from rest at 5220 Pa gave +0.13937 rad/s2, so +3.97 N m per Pa.")
+  print("#           The earlier figure of 5.9 came from low rate step responses")
+  print("#           where damping was negligible; this one is taken at entry")
+  print("#           dynamic pressure where it is not, so it is a LOWER BOUND on")
+  print("#           the control moment rather than the moment itself.")
+  print("aileron_roll_torque_per_pa = %.2f" % AILERON_ROLL_TORQUE_PER_PA)
+  print("# MEASURED  SurfaceCheck, entry run of 2026-08-25. Each surface taken to")
+  print("#           full positive deflection from rest, angular acceleration read")
+  print("#           back and multiplied by the inertia GetPMI reports:")
+  print("#             elevator  +0.018615 rad/s2 at  601 Pa  ->  +9.28 N m per Pa")
+  print("#             rudder    -0.008658 rad/s2 at  833 Pa  ->  -4.44 N m per Pa")
+  print("#           Both were geometric estimates before, area times lift factor")
+  print("#           times moment arm from DeltaGlider.cpp:1058-1059, and both were")
+  print("#           optimistic by about a factor of two.")
+  print("#")
+  print("#           The rudder figure is NEGATIVE and that is the point of it. A")
+  print("#           positive rudder deflection yaws the vehicle the opposite way")
+  print("#           to a positive reaction jet command on the same axis. The")
+  print("#           adapter was handing both the same number, so they cancelled")
+  print("#           each other in part, and on approach, where the rudder is the")
+  print("#           stronger of the two, the vehicle went the wrong way.")
+  print("#")
+  print("#           Lower bounds, all three: measured at real dynamic pressure, so")
+  print("#           aerodynamic damping is inside the number and opposes the")
+  print("#           rotation being measured.")
+  print("elevator_pitch_torque_per_pa = 9.28")
+  print("rudder_yaw_torque_per_pa = -4.44")
+  print("# MEASURED  RcsCheck, headless run of 2026-08-25. Each axis brought to rest,")
+  print("#           then full level for six seconds, angular velocity read back and")
+  print("#           multiplied by the inertia GetPMI reports:")
+  print("#             pitch  +0.11101 rad/s2  ->  39936 N m   (was 22500, out by 1.77)")
+  print("#             yaw    +0.05848 rad/s2  ->  29991 N m   (was 22500, out by 1.33)")
+  print("#             roll   +0.16784 rad/s2  ->  29990 N m   (was 30000, right)")
+  print("#           The old figures were counted off the thruster groups in")
+  print("#           DeltaGlider.cpp:993-1017 and were wrong on two axes out of")
+  print("#           three, which is what counting instead of measuring buys.")
+  print("rcs_pitch_torque = 39936")
+  print("rcs_yaw_torque = 29991")
   print("# DERIVED  Dynamic pressure at which full aileron matches the RCS bank")
   print("#          torque. Below it roll is an RCS job, above it an aileron one.")
   print("effector_handover_dynp = %.0f" % (RCS_ROLL_TORQUE / AILERON_ROLL_TORQUE_PER_PA))
@@ -325,6 +408,16 @@ def main():
   print("#         point does. Neither is a judgement call.")
   print("max_landing_pitch_deg = %.1f" % math.degrees(landing_pitch_limit()))
   print("max_landing_bank_deg = %.1f" % math.degrees(landing_bank_limit()))
+  print()
+  print("# CANDIDATE  Operational, not physical. Transport practice holds the")
+  print("#            base-to-final turn to forty degrees on airframes that would")
+  print("#            take far more, because a steep turn low down has no room to")
+  print("#            be recovered from. The alignment turn here happens at two to")
+  print("#            three kilometres, so it is the same turn and gets the same")
+  print("#            ceiling. The guidance works down to it linearly from the")
+  print("#            altitude below, rather than switching at it.")
+  print("approach_bank_limit_deg = 40.0")
+  print("approach_bank_limit_altitude = 30000.0")
   print()
   print("# DOCUMENTED  The deorbit checklist states \"Touchdown speed is 150")
   print("#             m/s\". Deriving it instead from the stall speed gives")

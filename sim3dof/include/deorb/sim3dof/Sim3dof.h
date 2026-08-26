@@ -66,6 +66,30 @@ class Model {
 
   void refreshObservables(const Command &command);
 
+  // Attitude, advanced against the vehicle's own inertia and control authority.
+  //
+  // The model used to take the commanded angle of attack as a control input and
+  // hold it exactly. Against Orbiter on 2026-08-25 that was optimistic by a
+  // factor of two on final: commanded five degrees, achieved two and a half,
+  // with the elevator at a third of its travel and the jets idle. The vehicle
+  // was never short of authority - it was short of time, because the command
+  // moved faster than the airframe could follow. A model that lands where the
+  // vehicle does not is worse than no model at all.
+  void advanceAttitude(const Command &command, double dt);
+
+  // What the pitch and roll axes can manage right now, from the moments the
+  // profile states and the inertia the vessel reports.
+  double pitchAuthority(double dynPressure) const;   // [rad/s^2]
+  double rollAuthority(double dynPressure) const;    // [rad/s^2]
+  double pitchDamping(double dynPressure) const;     // [1/s]
+  double rollDamping(double dynPressure) const;      // [1/s]
+
+  // Flown attitude, which lags the command.
+  double aoa_ = 0.0;        // [rad]
+  double aoaRate_ = 0.0;    // [rad/s]
+  double bank_ = 0.0;       // [rad]
+  double bankRate_ = 0.0;   // [rad/s]
+
   PlanetModel planet_;
   VehicleProfile profile_;
   VehicleState state_;

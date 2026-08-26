@@ -10,16 +10,29 @@
 
 #include <map>
 #include <string>
+#include <vector>
 
 #include "deorb/adapter/AeroCheck.h"
+#include "deorb/adapter/Effectors.h"
+#include "deorb/adapter/RcsCheck.h"
+#include "deorb/adapter/FlightRecorder.h"
 #include "deorb/core/Autopilot.h"
 #include "deorb/core/Types.h"
+#include "deorb/core/nav/Runway.h"
 
 class VESSEL;
 typedef void *OBJHANDLE;
 
 namespace deorb {
 namespace adapter {
+
+// Arms the deorbit budget from the vessel's own engine and engages, writing
+// everything the decision rested on to the log.
+//
+// One function, called both by the MFD button and by the headless auto-engage,
+// because two engage paths drift apart and then a batch run tests something the
+// pilot never flies.
+bool engageAutopilot(struct VesselContext &ctx);
 
 struct VesselContext {
   VESSEL *vessel = nullptr;
@@ -29,13 +42,37 @@ struct VesselContext {
   Command command;
 
   OBJHANDLE referenceBody = nullptr;
+
+  // The landing site, chosen before the autopilot is engaged and fixed for the
+  // flight. Everything downstream is built in this runway's frame: the
+  // alignment circles, the final approach, and the deorbit burn that has to put
+  // the vehicle where the entry can reach it. Picking it after engaging would
+  // mean recomputing all of that mid-flight for no operational reason.
+  std::vector<nav::Runway> runways;
+  bool approachReported = false;  // the candidate log is written once
+  int runwayIndex = 0;   // which runway at the base
+  int runwayEnd = 0;     // which end of it, so which landing direction
   std::string targetName;
+  std::string siteError;
   std::string vesselClass;
   std::string profileError;  // empty when a profile was loaded
   std::string lastError;
   bool stateValid = false;
+  bool autoEngageTried = false;
+  bool trimmed = false;
+  bool startReported = false;
+  bool recording = false;  // the black box is open
+  bool dumped = false;   // the entry mass check has run
+
 
   AeroCheck aeroCheck;
+  RcsCheck rcsCheck;
+  Effectors effectors;
+  FlightRecorder recorder;
+
+  // True while the effector layer holds the controls, so they can be handed
+  // back exactly once when the autopilot is switched off.
+  bool flying = false;
 };
 
 class System {
@@ -61,6 +98,10 @@ class System {
 
   // Refreshes planet and target data when the reference body changes.
   void refreshEnvironment(VesselContext &ctx);
+
+  // Hands the chosen runway end to the autopilot as its target. Called when the
+  // site is first read and whenever the selection changes.
+  void applyRunway(VesselContext &ctx);
 
   std::map<VESSEL *, VesselContext> contexts_;
 };

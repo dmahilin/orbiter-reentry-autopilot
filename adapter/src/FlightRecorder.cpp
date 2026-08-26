@@ -1,0 +1,222 @@
+#include "deorb/adapter/FlightRecorder.h"
+
+#include <windows.h>
+
+#include <cmath>
+
+#include "Orbitersdk.h"
+#include "deorb/adapter/Install.h"
+#include "deorb/core/guidance/DragProfileGuidance.h"
+#include "deorb/core/terminal/TaemTerminal.h"
+
+namespace deorb {
+namespace adapter {
+
+namespace {
+
+// Angle between where the nose points and where the vehicle is going, asked of
+// Orbiter directly.
+//
+// Every other attitude number in this file passes through the adapter's own
+// frames, so all of them agree with each other whether or not any of them is
+// right. This one does not: the nose comes from GlobalRot of the body z axis
+// and the velocity from GetRelativeVel, both in Orbiter's ecliptic frame, and
+// nothing of ours touches either. Zero means flying nose first, a hundred and
+// eighty means flying tail first, which is the attitude a main engine deorbit
+// burn is flown in.
+double noseAgainstVelocity(VESSEL *v) {
+  if (!v) return 0.0;
+  OBJHANDLE hRef = v->GetSurfaceRef();
+  if (!hRef) hRef = v->GetGravityRef();
+  if (!hRef) return 0.0;
+
+  VECTOR3 velocity{0.0, 0.0, 0.0};
+  v->GetRelativeVel(hRef, velocity);
+  const double speed = std::sqrt(dotp(velocity, velocity));
+  if (speed <= 0.0) return 0.0;
+
+  VECTOR3 nose{0.0, 0.0, 0.0};
+  v->GlobalRot(_V(0.0, 0.0, 1.0), nose);
+  const double cosine = dotp(nose, velocity) / speed;
+  return std::acos(cosine < -1.0 ? -1.0 : (cosine > 1.0 ? 1.0 : cosine));
+}
+
+}  // namespace
+
+
+namespace {
+
+constexpr double kRadToDeg = 57.29577951308232;
+
+// Ten hertz. The guidance runs every step and the step is whatever Orbiter
+// gives it, which under time acceleration can be large; sampling on simulated
+// time instead keeps the file readable and comparable with the harness, which
+// steps at half a second.
+constexpr double kSampleInterval = 0.1;  // [s]
+
+}  // namespace
+
+FlightRecorder::~FlightRecorder() { stop(); }
+
+void FlightRecorder::start(const std::string &vesselName) {
+  stop();
+  path_ = orbiterRoot() + "\\deorb_flight_" + vesselName + ".csv";
+  file_ = std::fopen(path_.c_str(), "w");
+  if (!file_) {
+    oapiWriteLogV("DeorbMFD: flight recorder could not open %s", path_.c_str());
+    return;
+  }
+  lastSample_ = -1.0;
+
+  // The harness column order, then what only Orbiter can supply.
+  std::fprintf(file_,
+               "t,lat_deg,lon_deg,altitude,speed,mach,fpa_deg,drag,bank_deg,"
+               "aoa_deg,speedbrake,range_km,cross_km,az_err_deg,dynp,load_g,"
+               "d_ref,rng_err,hac_r,hac_trim,e_err,q_min,limiter,phase,leg,"
+               "e_state,rng_margin,scale,req_scale,sturn_deg,"
+               "bank_cmd,bank_act,aoa_cmd,aoa_act,yaw_err,point_err,nose_vs_vel,slip,href,hdot_ref,vacc,"
+               // rwy_end is not the same statement as hac_side and cannot be
+               // deduced from it. The selection chooses among FOUR approaches,
+               // two thresholds by two sides, and a change of threshold turns
+               // the runway frame through a hundred and eighty degrees: the
+               // crossrange changes sign, the vehicle reverses at the bank
+               // limit, and hac_side can sit unchanged through all of it. A
+               // recording carrying only the side shows two changes of mind
+               // where there were four.
+               // predicted is the ground track the guidance actually plans, around the
+               // spiral. Every reference downstream is a function of it and not of the
+               // straight range, and reconstructing it by hand from the runway frame
+               // failed three times in one session, each time producing a confident and
+               // wrong account of a flight. It is cheaper to record it.
+               "hac_x,hac_y,hac_r2,brg_hac,tan_off,hdg_want,hac_side,rwy_end,appr_cost,"
+               "predicted,veh_x,veh_y,aoa_ceil,"
+               "aileron,elevator,rudder,rcs_roll,rcs_pitch,rcs_yaw,"
+               "throttle,sb_notch,gear,roll_sat,pitch_sat,"
+               // Appended, not inserted, because every analysis script and the
+               // harness read this file by column position.
+               //
+               // The heading is not derivable from anything else here. Rebuilding
+               // it from consecutive latitude and longitude works and is what had
+               // to be done to turn a recorded flight back into a scenario, but it
+               // is a numerical derivative of two rounded fields and it is worst
+               // exactly where the samples are closest together. A recorded state
+               // that cannot be turned back into a scenario cannot be replayed.
+               "heading_deg,p_dem,p_avail,p_int,p_rate,p_share\n");
+  oapiWriteLogV("DeorbMFD: flight recorder writing %s", path_.c_str());
+}
+
+void FlightRecorder::stop() {
+  if (!file_) return;
+  std::fclose(file_);
+  file_ = nullptr;
+  oapiWriteLogV("DeorbMFD: flight recorder closed %s", path_.c_str());
+}
+
+void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
+                            const VehicleState &state, const Command &command,
+                            const EffectorState &effectors, double simt) {
+  if (!file_ || !vessel) return;
+  if (lastSample_ >= 0.0 && simt - lastSample_ < kSampleInterval) return;
+  lastSample_ = simt;
+
+  VESSEL *v = const_cast<VESSEL *>(vessel);
+  const nav::NavSolution &nav = autopilot.navSolution();
+
+  // Guidance and terminal diagnostics, taken through the concrete strategies
+  // because the profile scale and the alignment geometry are vocabulary of the
+  // particular law rather than of the interface.
+  double dRef = 0.0, rngErr = 0.0, rngMargin = 0.0, scale = 0.0, reqScale = 0.0;
+  double aoaCeil = 0.0;
+  double sTurn = 0.0;
+  const char *eState = "";
+  const auto *dpg =
+      dynamic_cast<const guidance::DragProfileGuidance *>(autopilot.guidanceStrategy());
+  if (dpg) {
+    const guidance::Diagnostics &d = dpg->diagnostics();
+    dRef = d.reference;
+    rngErr = d.rangeError;
+    rngMargin = d.rangeMargin;
+    sTurn = d.sTurnAzimuth;
+    aoaCeil = d.aoaCeiling * kRadToDeg;
+    eState = guidance::energyStateName(d.energyState);
+    scale = dpg->rangeSolution().scale;
+    reqScale = dpg->rangeSolution().requiredScale;
+  }
+
+  double hacR = 0.0, hacTrim = 0.0, eErr = 0.0, qMin = 0.0;
+  const char *limiter = "";
+  const char *leg = "";
+  const auto *taem =
+      dynamic_cast<const terminal::TaemTerminal *>(autopilot.terminalStrategy());
+  if (taem) {
+    const terminal::TerminalState &t = taem->terminalState();
+    hacR = t.turnRadius;
+    hacTrim = t.turnRadiusTrim;
+    eErr = t.energyError;
+    qMin = t.minDynPressure;
+    limiter = t.limiter;
+    leg = terminal::TaemTerminal::legName(taem->leg());
+  }
+
+  const double g0 = 9.80665;
+  const double load =
+      std::sqrt(state.dragAccel * state.dragAccel + state.liftAccel * state.liftAccel) / g0;
+
+  // Vertical channel references, zero unless a TAEM terminal is installed.
+  double tHref = 0.0, tHdotRef = 0.0, tVacc = 0.0;
+  double tHacX = 0.0, tHacY = 0.0, tHacR = 0.0;
+  double tBrgHac = 0.0, tTanOff = 0.0, tHdgWant = 0.0;
+  int tHacSide = 0;
+  double tPredicted = 0.0, tVehX = 0.0, tVehY = 0.0;
+  if (const auto *taem =
+          dynamic_cast<const deorb::terminal::TaemTerminal *>(autopilot.terminalStrategy())) {
+    const deorb::terminal::Diagnostics &td = taem->diagnostics();
+    tHref = td.referenceAltitude;
+    tHdotRef = td.referenceAltitudeRate;
+    tVacc = td.verticalAccelCommand;
+    tHacX = td.hacCentreX;
+    tHacY = td.hacCentreY;
+    tHacR = td.hacRadius;
+    tBrgHac = td.bearingToHacCentre;
+    tTanOff = td.tangentOffset;
+    tHdgWant = td.desiredHeading;
+    tHacSide = td.hacSide;
+    tPredicted = td.predictedRange;
+    tVehX = td.vehicleX;
+    tVehY = td.vehicleY;
+  }
+
+  std::fprintf(file_,
+               "%.2f,%.6f,%.6f,%.1f,%.2f,%.3f,%.3f,%.4f,%.2f,%.2f,%.3f,%.2f,%.2f,"
+               "%.2f,%.1f,%.3f,%.4f,%.0f,%.0f,%.0f,%.0f,%.0f,%s,%s,%s,"
+               "%s,%.0f,%.3f,%.3f,%.2f,"
+               "%.2f,%.2f,%.2f,%.2f,%.3f,%.3f,%.2f,%.2f,%.1f,%.2f,%.3f,"
+               "%.0f,%.0f,%.0f,%.2f,%.2f,%.2f,%d,%d,%.3f,"
+               "%.0f,%.0f,%.0f,%.2f,"
+               "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,"
+               "%.3f,%d,%d,%d,%d,%.3f,%.4f,%.4f,%.4f,%.4f,%.3f\n",
+               simt, state.lat * kRadToDeg, state.lon * kRadToDeg, state.altitude,
+               state.groundSpeed, state.mach, state.fpa * kRadToDeg, state.dragAccel,
+               command.bank * kRadToDeg, command.aoa * kRadToDeg, command.speedbrake,
+               nav.rangeToGo / 1000.0, nav.crossrange / 1000.0, nav.azimuthError * kRadToDeg,
+               state.dynPressure, load, dRef, rngErr, hacR, hacTrim, eErr, qMin, limiter,
+               deorb::phaseName(autopilot.phase()), leg,
+               eState, rngMargin, scale, reqScale, sTurn * kRadToDeg,
+               command.bank * kRadToDeg, state.bank * kRadToDeg,
+               command.aoa * kRadToDeg, v->GetAOA() * kRadToDeg,
+               effectors.yawError * kRadToDeg, effectors.pointingError * kRadToDeg,
+               noseAgainstVelocity(v) * kRadToDeg,
+               v->GetSlipAngle() * kRadToDeg, tHref, tHdotRef, tVacc,
+               tHacX, tHacY, tHacR, tBrgHac * kRadToDeg, tTanOff * kRadToDeg,
+               tHdgWant * kRadToDeg, tHacSide, autopilot.approach().runwayEnd,
+               autopilot.approach().cost, tPredicted, tVehX, tVehY, aoaCeil,
+               effectors.aileron, effectors.elevator, effectors.rudder,
+               effectors.rcsRoll, effectors.rcsPitch, effectors.rcsYaw,
+               effectors.throttle, effectors.speedbrakeNotch, effectors.gearDown ? 1 : 0,
+               effectors.rollSaturated ? 1 : 0, effectors.pitchSaturated ? 1 : 0,
+               state.heading * kRadToDeg, effectors.pitchDemand, effectors.pitchAvail,
+               effectors.pitchIntegral, effectors.pitchRate, effectors.pitchAeroShare);
+}
+
+}  // namespace adapter
+}  // namespace deorb
