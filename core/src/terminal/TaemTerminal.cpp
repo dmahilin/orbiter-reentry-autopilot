@@ -1459,9 +1459,35 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // psi V^2 / (g tan phi). The excess over the reference slope, times that
   // distance, is what the return will spend. Every term is measured or already
   // in the profile.
+  //
+  // Charged from the heading, not from the name of the leg.
+  //
+  // It used to be computed only while leg_ was STurn, and the leg was then
+  // chosen from a threshold containing it. That is an algebraic loop, and worse
+  // than an ordinary one: the threshold moved AGAINST the state it selected. In
+  // the S-turn the cost was positive, so the bar was high and leaving was easy;
+  // out of it the cost was zero, so the bar was low and entering was easy. At
+  // the boundary the leg therefore alternated every guidance cycle, and the
+  // lateral channel was handed a full amplitude bank reversal, plus to minus
+  // forty-five degrees, at ten hertz for tens of seconds. The vehicle cannot
+  // follow that - the roll rate limit is five degrees a second - so what it
+  // actually flew was the average, which is a manoeuvre nobody designed.
+  //
+  // The way home has to be paid for whenever the vehicle is pointing away from
+  // the course it will have to be on, which is a fact about its heading and not
+  // about which branch is running. Computed that way it is a continuous
+  // function of a physical state: the heading cannot jump, so neither can the
+  // threshold, and the loop is gone without a hysteresis band having to be
+  // invented to hide it.
+  //
+  // The bank is the one the return would be flown at, which the paragraph above
+  // already says is the bank of the turn out - a known constant - rather than
+  // whatever the vehicle happens to be holding this instant. Using the
+  // instantaneous bank would put a near zero tangent in a denominator every time
+  // the wings came level.
   double returnCost = 0.0;
-  if (leg_ == Leg::STurn) {
-    const double phi = std::fabs(lastBank_);
+  {
+    const double phi = kBankLimitSTurn * vehicle_.maxBankAngle;
     const double tanPhi = std::tan(phi);
     const double cosPhi = std::cos(phi);
     const double headingBack = std::fabs(nav::wrapPi(state.heading - desiredHeadingLast_));
