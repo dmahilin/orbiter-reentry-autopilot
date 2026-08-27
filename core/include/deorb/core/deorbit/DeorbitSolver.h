@@ -58,7 +58,14 @@ struct Problem {
   double shallowestEntryFpa = 0.0;  // [rad], reject anything shallower
 
   double maxDeltaV = 0.0;      // what the vehicle can actually spend [m/s]
-  double searchHorizon = 0.0;  // how far ahead to look for an ignition point [s]
+  // searchHorizon was removed on 2026-08-27. It was read once, in
+  // DeorbitSolver.cpp, behind a fallback to the orbital period, and written by
+  // nobody - not the autopilot, not the harness, not a test - so the solver
+  // always took the fallback. The comment beside that read explains why the
+  // period is the right horizon: the geometry repeats after one, so a longer
+  // window finds the same answers a revolution later and a shorter one can miss
+  // the only opportunity there is. A knob whose every setting other than its
+  // default is worse, that nothing sets, is not configuration.
 
   // Earliest ignition the search may propose, counted from now.
   //

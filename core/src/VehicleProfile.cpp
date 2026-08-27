@@ -186,6 +186,24 @@ bool VehicleProfile::validate(std::vector<std::string> &missing) const {
   requireFinite("max_dynamic_pressure", maxDynPressure, missing);
   requireFinite("hold_dyn_pressure_at_entry_aoa", holdDynPressure, missing);
   requireFinite("max_wing_load", maxWingLoad, missing);
+
+  // The approach geometry, which was neither NaN-initialised nor validated.
+  //
+  // Every other key is set to NaN before parsing and checked afterwards, so a
+  // missing one is named at load. These eight were in neither list, so a profile
+  // without them loaded silently with each of them zero - and zero is a legal,
+  // catastrophic value for most: a flare entry height of zero, an aim point on
+  // the threshold, a glide slope of nought degrees. This is exactly how
+  // flareAltitude cost a day, a field six places read that nobody assigned, and
+  // the lesson was written down without the mechanism being closed.
+  requireFinite("outer_slope_fraction", outerSlopeFraction, missing);
+  requireFinite("outer_glide_slope_deg", outerGlideSlopeDeg, missing);
+  requireFinite("inner_glide_slope_deg", innerGlideSlopeDeg, missing);
+  requireFinite("steep_aim_point", steepAim, missing);
+  requireFinite("touchdown_aim_point", touchdownAim, missing);
+  requireFinite("flare_entry_height", flareEntryHeight, missing);
+  requireFinite("entry_fpa_steepest_deg", entryFpaSteepest, missing);
+  requireFinite("entry_fpa_shallowest_deg", entryFpaShallowest, missing);
   requireFinite("max_load_factor", maxLoadFactor, missing);
   requireFinite("max_bank_deg", maxBankAngle, missing);
   requireFinite("max_bank_rate_dps", maxBankRate, missing);
@@ -228,6 +246,14 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
   profile.maxDynPressure = nan;
   profile.holdDynPressure = nan;
   profile.maxWingLoad = nan;
+  profile.outerSlopeFraction = nan;
+  profile.outerGlideSlopeDeg = nan;
+  profile.innerGlideSlopeDeg = nan;
+  profile.steepAim = nan;
+  profile.touchdownAim = nan;
+  profile.flareEntryHeight = nan;
+  profile.entryFpaSteepest = nan;
+  profile.entryFpaShallowest = nan;
   profile.maxLoadFactor = nan;
   profile.maxBankAngle = nan;
   profile.maxBankRate = nan;
@@ -410,8 +436,6 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
     else if (key == "flare_entry_height") profile.flareEntryHeight = v;
     else if (key == "entry_fpa_steepest_deg") profile.entryFpaSteepest = v * kDegToRad;
     else if (key == "entry_fpa_shallowest_deg") profile.entryFpaShallowest = v * kDegToRad;
-    else if (key == "steep_aim_point") profile.steepAim = v;
-    else if (key == "flare_entry_height") profile.flareEntryHeight = v;
     else if (key == "touchdown_speed") profile.touchdownSpeed = v;
     else if (key == "wheel_brake_speed") profile.wheelBrakeSpeed = v;
     else if (key == "gear_down_altitude") profile.gearDownAltitude = v;

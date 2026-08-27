@@ -7,8 +7,14 @@
 //
 // Orbiter 2024 has oapiGetWindVector and documents that it currently returns
 // zero everywhere, with an explicit instruction not to rely on that. So the
-// interface exists now, the Orbiter adapter calls the real function, and the
-// day an add-on supplies weather nothing in the guidance changes.
+// interface exists now, and the day an add-on supplies weather nothing in the
+// guidance has to change.
+//
+// The adapter does NOT call it yet. This block used to say it did, which is the
+// kind of claim that stops anyone looking: there is no adapter WindModel and no
+// call to oapiGetWindVector anywhere in the project, so every approach flown so
+// far has been flown in still air by construction rather than by measurement.
+// The wiring is a small job and is owed; asserting it was done is not.
 //
 // Wind is the velocity of the air mass relative to the rotating surface. The
 // vehicle's airspeed is therefore its ground velocity minus the wind, and that

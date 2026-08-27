@@ -55,7 +55,6 @@ class Model {
   const VehicleState &state() const { return state_; }
 
   // True once the vehicle has reached the given ground elevation.
-  bool belowElevation(double elevation) const { return state_.altitude <= elevation; }
 
   double density(double altitude) const;
 

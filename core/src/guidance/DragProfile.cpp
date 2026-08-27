@@ -382,36 +382,6 @@ double DragProfile::referenceAltitude(double speed, double radius) const {
   if (density <= 0.0) return 0.0;
   return -planet_.scaleHeight * std::log(density / planet_.surfaceDensity);
 }
-
-double DragProfile::aoaForCeilingFactor(double speed, double baseAoa, double factor) const {
-  if (!(factor > 1.0)) return baseAoa;
-  if (vehicle_.entryAoa <= baseAoa) return baseAoa;
-
-  const double mach = machAt(speed);
-  const double here = vehicle_.aero.liftToDrag(mach, baseAoa);
-  // The ceiling scales as 1/sqrt(1 + (L/D)^2), so the lift to drag that gives
-  // the demanded factor follows in closed form. Only the attitude that produces
-  // it has to be looked for.
-  const double target =
-      std::sqrt(std::max((1.0 + here * here) / (factor * factor) - 1.0, 0.0));
-
-  // Bisection on the continuous interpolation rather than a walk along the
-  // table's own angle of attack axis. The axis is five degrees apart in places,
-  // and a command that can only take table values is a command that steps.
-  double lo = baseAoa;
-  double hi = vehicle_.entryAoa;
-  if (vehicle_.aero.liftToDrag(mach, hi) > target) return hi;
-  for (int i = 0; i < 24; ++i) {
-    const double mid = 0.5 * (lo + hi);
-    if (vehicle_.aero.liftToDrag(mach, mid) > target) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  return hi;
-}
-
 double DragProfile::aoaForRange(double demand, double fromSpeed, double radius,
                                 double scheduledAoa, double mass, double mach,
                                 double groundSpeed) {

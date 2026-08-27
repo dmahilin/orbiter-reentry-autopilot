@@ -267,7 +267,7 @@ int main(int argc, char **argv) {
                    "t,lat_deg,lon_deg,altitude,speed,mach,fpa_deg,drag,bank_deg,"
                    "aoa_deg,speedbrake,range_km,cross_km,az_err_deg,dynp,load_g,"
                    "d_ref,rng_err,hac_r,hac_trim,e_err,q_min,limiter,phase,leg,"
-                   "e_state,rng_margin,scale,req_scale,sturn_deg\n");
+                   "e_state,rng_margin,scale,req_scale,sturn_deg,aoa_bias,d_ref_alt\n");
     }
   }
 
@@ -357,7 +357,14 @@ int main(int argc, char **argv) {
       std::fprintf(csv,
                    "%.2f,%.6f,%.6f,%.1f,%.2f,%.3f,%.3f,%.4f,%.2f,%.2f,%.3f,%.2f,%.2f,"
                    "%.2f,%.1f,%.3f,%.4f,%.0f,%.0f,%.0f,%.0f,%.0f,%s,%s,%s,"
-                   "%s,%.0f,%.3f,%.3f,%.2f\n",
+                                      // Two more conversions, because two more arguments were
+                   // already being passed and thrown away. The angle-of-attack
+                   // bias and the reference altitude were computed for every
+                   // sample of every harness run and handed to fprintf with
+                   // nowhere to land: 32 arguments against 30 conversions. The
+                   // cost of computing them was already paid; only the record
+                   // was missing.
+                   "%s,%.0f,%.3f,%.3f,%.2f,%.3f,%.1f\n",
                    state.time, state.lat / kDeg, state.lon / kDeg,
                    heightAboveRunway, state.groundSpeed, state.mach, state.fpa / kDeg,
                    state.dragAccel, command.bank / kDeg, command.aoa / kDeg,

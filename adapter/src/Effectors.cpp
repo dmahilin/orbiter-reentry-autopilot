@@ -26,14 +26,6 @@ constexpr double kMinDynPressure = 1.0;  // [Pa]
 double clampUnit(double v) { return std::clamp(v, -1.0, 1.0); }
 
 }  // namespace
-
-double Effectors::aeroRollTorque(const VehicleProfile &profile, double dynPressure) const {
-  // Measured, not geometric: the profile records the value taken from aileron
-  // step responses in the simulator, which already includes the one second
-  // actuator delay the surfaces are created with.
-  return profile.aileronRollTorquePerPa * std::max(dynPressure, 0.0);
-}
-
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
@@ -99,15 +91,6 @@ double naturalFrequency(double accel, double saturationError, double dt) {
 
 }  // namespace
 
-double Effectors::axisDemand(double error, double rate, double accel) {
-  // Critically damped, because an attitude loop has nothing to gain from
-  // overshoot and a great deal to lose. On jets every overshoot is propellant
-  // spent twice; on surfaces it is the chatter that shows up in the harness
-  // cost function as control activity.
-  const double wn = naturalFrequency(accel, 0.0, 0.0);
-  if (wn <= 0.0) return 0.0;
-  return wn * wn * error - 2.0 * wn * rate;
-}
 
 double Effectors::axisDemand(double error, double rate, double accel, double dt,
                              AxisIntegral &integral, double saturationError) {
@@ -169,21 +152,19 @@ double Effectors::axisDemand(double error, double rate, double accel, double dt,
   // back. No gate, no threshold, and nothing to tune.
   // Integral gain sized against the manoeuvre, not against the loop.
   //
-  // The proportional path returns wn squared times the error, and the integral
-  // accumulates a rate error of half wn times the error, so with the old
-  // coefficient of wn over three it reached parity with the proportional term
-  // only after three over wn seconds. For this vehicle on approach that is
-  // about three seconds, and the flare arc it has to hold lasts four and a
-  // half: the integral was still climbing when the manoeuvre ended.
+  // The measurement that forced it, 2026-08-25: a standing pointing error of 1.3
+  // degrees held unchanged for the whole flare arc with the elevator at 0.28 of
+  // its travel. The commanded angle of attack was 2.9 degrees, the vehicle flew
+  // 1.7, and that missing 1.2 degrees is the entire flare. The integral was
+  // still climbing when the manoeuvre it existed to hold had ended.
   //
-  // Measured on 2026-08-25: a standing pointing error of 1.3 degrees held
-  // unchanged for the whole arc with the elevator at 0.28 of its travel. The
-  // commanded angle of attack was 2.9 degrees and the vehicle flew 1.7, and
-  // that missing 1.2 degrees is the entire flare.
-  //
-  // At wn the integral reaches parity in one over wn instead, about a second,
-  // which fits inside the manoeuvre. It is still frozen at saturation below, so
-  // the faster gain buys no more windup than the slow one did.
+  // The arithmetic in this paragraph used to be written for an integral standing
+  // on the RATE error, with a coefficient of wn over three reaching parity with
+  // the proportional term after three over wn seconds. Both halves have since
+  // moved: the integral stands on the ANGLE - see the block below, which is the
+  // one that governs - and the coefficient is wn cubed, which is what an angle
+  // integral needs to produce an acceleration. Parity now arrives in about one
+  // over wn, inside the manoeuvre rather than after it.
   const double rateError = wanted - rate;
 
   // The integral stands on the ATTITUDE error, not on the rate error.
@@ -432,11 +413,51 @@ void Effectors::holdAttitude(VESSEL *vessel, const VehicleProfile &profile,
   // terms alone settle at a constant error against a constant moment. In vacuum
   // it earns its place too, because retrograde turns with the orbit and a
   // steadily moving target leaves a constant lag for the same reason.
+  // Inside the pointing tolerance the burn asks for nothing.
+  //
+  // command.thrustAxisTolerance has been published by the burn since it was
+  // written and read by nobody. This is the other half of a mechanism built from
+  // both ends and never joined in the middle: a withinDeadband helper existed
+  // for exactly this and was removed earlier today as dead code, which it was,
+  // because nothing had ever called it.
+  //
+  // Why it is worth having is on the field itself: a pointing error costs the
+  // burn a factor of cos of itself, and the tolerance is the angle whose cosine
+  // loss equals the tolerance the burn search already converged to. Below it the
+  // jets spend propellant to improve a number inside the noise of the thing it
+  // feeds - during a burn, out of the tank the burn is drawing from.
+  //
+  // Both halves, angle AND rate. An angle-only deadband is a relay: it lets the
+  // vehicle drift to the edge carrying rate, then commands a correction that
+  // takes it to the other edge. The rate half is the rate at which the loop
+  // would be asking for exactly the deadband's worth of correction, so the two
+  // are one statement rather than two choices.
+  //
+  // NOT YET FLOWN. It can only act while thrustAxisTolerance is non-zero, which
+  // is during the deorbit burn, and that needs a flight from orbit rather than
+  // the forty kilometre scenario every test today has used.
+  const double pointing = command.thrustAxisTolerance;
+  const auto quiet = [&](double error, double rate, double accel) {
+    if (pointing <= 0.0) return false;
+    const double wn = naturalFrequency(accel, pointing, dt);
+    return std::fabs(error) <= pointing && std::fabs(rate) <= wn * pointing;
+  };
+
   const double demandPitch =
-      inertiaPitch * axisDemand(errorPitch, avel.x, pitchAccel, dt, pitchIntegral_, command.attitudeSaturationError);
-  const double demandYaw = inertiaYaw * axisDemand(errorYaw, avel.y, yawAccel, dt, yawIntegral_, command.attitudeSaturationError);
+      quiet(errorPitch, avel.x, pitchAccel)
+          ? 0.0
+          : inertiaPitch * axisDemand(errorPitch, avel.x, pitchAccel, dt, pitchIntegral_,
+                                      command.attitudeSaturationError);
+  const double demandYaw =
+      quiet(errorYaw, avel.y, yawAccel)
+          ? 0.0
+          : inertiaYaw * axisDemand(errorYaw, avel.y, yawAccel, dt, yawIntegral_,
+                                    command.attitudeSaturationError);
   const double demandRoll =
-      inertiaRoll * axisDemand(errorRoll, avel.z, rollAccel, dt, rollIntegral_, command.attitudeSaturationError);
+      quiet(errorRoll, avel.z, rollAccel)
+          ? 0.0
+          : inertiaRoll * axisDemand(errorRoll, avel.z, rollAccel, dt, rollIntegral_,
+                                     command.attitudeSaturationError);
 
   // The surfaces take over from the jets as the air arrives, and the jets go
   // quiet by themselves.
@@ -515,9 +536,15 @@ void Effectors::holdAttitude(VESSEL *vessel, const VehicleProfile &profile,
   // press the gear into it, while an aileron will put a wingtip down. Neither
   // is a correction any more.
   //
-  // The rudder stays, because the vehicle still has to be steered along the
-  // centreline and that is the one axis it can still be steered on. The jets go
-  // silent: on the ground they are pushing against the runway.
+  // The jets go silent: on the ground they are pushing against the runway.
+  //
+  // This used to say the rudder stays, because the vehicle still has to be
+  // steered along the centreline. It does not stay - see the block inside the
+  // branch. It was silenced as an isolation step and the departure it was
+  // suspected of causing turned out to be the wheel brakes, so the rudder is
+  // still silent and the rollout tracks the centreline without it, converging
+  // from 28 m to 2 m on the flight of 2026-08-27. Ground steering is still owed
+  // as its own loop; until it exists, saying the rudder steers is not true.
   if (command.rolling || state.onGround) {
     // Nothing steers on the ground until the departure is understood.
     //
@@ -599,8 +626,13 @@ void Effectors::holdAttitude(VESSEL *vessel, const VehicleProfile &profile,
   state_.aoaError = errorPitch;
   state_.yawError = errorYaw;
   state_.pointingError = angle;
+  // pitchRateDemand was the same expression as pitchDemand a few lines above,
+  // under a second name, and neither was recorded under the second one. Kept
+  // once. rollRateDemand is not a duplicate - it is the only published number
+  // from the ROLL loop, and the roll and yaw loops having no telemetry at all is
+  // what made a yaw oscillation on the runway impossible to diagnose today
+  // without changing the code first.
   state_.rollRateDemand = demandRoll / inertiaRoll;
-  state_.pitchRateDemand = demandPitch / inertiaPitch;
   // What went to the vessel, not what was worked out on the way there.
   //
   // These fields are documented in the header as "level actually written" and
@@ -750,8 +782,6 @@ void Effectors::release(VESSEL *vessel) {
   rollIntegral_ = AxisIntegral{};
   pitchIntegral_ = AxisIntegral{};
   yawIntegral_ = AxisIntegral{};
-  burnPitchIntegral_ = AxisIntegral{};
-  burnYawIntegral_ = AxisIntegral{};
   state_ = EffectorState{};
 }
 

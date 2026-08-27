@@ -175,7 +175,6 @@ class TaemTerminal : public ITerminal {
   double referenceSplitAltitude(double predicted) const;
   double referenceSplitSpeed(double predicted) const;
   double referenceSplitAltitudeRate(double predicted) const;
-  double bestGlideAoaDeg() const { return geometry_.bestGlideAoa * 180.0 / 3.14159265358979323846; }
 
   const Diagnostics &diagnostics() const override { return diagnostics_; }
 
@@ -190,7 +189,6 @@ class TaemTerminal : public ITerminal {
   HacGeometry hacGeometry() const override;
   void setApproachSide(int side) override;
   bool approachCommitted() const override;
-  int approachSide() const { return hacSide_; }
 
   // TM-104744 phase numbering, kept so the code reads against the document.
   enum class Leg { STurn = 0, Acquire = 1, HacTurn = 2, Prefinal = 3, Flare, Rollout, Stopped };
@@ -295,11 +293,8 @@ class TaemTerminal : public ITerminal {
   // held it there all the way down.
   std::string geometryReport_;
   // Latched attitude for the last few metres, and whether it is being held.
-  bool holdingAttitude_ = false;
-  double holdAoa_ = 0.0;  // [rad]
 
   double verticalIntegral_ = 0.0;      // [m/s^2]
-  double verticalIntegralGain_ = 0.0;  // [1/s^3]
   double verticalIntegralLimit_ = 0.0; // [m/s^2]
 
   // Lateral loop on final, sized the same way the vertical one is: from a

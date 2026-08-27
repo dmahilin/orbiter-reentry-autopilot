@@ -11,8 +11,17 @@
 // are separate columns, and the difference between them is the whole reason for
 // flying in the simulator at all.
 //
-// One file per vessel, in the Orbiter root, overwritten on each engagement. A
-// recorder that appends across flights makes the interesting one hard to find.
+// One file per vessel, in the Orbiter root. The current flight keeps the plain
+// name so a tool or a habit can point at it; the nine before it shift down by
+// one and keep numbered names.
+//
+// It used to overwrite on every engagement, on the argument that appending
+// across flights makes the interesting one hard to find. True, and it cost more
+// than it saved: twice on 2026-08-27 a recording was destroyed WHILE it was
+// being analysed, once by a code audit reading a file a new session had just
+// truncated underneath it and once by the next test run, and both analyses had
+// to be thrown away. A recording that vanishes when the next experiment starts
+// cannot support a comparison between two experiments.
 
 #ifndef DEORB_ADAPTER_FLIGHTRECORDER_H
 #define DEORB_ADAPTER_FLIGHTRECORDER_H

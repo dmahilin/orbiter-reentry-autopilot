@@ -54,6 +54,14 @@ approach_bank_limit_altitude = 30000.0
 approach_speed = 150.0
 touchdown_speed = 100.0
 wheel_brake_speed = 100.0
+outer_slope_fraction = 0.5
+outer_glide_slope_deg = 20.0
+inner_glide_slope_deg = 1.5
+steep_aim_point = 2000.0
+touchdown_aim_point = 670.0
+flare_entry_height = 800.0
+entry_fpa_steepest_deg = -2.0
+entry_fpa_shallowest_deg = -0.5
 gear_down_altitude = 300.0
 
 [guidance]

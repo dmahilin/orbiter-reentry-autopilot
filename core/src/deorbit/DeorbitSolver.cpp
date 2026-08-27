@@ -267,8 +267,7 @@ Solution solve(const nav::StateVector &fixedState, const Problem &problem,
   // Search a whole revolution unless told otherwise. Any ignition point repeats
   // after one, so a longer horizon only finds the same answers a period later,
   // and a shorter one can miss the only opportunity there is.
-  double horizon = problem.searchHorizon;
-  if (horizon <= 0.0) horizon = now.period > 0.0 ? now.period : 6000.0;
+  const double horizon = now.period > 0.0 ? now.period : 6000.0;
 
   // The sweep starts at the earliest ignition the vehicle can actually make and
   // still covers a whole revolution from there, so shifting the start does not

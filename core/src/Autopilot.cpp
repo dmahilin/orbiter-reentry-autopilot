@@ -239,7 +239,7 @@ bool Autopilot::engage(const VehicleState &state) {
     problem = deorbit::Problem{};
     problem.planet = planet_;
     problem.target = target_;
-    problem.entryAltitude = guidance_->entryInterfaceAltitude();
+    problem.entryAltitude = guidance_->entryInterfaceAltitude(state.mass);
     problem.maxDeltaV = deorbitBudget_;
     problem.burnAcceleration = burnAcceleration_;
 

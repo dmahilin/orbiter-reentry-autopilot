@@ -12,7 +12,6 @@ namespace {
 // Dynamic pressure below which the angle of attack ceiling does not act. Under
 // it there is no aerodynamic moment to hold and saturated pitch effectors mean
 // a slew, not a loss of attitude.
-constexpr double kAoaCeilingMinDynPressure = 200.0;  // [Pa], fallback only
 
 // Fraction of the measured attitude-holding limit below which the ceiling does
 // not act at all. Half of it: the vehicle demonstrably holds the entry attitude
@@ -38,11 +37,8 @@ constexpr double kBankReliefMaxLead = 60.0;  // [s]
 // to settle. Both are design choices and both are candidates for the harness to
 // score; what is not a choice is that the vehicle cannot be asked to hold an
 // attitude it has no authority left for.
-constexpr double kAoaGiveUpRate = 2.0 * 3.14159265358979323846 / 180.0;   // [rad/s]
-constexpr double kAoaRecoverRate = 0.5 * 3.14159265358979323846 / 180.0;  // [rad/s]
 
 // Recover only when there is real margin, not the moment saturation ends.
-constexpr double kAoaRecoverAuthority = 0.8;
 
 }  // namespace
 
@@ -94,7 +90,6 @@ void DragProfileGuidance::reset(const VehicleState &state,
   phase_ = Phase::Preentry;
   started_ = false;
   dragIntegral_ = 0.0;
-  aoaCeiling_ = 0.0;
   commandedBank_ = 0.0;
   reference_.setScale(1.0);
 
@@ -517,11 +512,11 @@ Footprint DragProfileGuidance::footprint(const VehicleState &state) const {
   probe.setFlightCondition(state.mass, vehicle_.entryAoa,
                            state.mach > 0.0 ? state.mach : 20.0,
                            std::max(state.groundSpeed, 1.0));
-  const double radius = planet_.meanRadius + entryInterfaceAltitude();
+  const double radius = planet_.meanRadius + entryInterfaceAltitude(state.mass);
   return probe.footprint(std::max(state.groundSpeed, params_.taemVelocity + 1.0), radius);
 }
 
-double DragProfileGuidance::entryInterfaceAltitude() const {
+double DragProfileGuidance::entryInterfaceAltitude(double mass) const {
   // Where the vehicle first makes the drag the strategy needs before it will
   // close its loop, which is the honest definition of the interface: below it
   // the guidance has something to control with, above it there is nothing.
@@ -542,11 +537,25 @@ double DragProfileGuidance::entryInterfaceAltitude() const {
   const double cd = vehicle_.aero.drag(speed / sound, vehicle_.entryAoa);
   if (cd <= 0.0) return 0.0;
 
-  // Mass enters only through a logarithm, so the wing loading the profile
-  // implies is close enough and no mass has to be carried into a function that
-  // is about the atmosphere. Said out loud rather than hidden: a factor of two
-  // in mass moves the answer by 0.7 of a scale height.
-  const double wingLoading = vehicle_.maxWingLoad > 0.0 ? vehicle_.maxWingLoad : 1.0;
+  // Wing loading, which is mass over area and is measured in kilogrammes per
+  // square metre.
+  //
+  // This used to read max_wing_load out of the profile. That key is a
+  // STRUCTURAL limit and the header says so in as many words - "[N/m^2]" - so
+  // the expression put a force per unit area where the inversion of
+  // D = rho V^2 S Cd / 2m needs a mass per unit area. For this vehicle the two
+  // are 16000 and 15300/90 = 170, a factor of 94, and since the interface comes
+  // out of a logarithm of the density that is H ln(94) = 38.3 km of altitude.
+  // The burn was being aimed at an interface 38 km below the one the entry
+  // guidance actually starts working at.
+  //
+  // The comment that was here argued mass could be skipped because it enters
+  // only through a logarithm - true, and it is why a factor of two in mass costs
+  // only 0.7 of a scale height - but it does not license substituting a
+  // different physical quantity. Both callers hold a VehicleState, so the mass
+  // is simply passed.
+  const double wingLoading =
+      vehicle_.referenceArea > 0.0 && mass > 0.0 ? mass / vehicle_.referenceArea : 1.0;
   const double density = 2.0 * wingLoading * params_.preentryDragThreshold /
                          (speed * speed * cd);
   if (density <= 0.0) return 0.0;

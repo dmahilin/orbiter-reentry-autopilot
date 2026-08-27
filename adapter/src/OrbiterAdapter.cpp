@@ -109,8 +109,18 @@ bool readVehicleState(const VESSEL *vessel, const PlanetModel &planet, double si
   state.mach = v->GetMachNumber();
   state.aoa = v->GetAOA();
 
-  // Measured thrust acceleration, so the burn integrates what the engine
-  // delivered rather than what it was asked for.
+  // Thrust acceleration for the burn ledger.
+  //
+  // Honestly labelled: this is the COMMANDED level times each thruster's vacuum
+  // maximum, not a measurement. VesselAPI.h documents GetThrusterMax0 as "the
+  // maximum vacuum thrust rating" and notes that the rating in the presence of
+  // atmospheric ambient pressure is a different number. In vacuum, where the
+  // deorbit burn happens, the two agree and the ledger is right; the comment
+  // that used to be here claimed the burn integrates what the engine delivered
+  // rather than what it was asked for, and that is exactly what it does not do.
+  //
+  // It matters because the ledger is the only thing that decides when the burn
+  // stops. An engine that under-delivers would be invisible to it.
   {
     THGROUP_HANDLE group = v->GetThrusterGroupHandle(THGROUP_MAIN);
     double thrust = 0.0;

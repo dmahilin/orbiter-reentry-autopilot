@@ -82,7 +82,16 @@ inline double referenceHeight(const HacGeometry &g, double range) {
 // -V sin(gamma) is the sink of a vehicle already on the path, and using it in
 // place of the path's own gradient confuses the reference with the state.
 inline double referenceSlope(const HacGeometry &g, double range) {
-  if (range <= g.flareEnd) return std::tan(g.innerGlideSlope);
+  // Past the shallow line's own aim point the height is floored at zero, so its
+  // gradient is zero too. referenceHeight applies that floor and this did not,
+  // so beyond the aim point the published height sat flat on the ground while
+  // the published gradient still claimed a degree and a half of descent - a
+  // reference that asks a vehicle already at zero to keep going down. It is the
+  // exact derivative of the clamped expression, which is what a slope function
+  // owes its height function.
+  if (range <= g.flareEnd) {
+    return (range + g.touchdownAim) > 0.0 ? std::tan(g.innerGlideSlope) : 0.0;
+  }
   if (range >= g.flareStart) return std::tan(g.outerGlideSlope);
   const double span = std::max(g.flareStart - g.flareEnd, 1.0);
   const double f = (range - g.flareEnd) / span;

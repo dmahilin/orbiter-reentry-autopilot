@@ -44,7 +44,7 @@ class DragProfileGuidance : public IGuidance {
   double terminalInterfaceAltitude(const VehicleState &state) const override;
 
   Footprint footprint(const VehicleState &state) const override;
-  double entryInterfaceAltitude() const override;
+  double entryInterfaceAltitude(double mass) const override;
 
   Phase phase() const override { return phase_; }
 
@@ -104,7 +104,6 @@ class DragProfileGuidance : public IGuidance {
 
   // Attitude ceiling learned from the effectors. Zero means the schedule is
   // being followed as published.
-  double aoaCeiling_ = 0.0;  // [rad]
 
   // Running drag error, so the loop can hold the reference rather than leave a
   // bias for the range loop to absorb by rescaling the profile.

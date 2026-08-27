@@ -181,7 +181,6 @@ class DragProfile {
   // how hard the vehicle may brake, and lift to drag is what angle of attack
   // moves. Between the scheduled 10 degrees and the entry 50 the ceiling more
   // than doubles.
-  double aoaForCeilingFactor(double speed, double baseAoa, double factor) const;
 
   // The attitude at which the shortest track this profile can fly equals the
   // track that is left, found by bisection on the attitude itself.

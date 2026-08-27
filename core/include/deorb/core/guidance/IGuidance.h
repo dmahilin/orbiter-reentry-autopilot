@@ -110,7 +110,13 @@ class IGuidance {
   // where to aim. Derived from the vehicle and the atmosphere rather than
   // stated: it is the height at which the vehicle first produces the drag the
   // strategy needs to close its loop.
-  virtual double entryInterfaceAltitude() const = 0;
+  //
+  // The mass is a parameter because the answer is a function of wing loading and
+  // wing loading is not a property of the vehicle CLASS. It was previously taken
+  // from the profile's max_wing_load, which is a structural limit in newtons per
+  // square metre where the formula wants kilogrammes per square metre, and the
+  // two differ by a factor of 94 for this vehicle - 38 km of interface altitude.
+  virtual double entryInterfaceAltitude(double mass) const = 0;
 
   // Altitude this strategy expects to be at when it reaches the terminal
   // interface, from its own reference rather than from an assumption. Zero when

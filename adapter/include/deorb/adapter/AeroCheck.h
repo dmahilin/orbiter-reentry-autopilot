@@ -28,7 +28,6 @@ class AeroCheck {
   // Opens the CSV if the enable file is present. Safe to call repeatedly.
   void start(const std::string &vesselName);
 
-  bool active() const { return file_ != nullptr; }
 
   // Appends one row, rate limited. Ignores conditions with too little dynamic
   // pressure to divide by.

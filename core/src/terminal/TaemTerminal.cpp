@@ -88,7 +88,6 @@ constexpr double kSettlingTimeConstants = 6.0;
 
 // How far before the threshold the lateral offset has to be gone. Set by the
 // project owner, 2026-08-27: the last two kilometres are flown wings level.
-constexpr double kLateralSettleMargin = 2000.0;  // [m]
 
 // Added to the rollout geometry to make the final straight long enough to
 // settle on rather than merely long enough to roll out on. Asked for by the
@@ -158,7 +157,6 @@ constexpr double kRadiusTrimDeadband = 0.1;
 // dragging itself in flat and low. Six seconds at approach speed is about a
 // kilometre, and its top is then a few tens of metres, which is where a
 // two-segment approach is supposed to meet its shallow leg.
-constexpr double kShallowSegmentSeconds = 6.0;
 
 // Load factor held back from the flare arc for the loop to correct with.
 //
@@ -166,29 +164,29 @@ constexpr double kShallowSegmentSeconds = 6.0;
 // five metres while exceeding the planned load by 0.16 g. A quarter of a g is
 // that with margin, and it is a great deal less than the three quarters that
 // reserving half the allowance was costing.
-constexpr double kFlareLoadReserve = 0.25;  // [g]
 
 // Altitude error at which the flare loop asks for the whole load allowance, as
 // a fraction of the height the flare begins at.
 constexpr double kFlareErrorFraction = 0.1;
 
-// Sink rate held over the runway, between the threshold and touchdown.
+// Sink rate the ramp aims at, and the sink the vehicle touches down at.
 //
-// The band the undercarriage is built for is one to four metres per second, and
-// this is the TOP of it rather than the middle, because the other end of the
-// trade is the float. The threshold is crossed at seventeen and a half metres,
-// so at two and a half metres per second the descent takes seven seconds and
-// over a kilometre of runway, and the vehicle spends the rest of it bleeding
-// speed until it settles: flown so on 2026-08-25 it touched down three and a
-// half kilometres along at 64 m/s against a design of 150. At four it takes
-// four and a half seconds and about seven hundred metres, which is where a
-// landing belongs.
-// Sink to hold through the last few metres and to touch down at.
+// One metre per second, which is the BOTTOM of the one-to-four band the
+// undercarriage is built for, asked for by the project owner.
 //
-// The landing gear band is one to four metres per second. Four is the top of it
-// and the arrival is firm; getting to one or two needs the flare to begin
-// higher than the plain geometric threshold allows, which is the open item
-// above rather than something this constant can fix on its own.
+// Two arguments for four used to stand here, stacked, and both are now wrong in
+// their premise. They reasoned that a shallow arrival floats: crossing the
+// threshold at seventeen and a half metres and descending at two and a half
+// takes seven seconds and over a kilometre, and flown that way on 2026-08-25 the
+// vehicle touched down three and a half kilometres along at 64 m/s. That was
+// true of a channel that tracked a geometric line all the way to the ground.
+//
+// It no longer tracks one. Below thirty metres the channel holds a sink rate on
+// a ramp latched from what the vehicle already has, and since 2026-08-27 the
+// ramp's own required acceleration is fed forward, so the descent follows it
+// instead of lagging behind it. Measured with all of that in place: touchdown
+// 551 m past the threshold at 137.6 m/s with 1.77 m/s of sink. Firm arrivals
+// were the price of a lag that has been paid off.
 constexpr double kTouchdownSink = 1.0;  // [m/s]
 
 
@@ -215,7 +213,6 @@ constexpr double kMinimumSink = 1.0;  // [m/s]
 // Height below which the vertical channel stops and the attitude is simply
 // held. Four seconds of flight at the sink rate the approach arrives with,
 // which is long enough to settle and short enough that nothing can develop.
-constexpr double kAttitudeHoldHeight = 15.0;  // [m above the runway]
 
 constexpr double kRadiusTrimGain = 0.8;     // [1/s], the filter of section 3.8
 constexpr double kRadiusTrimTravel = 0.35;  // fraction of RF
@@ -696,8 +693,8 @@ bool TaemTerminal::configure(const VehicleProfile &profile, const PlanetModel &p
 
   // The flare gets its own bandwidth, and it has to.
   //
-  // The frequency above is sized so that twenty flare heights of altitude error
-  // use the whole load factor allowance. That is right for the approach, where
+  // The frequency above is sized so that the whole approach's span of altitude
+  // error uses the load factor allowance. That is right for the approach, where
   // errors are kilometres and there are minutes to remove them. It is hopeless
   // for the flare, which is one flare height from start to finish and lasts
   // about four seconds: at that bandwidth the loop asked for six and a half
@@ -841,10 +838,19 @@ void TaemTerminal::reset(const VehicleState &state, const nav::NavSolution &navS
   stopped_ = false;
   speedbrakeIntegral_ = 0.0;
   verticalIntegral_ = 0.0;
-  holdingAttitude_ = false;
-  holdAoa_ = 0.0;
   radiusTrim_ = 0.0;
   lastBank_ = 0.0;
+
+  // The other three last-cycle latches, which returnCost reads and which reset()
+  // did not touch. Left alone, the first S-turn decision of an engagement was
+  // taken from an attitude and a speedbrake setting belonging to the PREVIOUS
+  // descent and from a desired heading of due north - desiredHeadingLast_ zero
+  // being a real bearing, not an absent one. Seeding it from the current heading
+  // makes the return cost zero on the first cycle, which is the truth: a vehicle
+  // has no way home to pay for until it has turned away from one.
+  lastAoa_ = 0.0;
+  lastBrake_ = 0.0;
+  desiredHeadingLast_ = state.heading;
   speedRecovery_ = false;
 
   // Fallback only. The side is a choice between four approaches made against
@@ -1875,6 +1881,15 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
       sinkHoldStarted_ = true;
       sinkHoldEntry_ = std::max(-speed * std::sin(state.fpa), kTouchdownSink);
       sinkHoldTop_ = std::max(heightAboveRunway, 1.0);
+
+      // And the height integral goes with it, because from here there is no
+      // height error for it to be the memory of. href becomes the vehicle's own
+      // height on the next line, so the integrator's input is identically zero
+      // for the rest of the descent and whatever it happens to be carrying
+      // becomes a constant vertical acceleration bias that nothing can remove -
+      // sitting on top of the ramp's own feed-forward, over the last thirty
+      // metres, where the touchdown point is decided.
+      verticalIntegral_ = 0.0;
     }
     const double f = std::clamp(heightAboveRunway / sinkHoldTop_, 0.0, 1.0);
     hdotRef = -(kTouchdownSink + f * (sinkHoldEntry_ - kTouchdownSink));
@@ -1964,7 +1979,7 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // The bandwidth is sized against the largest error worth answering at full
   // authority, and that error is not the same size in all three. In the terminal
   // area it is the height the whole approach spans, 2875 m for this geometry.
-  // In the flare it is the arc's own height. On the straight between them it is
+  // In the flare it is a TENTH of the flare entry height. On the straight it is
   // the height of the flare entry: an error larger than that cannot be brought
   // back onto the path before the flare begins, so there is nothing to be
   // gained by treating it as recoverable.
@@ -1982,10 +1997,19 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   const double wnUse = inFlare ? flareFrequency_
                      : onStraight ? finalFrequency_
                                   : verticalFrequency_;
-  // The error the flare loop saturates at is the arc's own height, for the same
-  // reason its frequency is the arc's own duration: the arc is the manoeuvre,
-  // and an error the size of the whole of it should already be asking for
-  // everything the vehicle has.
+  // The flare saturates at the error its own frequency was sized against, which
+  // is kFlareErrorFraction of the flare entry height and not the whole of it.
+  //
+  // verticalCommand exists to make one promise: a full-scale error asks for
+  // exactly the load allowance and no more. That holds only if the clamp and the
+  // frequency name the same error. This branch used to clamp at the whole of the
+  // flare entry, 800 m, while flareFrequency_ is built from a tenth of it, 80 m,
+  // so the proportional term could ask for TEN TIMES the allowance - the one
+  // thing the saturation exists to prevent.
+  //
+  // The claim that used to be here, that the flare frequency is the arc's own
+  // duration, is also not what configure() does: it derives the frequency from
+  // the allowance and the fraction, and says so where it does it.
   // The straight is sized on an EIGHTH of the flare entry height.
   //
   // Sized on the whole of it the loop runs at 0.136 rad/s and settles in about
@@ -2003,7 +2027,18 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // 0.27 rad/s is deliberately a factor of nineteen below that mode rather than
   // as fast as the arithmetic would allow, and it must be re-flown if the
   // approach speed or the geometry changes.
-  const double sizeUse = inFlare      ? std::max(geometry_.flareEntry, 1.0)
+  // The flare clamp is the error its frequency was sized against, and until now
+  // it was ten times that.
+  //
+  // verticalCommand saturates the position error at exactly the error the
+  // frequency was chosen for, so that a full-scale error asks for exactly the
+  // load allowance and no more. Every branch honours that except the flare:
+  // flareFrequency_ is built at :746 from kFlareErrorFraction * flareEntry, 80 m
+  // for this vehicle, while sizeUse here was the whole flareEntry, 800 m. The
+  // proportional term could therefore ask for ten times the allowance, which is
+  // the one thing the saturation exists to prevent.
+  const double sizeUse = inFlare
+                             ? std::max(kFlareErrorFraction * geometry_.flareEntry, 1.0)
                          : onStraight ? std::max(0.125 * geometry_.flareEntry, 1.0)
                                       : sizingAltitudeError_;
   // The reference's OWN vertical acceleration, fed forward.
@@ -2295,15 +2330,25 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   //
   // Bounded honestly the command can still be met at both ends, the saturation
   // test below means what it says, and the limiter names it when it binds.
-  if (vehicle_.maxLoadFactor > 1.0) {
-    const double allowance = (vehicle_.maxLoadFactor - 1.0) * g0;
-    const double zeroLift = -g0;
-    const double bounded = std::clamp(verticalAccel, zeroLift, allowance);
-    if (bounded != verticalAccel && bounded <= zeroLift + 1e-9) {
-      terminal_.limiter = "ZERO LIFT";
-    }
-    verticalAccel = bounded;
-  }
+  //
+  // Both ends stated once, and unconditionally, so that the test that gates the
+  // integrator below cannot drift away from the bound the command was clipped
+  // with. It did: the clamp went in asymmetric earlier today while the
+  // saturation test kept comparing a MAGNITUDE against the upward allowance
+  // alone, so downward saturation was never detected and the integral went on
+  // winding at the very stop the clamp was written to make honest. With
+  // max_load_factor 2.5 the upward bound is 14.72 and the downward one 9.81, so
+  // |verticalAccel| never reached 14.72 while pinned at the floor.
+  //
+  // Unconditional matters too. The clamp used to sit inside maxLoadFactor > 1.0
+  // while allowance_ floors at 0.2 g0, so a profile with a load factor of one or
+  // less got no clamp at all and, had the gate been keyed to a flag set here, no
+  // anti-windup either.
+  const double upwardBound = allowance_;
+  const double downwardBound = -g0;
+  const double boundedAccel = std::clamp(verticalAccel, downwardBound, upwardBound);
+  const bool onZeroLift = boundedAccel <= downwardBound + 1e-9;
+  verticalAccel = boundedAccel;
 
   // Integrate only while altitude is the quantity actually being regulated.
   //
@@ -2344,7 +2389,13 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // pinned at the load factor limit more integral buys nothing and has to be
   // unwound later. Below that limit the loop can still act, so the integral
   // should still be accumulating.
-  const bool saturated = std::fabs(verticalAccel) >= allowance_ - 1e-6;
+  //
+  // Against the same two numbers the command was clipped with, not against a
+  // magnitude. A magnitude test asserts the bound is symmetric, and it is not:
+  // upward the wing has (n-1) g of lift to spare, downward it can only stop
+  // lifting, which is exactly -g.
+  const bool saturated =
+      verticalAccel >= upwardBound - 1e-6 || verticalAccel <= downwardBound + 1e-6;
   const double gain = integralGain(wnUse);
   if (!saturated && gain > 0.0) {
     const double bounded = std::clamp(href - heightAboveRunway, -sizeUse, sizeUse);
@@ -2634,6 +2685,22 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     // which is the bound that keeps the recovery from becoming a bunt.
     diagnostics_.verticalAccelCommand = verticalAccel;
 
+  // Said last, because every branch above assigns the limiter unconditionally.
+  //
+  // Written where the bound is applied, this never reached anyone: the branches
+  // a few lines below overwrite terminal_.limiter on every path, so the vehicle
+  // could fly the zero-lift attitude with the panel reading GLIDE SLOPE and the
+  // recording agreeing with the panel. Flying on a stop while the instrument
+  // names a different constraint is the failure this project has spent the day
+  // removing from other columns.
+  //
+  // It wins over the others because it IS the binding one: past this stop the
+  // wing has nothing left to give and whatever the other limiters wanted is not
+  // available to them either.
+  if (onZeroLift) {
+    terminal_.limiter = "ZERO LIFT";
+  }
+
     // In the flare the attitude loop is told to treat three degrees as full
     // scale rather than fifteen, so it spends the authority the flare needs
     // within the seconds the flare lasts. Measured without it: commanded five
@@ -2779,7 +2846,6 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     // working to hold it: as the speed decays the angle must RISE to keep the
     // same lift. That is what a pilot does in the last seconds and it is the
     // opposite of holding still.
-    holdingAttitude_ = false;
 
     // Speedbrake: the energy surplus is the command. Dynamic pressure is a
     // limit, not a target.
@@ -2914,15 +2980,23 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // stop flying. Wings that are no longer carrying the weight do not want
   // aileron, and an elevator still trying to hold a flight path will either
   // lift the nose off the runway or press the gear into it. What is still worth
-  // having is the rudder, because the vehicle still has to be steered down the
-  // centreline, and the brakes, because it has to stop.
+  // having is the brakes, because the vehicle has to stop. The rudder is silent
+  // for now - see the ground branch in the adapter - and the rollout tracks the
+  // centreline without it.
   //
-  // Brakes at the documented speed and not before: the Orbiter User Manual,
-  // page 42, has the pilot engage them "once below 150 m/s". Above that the
-  // vehicle is still fast enough that its wings carry part of the weight, so
-  // the wheels carry less of it and braking there is mostly tyre wear. The
-  // speedbrake is out for the whole rollout for the same reason it is out on a
-  // real one: it works while the wheel brakes cannot.
+  // Brakes at the documented speed and not before, and from the RIGHT paragraph
+  // of the manual. This block used to cite "once below 150 m/s", which the
+  // Orbiter User Manual gives for a runway circuit that never left the
+  // atmosphere. For a vehicle returning from orbit the same manual says "Deploy
+  // airbrakes fully. Use wheel brakes at ground speed < 100 m/s", and the
+  // profile key wheel_brake_speed carries that hundred. The number below the
+  // wrong one was 150, and touchdown_speed is also 150, so full braking went on
+  // at the first sample of the rollout and the vehicle left the runway.
+  //
+  // Above the threshold the wings still carry part of the weight, so the wheels
+  // carry less of it and braking there is mostly tyre wear - and, as measured,
+  // a skid. The speedbrake is out for the whole rollout for the reason it is out
+  // on a real one: it works while the wheel brakes cannot.
   if (leg_ == Leg::Rollout || leg_ == Leg::Stopped) {
     command.rolling = true;
     command.speedbrake = 1.0;

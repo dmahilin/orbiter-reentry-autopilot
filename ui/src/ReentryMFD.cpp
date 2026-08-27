@@ -37,7 +37,21 @@ ReentryMFD::ReentryMFD(DWORD w, DWORD h, VESSEL *vessel) : MFD2(w, h, vessel) {
 }
 
 char *ReentryMFD::ButtonLabel(int bt) {
-  static char *label[3] = {const_cast<char *>("ENG"), const_cast<char *>("TGT"),
+  // The middle button is blank, not TGT.
+  //
+  // It was labelled TGT and listed in the menu as "Select target" with the
+  // shortcut T, while ConsumeButton handled only buttons 0 and 2 and
+  // ConsumeKeyBuffered only E and P. Pressing it did nothing whatever. There is
+  // nothing behind it to do: the landing site and the approach are chosen by
+  // ApproachSelector from the energy available and the wind at the runway, among
+  // four approaches rather than a list of sites, so there is no choice here for
+  // a pilot to make. An advertised control that does nothing is the same defect
+  // as a status line reporting the wrong state - the instrument lying about the
+  // machine - and this file spent today removing the other kind.
+  //
+  // The position is kept rather than the list shortened, so that PLN stays on
+  // the button it has always been on. ConsumeButton tests bt == 2 for it.
+  static char *label[3] = {const_cast<char *>("ENG"), nullptr,
                            const_cast<char *>("PLN")};
   return bt < 3 ? label[bt] : nullptr;
 }
@@ -45,7 +59,7 @@ char *ReentryMFD::ButtonLabel(int bt) {
 int ReentryMFD::ButtonMenu(const MFDBUTTONMENU **menu) const {
   static const MFDBUTTONMENU mnu[3] = {
       {"Engage/disengage", nullptr, 'E'},
-      {"Select target", nullptr, 'T'},
+      {nullptr, nullptr, 0},
       {"Plan view", "on/off", 'P'},
   };
   if (menu) *menu = mnu;

@@ -144,11 +144,27 @@ void applyCommandedAttitude(VesselContext &ctx) {
   const VECTOR3 upHorizon = _V(dot(command.attitudeUp, east), dot(command.attitudeUp, vertical),
                                dot(command.attitudeUp, north));
 
-  // Horizon to global, borrowed from the vessel itself rather than rebuilt: it
-  // already knows where its horizon is.
+  // Horizon to global, as the SDK actually spells it: two transforms, not one,
+  // and the first of them is the INVERSE of the one that was here.
+  //
+  // VesselAPI.h documents HorizonRot as taking a vector in local VESSEL
+  // coordinates and returning it in local horizon coordinates - "\param [in]
+  // rloc", "\param [out] rhorizon" - and names HorizonInvRot as the operation
+  // in the other direction. This code held horizon vectors and fed them to
+  // HorizonRot, then used the result as though it were global. So it applied
+  // the wrong transform and then mislabelled its output, and the attitude the
+  // vessel was placed at was neither the commanded one nor any fixed rotation
+  // of it: it varied with the vessel's own attitude at the moment of the snap.
+  //
+  // Composed properly: horizon to vessel with HorizonInvRot, vessel to global
+  // with GlobalRot, both taken from the header rather than from memory.
+  VECTOR3 noseLocal{0.0, 0.0, 0.0}, upLocal{0.0, 0.0, 0.0};
+  ctx.vessel->HorizonInvRot(noseHorizon, noseLocal);
+  ctx.vessel->HorizonInvRot(upHorizon, upLocal);
+
   VECTOR3 nose{0.0, 0.0, 0.0}, up{0.0, 0.0, 0.0};
-  ctx.vessel->HorizonRot(noseHorizon, nose);
-  ctx.vessel->HorizonRot(upHorizon, up);
+  ctx.vessel->GlobalRot(noseLocal, nose);
+  ctx.vessel->GlobalRot(upLocal, up);
 
   const double noseLength = std::sqrt(dotp(nose, nose));
   if (noseLength < 1e-9) return;

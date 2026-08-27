@@ -104,7 +104,15 @@ void FlightRecorder::start(const std::string &vesselName) {
   }
   lastSample_ = -1.0;
 
-  // The harness column order, then what only Orbiter can supply.
+  // Close to the harness column order, then what only Orbiter can supply.
+  //
+  // Not identical any more, and saying so matters because a reader who believes
+  // it is identical will compare the two files by position. elev and h_agl were
+  // inserted at columns five and six when it became clear that altitude is
+  // measured from the mean sphere while href is measured from the runway, and
+  // the harness has neither column: its 3-DOF model has no terrain, so its
+  // altitude IS its height above the runway and the distinction does not arise
+  // there. Compare the two by NAME.
   std::fprintf(file_,
                "t,lat_deg,lon_deg,altitude,elev,h_agl,speed,mach,fpa_deg,drag,bank_deg,"
                "aoa_deg,speedbrake,range_km,cross_km,az_err_deg,dynp,load_g,"
@@ -137,7 +145,7 @@ void FlightRecorder::start(const std::string &vesselName) {
                // is a numerical derivative of two rounded fields and it is worst
                // exactly where the samples are closest together. A recorded state
                // that cannot be turned back into a scenario cannot be replayed.
-               "heading_deg,wheelbrake,p_dem,p_avail,p_int,p_rate,p_share,v_int\n");
+               "heading_deg,wheelbrake,bank_err,aoa_err,r_dem,p_dem,p_avail,p_int,p_rate,p_share,v_int\n");
   oapiWriteLogV("DeorbMFD: flight recorder writing %s", path_.c_str());
 }
 
@@ -230,7 +238,7 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                "%.0f,%.0f,%.0f,%.2f,%.2f,%.2f,%d,%d,%.3f,"
                "%.0f,%.0f,%.0f,%.2f,"
                "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,"
-               "%.3f,%d,%d,%d,%d,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%.4f\n",
+               "%.3f,%d,%d,%d,%d,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%.4f\n",
                simt, state.lat * kRadToDeg, state.lon * kRadToDeg, state.altitude,
                // The datum, and the height that is actually regulated.
                //
@@ -274,6 +282,13 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                effectors.throttle, effectors.speedbrakeNotch, effectors.gearDown ? 1 : 0,
                effectors.rollSaturated ? 1 : 0, effectors.pitchSaturated ? 1 : 0,
                state.heading * kRadToDeg, effectors.wheelBrake,
+               // The roll loop's error and demand, and the pitch loop's error.
+               // All three were computed every step and published nowhere, and
+               // the absence of any roll or yaw telemetry is precisely what made
+               // a growing yaw oscillation on the runway undiagnosable today
+               // until the recorder itself was changed.
+               effectors.bankError * kRadToDeg, effectors.aoaError * kRadToDeg,
+               effectors.rollRateDemand,
                effectors.pitchDemand, effectors.pitchAvail,
                effectors.pitchIntegral, effectors.pitchRate, effectors.pitchAeroShare,
                autopilot.terminalStrategy()

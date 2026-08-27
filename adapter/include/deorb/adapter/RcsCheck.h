@@ -37,7 +37,6 @@ class RcsCheck {
   // the call in the step loop costs nothing on a normal flight.
   bool start(const std::string &vesselClass);
 
-  bool running() const { return file_ != nullptr && !done_; }
 
   // One step of the sequence. Returns true while it owns the vessel, which is
   // the caller's signal not to let the autopilot write to the same effectors.

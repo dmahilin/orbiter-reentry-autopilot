@@ -82,7 +82,6 @@ class Autopilot {
   // lines go to the log and to the display rather than being reconstructed
   // twice in two places that can disagree.
   const std::vector<std::string> &burnReport() const { return burnReport_; }
-  double burnAccumulated() const { return burnAccumulated_; }
 
   // Seconds until ignition, and the delta-v the burn still owes. Both are the
   // autopilot's own running numbers rather than something the display

@@ -16,12 +16,22 @@
 // can supply at the current dynamic pressure.
 //
 // There is no tuned gain in here, and that is deliberate rather than fortunate.
-// The outer loop asks for the rate that arrives at the target with the rate
-// already back to zero, which is kinematics: w = sqrt(2 a |error|), capped by
-// the vehicle's own roll rate limit. The inner loop asks for the torque that
-// removes the rate error in one step, which saturates against the torque the
-// vehicle actually has. Both come from the vehicle profile and the state, so
-// they follow another vehicle to another planet without being touched.
+// Everything follows from two measured quantities: the angular acceleration the
+// axis can produce, and the error at which the loop is declared full scale.
+//
+// The outer loop asks for a rate that is a straight line 0.5 wn e near the
+// target, crossing over to a stopping parabola sqrt(a |e|) far from it, so a
+// small error is answered smoothly and a large one is answered as fast as the
+// axis can still stop from. wn = sqrt(a / e_sat), bounded by the sample rate so
+// a loop taken faster than the step can carry does not oscillate at a period of
+// a few frames. The inner loop is rate feedback and an integral standing on the
+// ANGLE, confined to the linear band and bounded to half the axis authority.
+//
+// This paragraph has been wrong twice. It described a bare w = sqrt(2 a |error|)
+// capped by the vehicle's roll rate limit, and neither survives: the crossover
+// to a linear branch was added when the parabola chattered near zero, and
+// max_bank_rate_dps is a guidance-level limit on the commanded bank ANGLE that
+// this file has never read.
 //
 // The speedbrake and the landing gear are different in kind. The stock
 // DeltaGlider implements them in its own vessel class and the generic VESSEL
@@ -55,7 +65,6 @@ struct EffectorState {
   double pointingError = 0.0;  // total angle between thrust axis and demand [rad]
   double pitchAuthority = 0.0; // fraction of the pitch authority in use, 1 is saturated
   double rollRateDemand = 0.0; // [rad/s]
-  double pitchRateDemand = 0.0;
 
   // The pitch loop's own working, because three successive guesses at why it
   // oscillates were all wrong and none of them could be checked from outside.
@@ -107,7 +116,6 @@ class Effectors {
  private:
   // Torque available about one axis from the aerodynamic surfaces and from the
   // reaction jets, at this dynamic pressure. Both come from the profile.
-  double aeroRollTorque(const VehicleProfile &profile, double dynPressure) const;
 
   // Rate that arrives at the target with the rate back to zero, capped by the
   // vehicle's own limit. Pure kinematics, no gain.
@@ -120,12 +128,18 @@ class Effectors {
   // so near the target it asked for full deflection to correct hundredths of a
   // degree, alternating sign every step: the ailerons stood at full travel and
   // the jets fired continuously while the vehicle was already pointed.
-  static double axisDemand(double error, double rate, double accel);
 
-  // Running integral for one axis, so a steady aerodynamic moment does not
-  // leave a steady error. Held outside axisDemand because the burn runs in
-  // vacuum where there is no steady moment to reject, and an integrator driving
-  // reaction jets only earns a limit cycle.
+
+  // Running integral for one axis, so a steady moment does not leave a steady
+  // error. Held outside axisDemand because the caller owns it across steps.
+  //
+  // It used to say the integral was kept away from vacuum, on the argument that
+  // there is no steady aerodynamic moment there and an integrator driving jets
+  // earns only a limit cycle. That is no longer the design: the integral runs on
+  // every axis in every phase, because a retrograde hold turns with the orbit
+  // and a moving target leaves a constant lag exactly as an out-of-trim wing
+  // does. What keeps it from becoming a limit cycle is not being switched off,
+  // it is the band and the authority bound in axisDemand.
   struct AxisIntegral {
     double value = 0.0;  // [rad s]
   };
@@ -152,7 +166,14 @@ class Effectors {
 
   // One integrator per aerodynamic axis. Reset with the rest of the state when
   // the autopilot lets go of the vehicle.
-  // Rudder as applied on the ground, bounded and rate limited.
+  // Rudder as applied on the ground, which is currently always zero.
+  //
+  // It was bounded to a quarter of travel and rate limited, and the comment
+  // still said so after both were removed. Neither helped: the vehicle departed
+  // the runway identically with every control at zero, and the departure turned
+  // out to be the wheel brakes. Kept as a member because ground steering is
+  // still to be written as its own loop, sized for a vehicle on wheels rather
+  // than one in flight, and this is where its output will land.
   double groundRudder_ = 0.0;
 
   // The levels actually written to the vessel this step, kept so the recording
@@ -173,8 +194,6 @@ class Effectors {
   // Separate from the aerodynamic ones. The burn and the glide are different
   // problems with different authority, and carrying one's accumulated error
   // into the other at handover would be a bump nobody commanded.
-  AxisIntegral burnPitchIntegral_;
-  AxisIntegral burnYawIntegral_;
 
   EffectorState state_;
 
