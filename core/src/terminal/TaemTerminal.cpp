@@ -2255,9 +2255,38 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // The bound is the load allowance, the same one the arc is drawn at: level
   // flight costs one g of the vehicle's lift and what remains is what can be
   // spent on curving the path.
+  //
+  // The two ends of that bound are NOT the same number, and treating them as one
+  // put about five metres per second squared of command permanently out of
+  // reach.
+  //
+  // Upward the allowance is right: level flight spends one g of the wing's lift
+  // and what is left over, (n-1) g, is what curves the path up. Downward the
+  // only thing the vehicle can do is stop lifting, and with the lift at zero the
+  // vertical acceleration is exactly -g. Reaching -(n-1) g downward would take
+  // NEGATIVE lift of half a g, which aoaForVerticalAccel refuses in as many
+  // words - "Negative lift is never a terminal command" - and then silently
+  // truncates to zero.
+  //
+  // So with maxLoadFactor 2.5 the command was allowed to -14.73 while the
+  // vehicle could deliver -9.82, and the difference vanished with nothing said.
+  // The loop went on asking, the anti-windup below never saw a saturation
+  // because by its own test the command was inside the bound, and the MFD's
+  // limiter line stayed blank. Measured on the flight of 2026-08-27, where the
+  // reference stepped 329 m down at the flare: the command sat on -14.73 and the
+  // vehicle flew the zero-lift attitude, which is the failure the file already
+  // documents twice elsewhere.
+  //
+  // Bounded honestly the command can still be met at both ends, the saturation
+  // test below means what it says, and the limiter names it when it binds.
   if (vehicle_.maxLoadFactor > 1.0) {
     const double allowance = (vehicle_.maxLoadFactor - 1.0) * g0;
-    verticalAccel = std::clamp(verticalAccel, -allowance, allowance);
+    const double zeroLift = -g0;
+    const double bounded = std::clamp(verticalAccel, zeroLift, allowance);
+    if (bounded != verticalAccel && bounded <= zeroLift + 1e-9) {
+      terminal_.limiter = "ZERO LIFT";
+    }
+    verticalAccel = bounded;
   }
 
   // Integrate only while altitude is the quantity actually being regulated.
