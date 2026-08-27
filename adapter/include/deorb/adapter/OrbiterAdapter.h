@@ -31,8 +31,8 @@ bool readVehicleState(const VESSEL *vessel, const PlanetModel &planet, double si
 // Nearest surface base on the given planet, as a provisional landing target.
 // Reads Orbiter's own base list; nothing about the site is hardcoded. Runway
 // geometry needs the base configuration file and is a separate step.
-bool findNearestBase(OBJHANDLE hPlanet, double lat, double lon, Target &target,
-                     std::string &name);
+// findNearestBase removed 2026-08-27: no callers, and it stated a wrong
+// runway elevation that findLandingSite gets right.
 
 // The landing site, with its runway.
 //

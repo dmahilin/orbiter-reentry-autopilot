@@ -70,7 +70,7 @@ void FlightRecorder::start(const std::string &vesselName) {
 
   // The harness column order, then what only Orbiter can supply.
   std::fprintf(file_,
-               "t,lat_deg,lon_deg,altitude,speed,mach,fpa_deg,drag,bank_deg,"
+               "t,lat_deg,lon_deg,altitude,elev,h_agl,speed,mach,fpa_deg,drag,bank_deg,"
                "aoa_deg,speedbrake,range_km,cross_km,az_err_deg,dynp,load_g,"
                "d_ref,rng_err,hac_r,hac_trim,e_err,q_min,limiter,phase,leg,"
                "e_state,rng_margin,scale,req_scale,sturn_deg,"
@@ -187,7 +187,7 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
   }
 
   std::fprintf(file_,
-               "%.2f,%.6f,%.6f,%.1f,%.2f,%.3f,%.3f,%.4f,%.2f,%.2f,%.3f,%.2f,%.2f,"
+               "%.2f,%.6f,%.6f,%.1f,%.1f,%.1f,%.2f,%.3f,%.3f,%.4f,%.2f,%.2f,%.3f,%.2f,%.2f,"
                "%.2f,%.1f,%.3f,%.4f,%.0f,%.0f,%.0f,%.0f,%.0f,%s,%s,%s,"
                "%s,%.0f,%.3f,%.3f,%.2f,"
                "%.2f,%.2f,%.2f,%.2f,%.3f,%.3f,%.2f,%.2f,%.1f,%.2f,%.3f,"
@@ -196,6 +196,22 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,"
                "%.3f,%d,%d,%d,%d,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%.4f\n",
                simt, state.lat * kRadToDeg, state.lon * kRadToDeg, state.altitude,
+               // The datum, and the height that is actually regulated.
+               //
+               // altitude comes from VESSEL::GetAltitude(), which the SDK header
+               // documents as the distance to the centre of the reference body
+               // minus the reference body radius - the MEAN SPHERE, not the
+               // ground. href is a height above the RUNWAY. Subtracting one from
+               // the other, which is the obvious thing to do with two columns
+               // named like that, adds the field elevation to every error. It
+               // was done all day on 2026-08-27 and turned a mean tracking error
+               // of about -2 m into a reported +4 m, with the sign wrong.
+               //
+               // h_agl is what the guidance regulates, computed the same way it
+               // computes it, so h_agl - href is the error and nothing has to be
+               // remembered to read the file.
+               autopilot.target().elevation,
+               state.altitude - autopilot.target().elevation,
                state.groundSpeed, state.mach, state.fpa * kRadToDeg, state.dragAccel,
                // Measured, not commanded. These two columns are named for the
                // quantity, not for the command, and carried the command for

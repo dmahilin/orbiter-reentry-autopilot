@@ -393,46 +393,13 @@ bool findLandingSite(OBJHANDLE hPlanet, double lat, double lon, const std::strin
   return false;
 }
 
-bool findNearestBase(OBJHANDLE hPlanet, double lat, double lon, Target &target,
-                     std::string &name) {
-  target = Target{};
-  name.clear();
-  if (!hPlanet) return false;
-
-  const DWORD count = oapiGetBaseCount(hPlanet);
-  if (count == 0) return false;
-
-  const double radius = oapiGetSize(hPlanet);
-  double bestRange = -1.0;
-  OBJHANDLE best = nullptr;
-  double bestLat = 0.0, bestLon = 0.0;
-
-  for (DWORD i = 0; i < count; ++i) {
-    OBJHANDLE hBase = oapiGetBaseByIndex(hPlanet, static_cast<int>(i));
-    if (!hBase) continue;
-    double baseLon = 0.0, baseLat = 0.0;
-    oapiGetBaseEquPos(hBase, &baseLon, &baseLat);
-    const double range = nav::greatCircleRange(lat, lon, baseLat, baseLon, radius);
-    if (bestRange < 0.0 || range < bestRange) {
-      bestRange = range;
-      best = hBase;
-      bestLat = baseLat;
-      bestLon = baseLon;
-    }
-  }
-
-  if (!best) return false;
-
-  char buffer[128] = {0};
-  oapiGetObjectName(best, buffer, sizeof(buffer) - 1);
-  name = buffer;
-
-  target.lat = bestLat;
-  target.lon = bestLon;
-  target.elevation = 0.0;  // runway elevation needs the base configuration file
-  target.valid = true;
-  return true;
-}
+// findNearestBase was removed on 2026-08-27. It had no callers anywhere in the
+// project, and it hardcoded target.elevation = 0.0 with a comment saying the
+// runway elevation needed the base configuration file - which findLandingSite,
+// the function that is actually used, has been reading through
+// oapiSurfaceElevation all along. A dead fallback stating a wrong value for a
+// quantity the live code gets right is worse than no fallback: it was read as
+// evidence of a flight defect that does not exist.
 
 }  // namespace adapter
 }  // namespace deorb

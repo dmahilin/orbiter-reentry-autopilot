@@ -86,6 +86,10 @@ constexpr double kPrefinalDamping = 1.0;
 // required frequency is turned into a number.
 constexpr double kSettlingTimeConstants = 6.0;
 
+// How far before the threshold the lateral offset has to be gone. Set by the
+// project owner, 2026-08-27: the last two kilometres are flown wings level.
+constexpr double kLateralSettleMargin = 2000.0;  // [m]
+
 // The attitude error at which the flare asks for everything the pitch axis has.
 //
 // The attitude loop sizes itself against fifteen degrees, which is right for
@@ -541,14 +545,42 @@ bool TaemTerminal::configure(const VehicleProfile &profile, const PlanetModel &p
   geometry_.consumedRange = consumedRangeFrom(nominalInterface);
 
   // Lateral loop bandwidth on final, derived from the requirement that the
-  // offset be gone by the threshold. The final straight lasts finalDistance
-  // over the approach speed, a critically damped response settles in about six
-  // over the natural frequency, and equating the two fixes the frequency with
-  // nothing left to choose. For DeltaGlider: 12.1 km at 180 m/s is 67 s, so
-  // 0.089 rad/s, which asks 11.5 degrees of bank for 250 m of offset against a
-  // 31.5 degree limit.
+  // offset be gone BEFORE THE FLARE. A critically damped response settles in
+  // about six over the natural frequency, so equating that to the time the
+  // settling distance lasts at the approach speed fixes the frequency with
+  // nothing left to choose.
+  //
+  // It used to be sized on the whole straight, which met the letter of "gone by
+  // the threshold" and produced a vehicle still correcting at the moment of
+  // touchdown. Measured 2026-08-27: entering the straight 976 m off the
+  // centreline, the offset halved every 2.5 km and was 263 m at 6.3 km out,
+  // 88 m at 2.8 km, 51 m at 1.2 km, and still 28 m at touchdown. That is not a
+  // loop failing - six over 0.089 rad/s settles to two per cent of 976 m, which
+  // is 19.5 m, so it did what it was asked. The requirement was wrong.
+  //
+  // The requirement set by the project owner on 2026-08-27 is that the offset be
+  // gone two kilometres before the runway, so the last two kilometres, the
+  // threshold and the touchdown are flown with the wings level. The settling
+  // distance is therefore 12098 - 2000 = 10098 m, 56.1 s at 180 m/s, so
+  // 0.107 rad/s against the 0.089 it was.
+  //
+  // Two kilometres is a stated requirement and not a derived one, so it is a
+  // named constant rather than an expression. It is deliberately softer than
+  // ending the settle at the flare, which begins 4198 m out and would give
+  // 0.137 rad/s; that alternative is one number away if this proves late.
+  //
+  // The authority for it was already there and unused. The bank limit on final
+  // is 31.5 degrees and the old loop asked for six for most of the straight;
+  // the new one asks 25.5 degrees for 250 m of offset, which is inside the
+  // limit, and at 250 m the vehicle is six kilometres out and 1.5 km up, where
+  // that is an ordinary bank. At the entry both loops saturate - the recorded
+  // command was already on the 31.5 limit - and 31.5 degrees is 6.0 m/s2 of
+  // lateral acceleration, enough to close 976 m in 25 s, which is 4.5 km of
+  // straight. The old loop spent 11.5 km of it.
+  const double lateralSettlingDistance =
+      std::max(geometry_.finalDistance - kLateralSettleMargin, 1.0);
   const double finalTime = profile.approachSpeed > 0.0
-                               ? geometry_.finalDistance / profile.approachSpeed
+                               ? lateralSettlingDistance / profile.approachSpeed
                                : 0.0;
   lateralFrequency_ = finalTime > 1.0 ? kSettlingTimeConstants / finalTime : 0.1;
 
