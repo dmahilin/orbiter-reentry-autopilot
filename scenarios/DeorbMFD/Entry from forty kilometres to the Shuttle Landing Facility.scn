@@ -1,0 +1,76 @@
+BEGIN_HYPERDESC
+<h1>Entry from forty kilometres to the Shuttle Landing Facility</h1>
+<p>A DeltaGlider at forty kilometres, doing 1032 metres per second, Mach 3.3, on the
+transition phase with 177 kilometres still to run to the Shuttle Landing Facility. The
+autopilot is engaged from the first step.</p>
+<p>This is not a state invented on paper. It is the vehicle's own state, sample for
+sample, from the flight of 2026-08-27 that went from the ISS to the runway: latitude
+30.1141, longitude -81.2176, ground speed 1032.58 m/s, flight path angle -4.377
+degrees, heading 162.530, angle of attack 16.0, crossrange 0.7 km. The position and
+velocity were converted to the ecliptic frame a scenario carries by
+<code>tools/scenario_state.py</code>, which uses the transform Orbiter documents on
+oapiGetPlanetObliquityMatrix rather than one derived here.</p>
+<p>Forty kilometres is chosen because it is the first point from which every remaining
+thing under test is reachable in nine minutes rather than sixteen hours. It contains
+the end of the transition phase, the whole of TAEM, the alignment turn, the final
+straight, the flare, the touchdown and the rollout. What it deliberately leaves out is
+the orbital coast and the deorbit burn, which have already been flown and which cost an
+afternoon of time acceleration to reach every time they are flown again.</p>
+<p>What this scenario exists to measure, from the flight it was cut from:</p>
+<ul>
+<li>The reference height steps 329 metres downward at the flare entry, 4198 metres from
+the threshold, because the channel flies an energy reference until it captures the
+glide slope and the two curves only touch at one range. On that flight the vehicle
+passed that range 37 metres above the slope, missed the capture, and arrived at the
+flare 347 metres high. It then dived at 30 degrees and 89 metres per second to catch
+up.</li>
+<li>The attitude loop reaches a commanded attitude in vacuum at half the rate its
+authority allows.</li>
+</ul>
+<p>The mass is set to match the flight: 15281 kg at this point, against 15470 kg at
+engagement, with no propellant dumped because the entry mass was already under the
+17027 kg limit.</p>
+END_HYPERDESC
+
+BEGIN_ENVIRONMENT
+  System Sol
+  Date MJD 51982.6298291426
+END_ENVIRONMENT
+
+BEGIN_FOCUS
+  Ship GL-01
+END_FOCUS
+
+BEGIN_CAMERA
+  TARGET GL-01
+  MODE Cockpit
+  FOV 60.00
+END_CAMERA
+
+BEGIN_HUD
+  TYPE Surface
+END_HUD
+
+BEGIN_MFD Left
+  TYPE User
+  MODE Reentry AP
+END_MFD
+
+BEGIN_MFD Right
+  TYPE Surface
+END_MFD
+
+BEGIN_SHIPS
+GL-01:DeltaGlider
+  STATUS Orbiting Earth
+  RPOS 4088039.0 4441744.2 -2158671.1
+  RVEL 795.086 -910.793 -134.317
+  AROT -130.595 -42.305 136.170
+  RCSMODE 1
+  AFCMODE 7
+  PRPLEVEL 0:0.2853 1:1.00
+  NAVFREQ 0 0
+  XPDR 0
+  GEAR 0.0000 0.0000
+END
+END_SHIPS

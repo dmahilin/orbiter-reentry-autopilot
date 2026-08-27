@@ -101,7 +101,7 @@ void FlightRecorder::start(const std::string &vesselName) {
                // is a numerical derivative of two rounded fields and it is worst
                // exactly where the samples are closest together. A recorded state
                // that cannot be turned back into a scenario cannot be replayed.
-               "heading_deg,p_dem,p_avail,p_int,p_rate,p_share,v_int\n");
+               "heading_deg,wheelbrake,p_dem,p_avail,p_int,p_rate,p_share,v_int\n");
   oapiWriteLogV("DeorbMFD: flight recorder writing %s", path_.c_str());
 }
 
@@ -194,10 +194,17 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                "%.0f,%.0f,%.0f,%.2f,%.2f,%.2f,%d,%d,%.3f,"
                "%.0f,%.0f,%.0f,%.2f,"
                "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,"
-               "%.3f,%d,%d,%d,%d,%.3f,%.4f,%.4f,%.4f,%.4f,%.3f,%.4f\n",
+               "%.3f,%d,%d,%d,%d,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%.4f\n",
                simt, state.lat * kRadToDeg, state.lon * kRadToDeg, state.altitude,
                state.groundSpeed, state.mach, state.fpa * kRadToDeg, state.dragAccel,
-               command.bank * kRadToDeg, command.aoa * kRadToDeg, command.speedbrake,
+               // Measured, not commanded. These two columns are named for the
+               // quantity, not for the command, and carried the command for
+               // most of this project - which is how a rollout that ended with
+               // the vehicle on its back was reported as holding zero bank, and
+               // how a touchdown attitude was quoted all morning from a number
+               // the vehicle never had. The command is still recorded, under
+               // bank_cmd and aoa_cmd, where its name says so.
+               state.bank * kRadToDeg, v->GetAOA() * kRadToDeg, command.speedbrake,
                nav.rangeToGo / 1000.0, nav.crossrange / 1000.0, nav.azimuthError * kRadToDeg,
                state.dynPressure, load, dRef, rngErr, hacR, hacTrim, eErr, qMin, limiter,
                deorb::phaseName(autopilot.phase()), leg,
@@ -214,7 +221,8 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                effectors.rcsRoll, effectors.rcsPitch, effectors.rcsYaw,
                effectors.throttle, effectors.speedbrakeNotch, effectors.gearDown ? 1 : 0,
                effectors.rollSaturated ? 1 : 0, effectors.pitchSaturated ? 1 : 0,
-               state.heading * kRadToDeg, effectors.pitchDemand, effectors.pitchAvail,
+               state.heading * kRadToDeg, effectors.wheelBrake,
+               effectors.pitchDemand, effectors.pitchAvail,
                effectors.pitchIntegral, effectors.pitchRate, effectors.pitchAeroShare,
                autopilot.terminalStrategy()
                    ? autopilot.terminalStrategy()->diagnostics().verticalIntegral

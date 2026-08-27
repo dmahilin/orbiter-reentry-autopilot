@@ -65,9 +65,36 @@ constexpr double kSaturationError = 15.0 * kPi / 180.0;
 //
 // Sized against the error we are willing to saturate at instead, and large
 // errors are handled by the rate limit, which is what it is for.
-double naturalFrequency(double accel, double saturationError) {
+double scaleFor(double saturationError) {
+  return saturationError > 0.0 ? saturationError : kSaturationError;
+}
+
+// The bandwidth a 0.1 s step can carry, expressed as wn*dt.
+//
+// A continuous design says nothing about the rate it is sampled at, and this
+// loop derives its frequency from the authority available - so in thick air at
+// landing speed the authority is large, the frequency follows it up, and
+// nothing in the formula notices that the step is fixed. Past a point the
+// discrete loop stops behaving like the continuous one it was designed as and
+// starts oscillating at a period of a few steps.
+//
+// Measured on the rollout of 2026-08-27: the yaw error alternated sign and grew
+// 0.19, 0.68, 1.75, 4.11, 6.30, 7.81 degrees with a period near a second, which
+// is about 6.3 rad/s against a 0.1 s step - wn*dt near 0.63. The rudder reached
+// full travel at t+1.4 and from there the loop was a relay.
+//
+// 0.3 keeps about twenty samples in a natural period, which is the usual floor
+// for a sampled second order loop to still resemble its continuous design. It
+// is a sampling constraint, not a tuning gain: dt is known at runtime and the
+// bound falls out of it. CANDIDATE only in the sense that the exact number has
+// not been swept; the structure is not a guess.
+constexpr double kBandwidthTimesStep = 0.3;
+
+double naturalFrequency(double accel, double saturationError, double dt) {
   const double scale = saturationError > 0.0 ? saturationError : kSaturationError;
-  return accel > 0.0 ? std::sqrt(accel / scale) : 0.0;
+  double wn = accel > 0.0 ? std::sqrt(accel / scale) : 0.0;
+  if (dt > 0.0) wn = std::min(wn, kBandwidthTimesStep / dt);
+  return wn;
 }
 
 }  // namespace
@@ -77,7 +104,7 @@ double Effectors::axisDemand(double error, double rate, double accel) {
   // overshoot and a great deal to lose. On jets every overshoot is propellant
   // spent twice; on surfaces it is the chatter that shows up in the harness
   // cost function as control activity.
-  const double wn = naturalFrequency(accel, 0.0);
+  const double wn = naturalFrequency(accel, 0.0, 0.0);
   if (wn <= 0.0) return 0.0;
   return wn * wn * error - 2.0 * wn * rate;
 }
@@ -115,7 +142,7 @@ double Effectors::axisDemand(double error, double rate, double accel, double dt,
   // makes it catchable: a limit drawn at full authority can only be followed
   // exactly, and a controller stepping in discrete time never follows anything
   // exactly.
-  const double wn = naturalFrequency(accel, saturationError);
+  const double wn = naturalFrequency(accel, saturationError, dt);
   if (wn <= 0.0) return 0.0;
 
   const double stoppable = std::sqrt(2.0 * (0.5 * accel) * std::fabs(error));
@@ -191,20 +218,34 @@ double Effectors::axisDemand(double error, double rate, double accel, double dt,
   // Frozen at saturation and nowhere else: past the stops more integral buys
   // nothing and costs the overshoot it takes to unwind. Unwinding is allowed
   // even while saturated, which is why the sign test is there.
-  if (std::fabs(demand) < accel || (demand > 0.0) != (error > 0.0)) {
+  //
+  // And only inside the linear band, because an integral is for the residue a
+  // proportional term leaves, not for driving a manoeuvre.
+  //
+  // Standing on the angle it winds up through a large slew: a hundred and
+  // eighty degree reversal spends tens of seconds far from the target with the
+  // error at full size, and saturation does not stop it because the rate demand
+  // is capped by the stopping parabola, so the command sits BELOW the available
+  // acceleration for most of the turn. The integral arrives at the target
+  // carrying everything it collected on the way and drives the vehicle straight
+  // past it.
+  //
+  // Reported from the cockpit on 2026-08-27: worse at settling on a commanded
+  // attitude in vacuum than before this change, and the same in the atmosphere
+  // before the alignment turns - the two places where the commands are large.
+  //
+  // The band is the same saturation error the loop is sized against, so it
+  // needs no constant of its own: inside it the law is linear and an integral
+  // belongs; outside it the vehicle is slewing and the integral has no business
+  // there. Cleared rather than frozen, so a manoeuvre does not deliver a stale
+  // integral to the attitude it ends on.
+  if (std::fabs(error) > scaleFor(saturationError)) {
+    integral.value = 0.0;
+  } else if (std::fabs(demand) < accel || (demand > 0.0) != (error > 0.0)) {
     integral.value += error * dt;
   }
 
   return demand;
-}
-
-bool Effectors::withinDeadband(double error, double rate, double accel, double deadband) {
-  if (deadband <= 0.0) return false;
-  const double wn = naturalFrequency(accel, 0.0);
-  // The rate half of the deadband is the rate at which the loop would be asking
-  // for exactly the angular deadband's worth of correction, so the two halves
-  // are the same statement rather than two independent choices.
-  return std::fabs(error) <= deadband && std::fabs(rate) <= wn * deadband;
 }
 
 void Effectors::holdAttitude(VESSEL *vessel, const VehicleProfile &profile,
@@ -448,14 +489,61 @@ void Effectors::holdAttitude(VESSEL *vessel, const VehicleProfile &profile,
   // centreline and that is the one axis it can still be steered on. The jets go
   // silent: on the ground they are pushing against the runway.
   if (command.rolling || state.onGround) {
+    // Nothing steers on the ground until the departure is understood.
+    //
+    // This is an isolation step, and it is deliberate. Two attempts to tame the
+    // rudder have now flown and the recording of the second one is unambiguous:
+    // the branch fires from the first sample of the rollout, the aileron, the
+    // elevator and all three jet axes read exactly zero, and the rudder obeys
+    // its quarter-travel bound and its rate limit to the digit. The vehicle
+    // departed anyway, on the rudder alone.
+    //
+    // Measured 2026-08-27, touchdown at 139 m/s with 0.31 deg of bank:
+    //   t+0.4  yaw error +0.55 deg  ->  rudder -0.185
+    //   t+0.5  yaw error +0.67 deg  ->  rudder -0.250, on the bound
+    //   t+1.5  rudder pinned at -0.250, bank -0.99 and turning
+    //   t+2.0  bank +17, altitude 7.2 m and RISING - it flew off the runway
+    //   t+2.7  bank +40, altitude 8.9 m, nothing left to recover with
+    // Half a degree of heading error asked for a quarter of the rudder travel.
+    // That is the AIRBORNE yaw loop's gain, and at 130 m/s it yaws hard enough
+    // to roll a swept wing onto its side.
+    //
+    // The rate limit made it worse rather than better: a rate limited actuator
+    // inside a closed loop is lag, and lag is how a stable loop is turned into
+    // an oscillating one. The yaw error alternated and grew with the bound and
+    // the limit both in force.
+    //
+    // So the rudder is silenced and the vehicle is left to roll on its wheels
+    // and its brakes. If it tracks the centreline acceptably, steering can be
+    // added back afterwards as its own loop with its own measured gain, sized
+    // against a vehicle on wheels rather than one in flight. If it does not,
+    // the drift is now a measurement rather than a guess. Either way this is
+    // the one change in this build, so the next recording answers one question.
+    groundRudder_ = 0.0;
+
+    appliedAileron_ = 0.0;
+    appliedElevator_ = 0.0;
+    appliedRudder_ = groundRudder_;
+    appliedRcsPitch_ = 0.0;
+    appliedRcsYaw_ = 0.0;
+    appliedRcsRoll_ = 0.0;
+
     vessel->SetControlSurfaceLevel(AIRCTRL_AILERON, 0.0);
     vessel->SetControlSurfaceLevel(AIRCTRL_ELEVATOR, 0.0);
-    vessel->SetControlSurfaceLevel(AIRCTRL_RUDDER, rudder);
+    vessel->SetControlSurfaceLevel(AIRCTRL_RUDDER, 0.0);
     vessel->SetAttitudeRotLevel(0, 0.0);
     vessel->SetAttitudeRotLevel(1, 0.0);
     vessel->SetAttitudeRotLevel(2, 0.0);
     vessel->SetThrusterGroupLevel(THGROUP_MAIN, 0.0);
   } else {
+    groundRudder_ = rudder;
+    appliedAileron_ = aileron;
+    appliedElevator_ = elevator;
+    appliedRudder_ = rudder;
+    appliedRcsPitch_ = rcsPitch;
+    appliedRcsYaw_ = rcsYaw;
+    appliedRcsRoll_ = rcsRoll;
+
     vessel->SetControlSurfaceLevel(AIRCTRL_AILERON, aileron);
     vessel->SetControlSurfaceLevel(AIRCTRL_ELEVATOR, elevator);
     vessel->SetControlSurfaceLevel(AIRCTRL_RUDDER, rudder);
@@ -467,7 +555,8 @@ void Effectors::holdAttitude(VESSEL *vessel, const VehicleProfile &profile,
 
   // Wheel brakes. Documented as both together, and SetWheelbrakeLevel takes
   // which = 0 for exactly that.
-  vessel->SetWheelbrakeLevel(std::clamp(command.wheelBrake, 0.0, 1.0), 0, true);
+  appliedWheelBrake_ = std::clamp(command.wheelBrake, 0.0, 1.0);
+  vessel->SetWheelbrakeLevel(appliedWheelBrake_, 0, true);
 
   state_.bankError = errorRoll;
   state_.pitchDemand = inertiaPitch > 0.0 ? demandPitch / inertiaPitch : 0.0;
@@ -482,12 +571,23 @@ void Effectors::holdAttitude(VESSEL *vessel, const VehicleProfile &profile,
   state_.pointingError = angle;
   state_.rollRateDemand = demandRoll / inertiaRoll;
   state_.pitchRateDemand = demandPitch / inertiaPitch;
-  state_.aileron = aileron;
-  state_.elevator = elevator;
-  state_.rudder = rudder;
-  state_.rcsRoll = rcsRoll;
-  state_.rcsPitch = rcsPitch;
-  state_.rcsYaw = rcsYaw;
+  // What went to the vessel, not what was worked out on the way there.
+  //
+  // These fields are documented in the header as "level actually written" and
+  // were not. The ground branch above rewrites every one of them and none of
+  // that reached the recording, so three separate attempts to decide whether
+  // the branch was even firing had to be abandoned: the trace showed the rudder
+  // and the yaw jets at full travel on the runway, which is exactly what the
+  // branch exists to prevent, and it was not possible to tell from the file
+  // whether the branch had run and the trace was stale or the branch had not
+  // run at all.
+  state_.aileron = appliedAileron_;
+  state_.elevator = appliedElevator_;
+  state_.rudder = appliedRudder_;
+  state_.rcsRoll = appliedRcsRoll_;
+  state_.wheelBrake = appliedWheelBrake_;
+  state_.rcsPitch = appliedRcsPitch_;
+  state_.rcsYaw = appliedRcsYaw_;
   state_.throttle = command.throttle;
   // How much of the pitch axis is in use, for the guidance to see.
   //
@@ -612,6 +712,7 @@ void Effectors::release(VESSEL *vessel) {
   vessel->SetAttitudeRotLevel(1, 0.0);
   vessel->SetAttitudeRotLevel(2, 0.0);
   vessel->SetThrusterGroupLevel(THGROUP_MAIN, 0.0);
+  appliedWheelBrake_ = 0.0;
   vessel->SetWheelbrakeLevel(0.0, 0, true);
   // The integrators go with it. A steady moment held against on the way out is
   // not the same moment on the way back in, and starting the next engagement

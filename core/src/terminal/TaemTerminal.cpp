@@ -2658,7 +2658,31 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     command.rolling = true;
     command.speedbrake = 1.0;
     command.gearDown = true;
-    command.wheelBrake = state.groundSpeed <= vehicle_.touchdownSpeed ? 1.0 : 0.0;
+    // Wheel brakes OFF, 2026-08-27, as an isolation step.
+    //
+    // touchdown_speed is 150 m/s and the vehicle arrives at about 137, so the
+    // old line put FULL brakes on at the first sample of the rollout, in the
+    // same instant the wheels touched and before any weight had transferred to
+    // them.
+    //
+    // Measured that run, with every control surface and every jet already at
+    // zero: the vehicle lost 7.2 m/s in half a second, which is 1.5 g, and then
+    // built sideslip 0.4, 2.3, 4.0, 5.9 degrees, rolled to 36 degrees of bank
+    // and lifted off the runway again at t+1.8. Nothing was commanding it. A
+    // vehicle sliding on locked wheels has no cornering force from its tyres,
+    // so the smallest asymmetry diverges and there is nothing to arrest it.
+    //
+    // The Orbiter User Manual's "once below 150 m/s" is advice to a pilot who
+    // has already settled the vehicle on its undercarriage. It is not a
+    // statement that full braking is safe in the instant of touchdown, and the
+    // profile key was read as though it were.
+    //
+    // Off entirely for this run, deliberately. The vehicle will run long, and
+    // that is accepted: the question this build answers is whether the
+    // departure stops. If it does, the brakes come back on a schedule chosen
+    // from what is then measurable - weight on wheels, or a settling time, or a
+    // lower speed. If it does not, the speedbrake is next.
+    command.wheelBrake = 0.0;
   }
 
   // Kept for the airspeed floor next cycle. One guidance cycle of lag against a

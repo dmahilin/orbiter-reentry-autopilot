@@ -78,6 +78,10 @@ struct EffectorState {
   double rcsRoll = 0.0;   // -1..+1
   double rcsPitch = 0.0;
   double rcsYaw = 0.0;
+  // The wheel brake as written to the vessel. It was the one effector commanded
+  // outside the ground branch and the one with no column in the recording, so
+  // three rollout analyses had to reason about it from the deceleration.
+  double wheelBrake = 0.0;
   double throttle = 0.0;
 
   int speedbrakeNotch = 0;  // 0, 1 or 2 on a three position brake
@@ -135,7 +139,10 @@ class Effectors {
   // Whether an axis is close enough to leave alone. Applied only where the
   // correction would come from thrusters, since a control surface costs
   // nothing to hold and a jet costs propellant every time it fires.
-  static bool withinDeadband(double error, double rate, double accel, double deadband);
+  // withinDeadband was removed on 2026-08-27. It had no callers anywhere in the
+  // project, and it carried a second statement of the loop bandwidth that the
+  // sampling bound would have left disagreeing with the one the loop runs at.
+  // Dead code that describes a live quantity is how flareAltitude cost a day.
 
   // Points the vehicle's thrust axis along a direction given in the planet
   // fixed frame, on the reaction jets alone. Used for the deorbit burn, where
@@ -145,6 +152,20 @@ class Effectors {
 
   // One integrator per aerodynamic axis. Reset with the rest of the state when
   // the autopilot lets go of the vehicle.
+  // Rudder as applied on the ground, bounded and rate limited.
+  double groundRudder_ = 0.0;
+
+  // The levels actually written to the vessel this step, kept so the recording
+  // states what was commanded to the hardware rather than what was computed on
+  // the way to deciding it.
+  double appliedAileron_ = 0.0;
+  double appliedElevator_ = 0.0;
+  double appliedRudder_ = 0.0;
+  double appliedRcsPitch_ = 0.0;
+  double appliedRcsYaw_ = 0.0;
+  double appliedRcsRoll_ = 0.0;
+  double appliedWheelBrake_ = 0.0;
+
   AxisIntegral rollIntegral_;
   AxisIntegral pitchIntegral_;
   AxisIntegral yawIntegral_;
