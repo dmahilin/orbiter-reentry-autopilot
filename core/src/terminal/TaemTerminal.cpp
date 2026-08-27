@@ -1578,9 +1578,59 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // this vehicle glides clean, so it is reached by descending onto it and cannot
   // be reached by climbing to it. A vehicle arriving below it is short, and
   // short is flown at best glide until the slope comes down to meet it.
-  if (!captured_ && onFinalApproach &&
-      (heightAboveRunway <= referenceAltitude(referenceRange) ||
-       predicted <= geometry_.flareStart)) {
+  // The glide slope is captured when the straight begins, not where the two
+  // curves happen to touch.
+  //
+  // The old rule waited for the vehicle to descend onto the slope, with an
+  // unconditional fallback at flareStart for anyone who had not. Both halves
+  // were wrong, and for the same underlying reason: the energy reference and
+  // the glide slope are not two descriptions of one path. They touch at exactly
+  // ONE range and diverge everywhere else, and that range is not a design
+  // choice - it is wherever referenceDynPressure was defined, because only at
+  // that height does holding that pressure mean flying at the approach speed
+  // the energy budget was written with. Computed for this geometry: they cross
+  // at 10247 m, at 3002 m of height, which is approachHeight to the metre.
+  //
+  //   range m     glide slope   energy ref   difference
+  //     12098          3675.4       3561.9       -113.5
+  //     10247          3002.0       3002.0          0.0
+  //      6720          1717.9       1917.4       +199.4
+  //      4198           800.0       1129.1       +329.1
+  //         0             0.0        433.9       +433.9
+  //
+  // So the descent test is a razor: it fires only if the vehicle passes 10247 m
+  // within a few tens of metres of the slope. Measured on the flight from the
+  // ISS, the vehicle was 37 m above it there and missed, after which the energy
+  // reference climbs away and the crossing can never happen. The fallback then
+  // fired at 4198 m and stepped href down 329 m in one cycle, four kilometres
+  // from the threshold. The vertical command saturated at the negative load
+  // factor limit, the lift truncated to zero, and the vehicle was handed the
+  // zero-lift attitude on short final. It touched down 318 m SHORT at 159 m/s
+  // with 7.3 m/s of sink and bounced. That happened twice today.
+  //
+  // The fallback cannot simply be deleted either. The energy reference never
+  // reaches the ground: it asymptotes 434 m above the runway, because the split
+  // spends 1218 m of a 1667 m energy budget on velocity head. Something has to
+  // force the switch.
+  //
+  // What was actually wrong is WHERE the energy reference is used. It exists
+  // because extending the glide slope back through the whole terminal area asks
+  // for 44.7 km with 125 km still to run. That argument is sound out there and
+  // has no force on the straight: at the far end of the straight the slope asks
+  // for 3675 m, which is an ordinary height for an ordinary approach. The
+  // energy reference belongs to the terminal area BEFORE the straight.
+  //
+  // So the switch happens where the straight starts. The reference moves 113 m
+  // and it moves UP, which is the safe direction - the vehicle is then below its
+  // reference and is asked to shallow out, not to dive - and the loop has the
+  // whole twelve kilometres of the straight to fly it out, instead of 329 m
+  // downward with four kilometres left.
+  //
+  // The range bound is not belt and braces. reset() can put leg_ straight into
+  // Prefinal at any range at all, so onFinalApproach alone would capture the
+  // slope for a vehicle tens of kilometres out - which is precisely the failure
+  // the paragraph above says the energy reference exists to prevent.
+  if (!captured_ && onFinalApproach && predicted <= geometry_.finalDistance) {
     captured_ = true;
   }
 
