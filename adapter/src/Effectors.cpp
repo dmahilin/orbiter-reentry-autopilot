@@ -245,6 +245,36 @@ double Effectors::axisDemand(double error, double rate, double accel, double dt,
     integral.value += error * dt;
   }
 
+  // And bounded, because the band alone does not bound it.
+  //
+  // The band stops the integral collecting through a slew. It says nothing
+  // about how large it may grow once inside, and the only other ceiling is the
+  // freeze test, which lets the integral run up until the integral TERM alone
+  // very nearly saturates the axis by itself. Measured in vacuum on the flight
+  // of 2026-08-27: 78 per cent of the full authority of the axis, held by the
+  // integral, with the proportional and rate terms left the remaining fifth to
+  // work in. Simulating the implemented law on a 140 degree step, removing only
+  // this term takes the overshoot from 7.25 degrees to exactly zero and leaves
+  // the peak rate unchanged - so the settling overshoot is the integral, all of
+  // it, and not the rate profile.
+  //
+  // An integral on an attitude loop is there to cancel a steady moment - out of
+  // trim air, a mass offset, a target that moves at a constant rate. It is not
+  // there to fly the vehicle, and it must not be able to take the authority the
+  // rest of the loop needs to respond with.
+  //
+  // Half is a decision, not a derivation, and is written as one. There is no
+  // measurement of this vehicle's largest steady moment to size it against; when
+  // there is, this becomes that number. What is not a decision is that some
+  // bound has to exist: with none, the term that exists to remove a residue can
+  // end up holding four fifths of the control.
+  constexpr double kIntegralAuthorityShare = 0.5;
+  const double wn3 = wn * wn * wn;
+  if (wn3 > 1e-12) {
+    const double limit = kIntegralAuthorityShare * accel / wn3;
+    integral.value = std::clamp(integral.value, -limit, limit);
+  }
+
   return demand;
 }
 

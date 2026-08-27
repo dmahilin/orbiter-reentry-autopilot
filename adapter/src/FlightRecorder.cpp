@@ -3,6 +3,8 @@
 #include <windows.h>
 
 #include <cmath>
+#include <string>
+#include <cstdio>
 
 #include "Orbitersdk.h"
 #include "deorb/adapter/Install.h"
@@ -58,9 +60,43 @@ constexpr double kSampleInterval = 0.1;  // [s]
 
 FlightRecorder::~FlightRecorder() { stop(); }
 
+namespace {
+
+// How many previous flights survive. Ten is arbitrary the way a wardrobe size
+// is arbitrary: large enough that a day of testing fits, small enough that the
+// Orbiter directory does not fill up unnoticed.
+constexpr int kFlightsKept = 9;
+
+std::string indexedPath(const std::string &stem, int index) {
+  return stem + "." + std::to_string(index) + ".csv";
+}
+
+}  // namespace
+
 void FlightRecorder::start(const std::string &vesselName) {
   stop();
-  path_ = orbiterRoot() + "\\deorb_flight_" + vesselName + ".csv";
+  const std::string stem = orbiterRoot() + "\\deorb_flight_" + vesselName;
+  path_ = stem + ".csv";
+
+  // Rotate the previous flights instead of destroying them.
+  //
+  // This opened the same filename with "w" on every engagement, so starting a
+  // flight deleted the one before it. That is not a tidiness question. Twice on
+  // 2026-08-27 a recording was overwritten WHILE it was being analysed - once by
+  // a code audit reading a file that a new session had just truncated underneath
+  // it, once by the next test run - and both times the analysis and the
+  // conclusions drawn from it had to be thrown away. A recording that vanishes
+  // when the next experiment starts cannot support a comparison between two
+  // experiments, which is the only kind of statement this project makes.
+  //
+  // The current flight keeps the plain name, so every tool and every habit that
+  // points at it still works. The previous ones shift down by one.
+  std::remove(indexedPath(stem, kFlightsKept).c_str());
+  for (int i = kFlightsKept - 1; i >= 1; --i) {
+    std::rename(indexedPath(stem, i).c_str(), indexedPath(stem, i + 1).c_str());
+  }
+  std::rename(path_.c_str(), indexedPath(stem, 1).c_str());
+
   file_ = std::fopen(path_.c_str(), "w");
   if (!file_) {
     oapiWriteLogV("DeorbMFD: flight recorder could not open %s", path_.c_str());

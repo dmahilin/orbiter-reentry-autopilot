@@ -1031,6 +1031,22 @@ double TaemTerminal::predictedRange(const RunwayFrame &frame, const VehicleState
   // which inflates the predicted range by tens of kilometres and quietly
   // corrupts every reference downstream of it.
   double sweep = hacSide_ > 0 ? rolloutRadial - vehicleRadial : vehicleRadial - rolloutRadial;
+  // Wrapped into one revolution, which is correct for this geometry and is a
+  // silent wrong answer rather than an error if it ever stops being.
+  //
+  // Nothing here can express a turn of more than 360 degrees. A vehicle needing
+  // 450 would be told 90, and the range around the spiral would come out short
+  // by a whole circumference - about 38 km at this radius - with every reference
+  // downstream quietly built on it.
+  //
+  // Measured 2026-08-27, so the margin is known rather than assumed: the
+  // alignment turn sweeps 176 degrees and spends 6.89 km of altitude, which is
+  // 14.1 km per full revolution at this radius and bank. The turn is entered at
+  // about 10.9 km. One whole revolution therefore does not fit, let alone two,
+  // and the energy a second one would absorb has to be spent upstream where the
+  // drag profile and the S-turn have the time and the corridor for it. The
+  // in-flight knob for an energy error here is the spiral radius trim, which is
+  // the mechanism TM-104744 uses and which this file already implements.
   sweep = nav::wrapTwoPi(sweep);
   turnAngle = sweep;
   turnRadius = spiralRadius(sweep);
@@ -2527,11 +2543,45 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
                        : sustainableLift < weightNow;
   terminal_.speedRecovery = speedRecovery_;
 
+  // Stated before the branches, so the recording cannot go stale in two of them.
+  //
+  // These three assignments used to sit inside the third arm - the normal
+  // vertical case - and nothing wrote them in the other two. On the rollout and
+  // during a speed recovery the columns therefore carried whatever the last
+  // normal cycle had left, and read as live numbers. That is how href came out
+  // as 1.6 m with the vehicle stopped on the runway, which was then taken as
+  // evidence for a runway-elevation defect that does not exist.
+  //
+  // href and hdotRef are the vertical reference for this cycle whichever branch
+  // runs, so they are simply true here. The commanded vertical acceleration is
+  // not: the rollout does not command one and the speed recovery flies for
+  // airspeed instead, so it starts at zero and the normal branch overwrites it
+  // with what it actually asked for.
+  diagnostics_.referenceAltitude = href;
+  diagnostics_.referenceAltitudeRate = hdotRef;
+  diagnostics_.verticalAccelCommand = 0.0;
+
   if (leg_ == Leg::Rollout || leg_ == Leg::Stopped) {
     command.aoa = 0.0;
     command.speedbrake = 1.0;
     command.gearDown = true;
     speedbrakeIntegral_ = 0.0;
+
+    // On the ground there is no vertical reference, so nothing is published as
+    // one.
+    //
+    // href here would be referenceAltitude(referenceRange), and referenceRange
+    // falls back to predicted once the leg is no longer Prefinal or Flare.
+    // predicted is an UNSIGNED range, so it starts growing again the moment the
+    // vehicle passes the threshold, and takes the reference height up with it -
+    // the same failure this file documents against the glide slope floor. The
+    // old code hid it by leaving these three assignments inside the normal
+    // branch, where the rollout never reached them and the columns simply froze;
+    // publishing them honestly made it visible at once. Measured on the flight
+    // of 2026-08-27: with the vehicle stopped 2162 m down the runway at 1.5 m,
+    // the reference read 234.7 m and rising.
+    diagnostics_.referenceAltitude = 0.0;
+    diagnostics_.referenceAltitudeRate = 0.0;
   } else if (speedRecovery_) {
     // Fly for airspeed and nothing else. Wings level, because bank is what put
     // the floor up; speedbrake in, because there is no energy to spend; and the
@@ -2582,9 +2632,7 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     // held the attitude at best glide, and the vehicle ballooned from 1.4 km at
     // 173 m/s to 2.0 km at 79 m/s. The lift stays non-negative either way,
     // which is the bound that keeps the recovery from becoming a bunt.
-    diagnostics_.referenceAltitude = href;
-  diagnostics_.referenceAltitudeRate = hdotRef;
-  diagnostics_.verticalAccelCommand = verticalAccel;
+    diagnostics_.verticalAccelCommand = verticalAccel;
 
     // In the flare the attitude loop is told to treat three degrees as full
     // scale rather than fifteen, so it spends the authority the flare needs

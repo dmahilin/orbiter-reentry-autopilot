@@ -134,7 +134,12 @@ def main():
               % (num(end, "veh_x"), 100.0 * num(end, "veh_x") / RUNWAY_LENGTH,
                  num(end, "veh_y")))
 
-    low = [r for r in rows if 0.0 < height(r) <= 1000.0 and num(r, "href") > 0.0]
+    # Airborne samples only. The requirement is about the approach; on the
+    # rollout there is no vertical reference to be right or wrong about, and
+    # counting those samples put 520 failures into a flight that flew the slope
+    # to within five metres.
+    low = [r for r in rows[:td]
+           if 0.0 < height(r) <= 1000.0 and num(r, "href") > 0.0]
     if low:
         e = [height(r) - num(r, "href") for r in low]
         over = sum(1 for x in e if abs(x) > ERROR_LIMIT)
