@@ -1,6 +1,5 @@
 #include "deorb/core/GuidanceParams.h"
 
-#include <algorithm>
 #include <cmath>
 
 namespace deorb {

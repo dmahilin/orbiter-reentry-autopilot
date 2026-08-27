@@ -24,7 +24,6 @@
 #ifndef DEORB_CORE_TERMINAL_APPROACHSELECTOR_H
 #define DEORB_CORE_TERMINAL_APPROACHSELECTOR_H
 
-#include <string>
 #include <vector>
 
 #include "deorb/core/Types.h"

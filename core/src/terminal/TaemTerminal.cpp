@@ -3,7 +3,6 @@
 #include "deorb/core/terminal/ApproachSelector.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <ios>
 #include <sstream>
@@ -538,6 +537,22 @@ bool TaemTerminal::configure(const VehicleProfile &profile, const PlanetModel &p
         std::fabs(denom) > 1e-6
             ? (geometry_.flareEntry - geometry_.touchdownAim * t2 - entryRange * mean) / denom
             : crossRange;
+
+    // The solve assumes the shallow line as written; referenceHeight evaluates it
+    // through a floor at zero. Whenever flareEnd comes back short of the shallow
+    // line's own aim point the floor engages, the equation this solve enforced
+    // no longer describes the curve that will be flown, and the arc joins a flat
+    // stretch of ground instead of a descending line. That is a geometry the
+    // vehicle cannot fly, so it is refused here rather than discovered in the
+    // air. The other end is refused too: a flare that begins after the range it
+    // was entered at is not an arc.
+    if (geometry_.flareEnd + geometry_.touchdownAim <= 0.0 ||
+        geometry_.flareEnd >= entryRange) {
+      error =
+          "flare geometry does not close: check flare_entry_height, the two glide "
+          "slopes and the two aim points";
+      return false;
+    }
 
     const double v = std::max(profile.approachSpeed, 1.0);
     geometry_.flarePeakLoad = 1.0 + v * v / (g0 * std::max(geometry_.flareRadius, 1.0));
@@ -2902,8 +2917,25 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     // pressure the vehicle no longer has.
     speedbrakeIntegral_ =
         std::clamp(speedbrakeIntegral_ + kSpeedbrakeIntegral * surplus * dt, -1.0, 1.0);
-    command.speedbrake = std::clamp(kSpeedbrakeProportional * surplus + speedbrakeIntegral_,
-                                    0.0, 1.0);
+
+    // Back-calculated off the actuator's own stops, which is the anti-windup
+    // this loop never had.
+    //
+    // The integral was advanced unconditionally and the result clamped to [0,1]
+    // with nothing told to the integrator, so once the brake was already fully
+    // out the integral kept climbing toward its own limit of one and then had to
+    // be unwound in real time before the surface could begin to move. The
+    // recovery elsewhere only fires on a hard energy ceiling of zero; for any
+    // binding ceiling in between, or for a vehicle slow and HIGH, nothing
+    // unwound it.
+    //
+    // Subtracting exactly what the clamp removed leaves the integral holding
+    // only what the actuator can actually deliver, so it starts coming back the
+    // instant the demand does. No constant appears: the correction is the
+    // difference between what was asked for and what was sent.
+    const double raw = kSpeedbrakeProportional * surplus + speedbrakeIntegral_;
+    command.speedbrake = std::clamp(raw, 0.0, 1.0);
+    speedbrakeIntegral_ += command.speedbrake - raw;
 
     // Overspeed is the one case where dynamic pressure may open the brake on
     // its own: past the structural limit the energy question stops mattering.

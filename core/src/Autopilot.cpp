@@ -297,10 +297,14 @@ bool Autopilot::engage(const VehicleState &state) {
   // terminal strategy.
   //
   // update() resets it in one place only, inside the branch guarded by the phase
-  // being an ENTRY phase. Asked what phase it is in below the terminal velocity,
-  // the entry guidance answers Taem - so that guard is false from the first
-  // cycle, the handover never fires, and the terminal strategy runs having never
-  // been told where the vehicle is. Its leg stays whatever it was constructed
+  // being an ENTRY phase, and that guard is useless here for the reason the
+  // block below this one gives: freshly reset, the entry guidance answers
+  // Preentry whatever the vehicle is doing, because it has not yet seen any
+  // drag. So the guard is always TRUE at engagement and the handover test inside
+  // it is what never fires. (This paragraph used to say the guidance answers
+  // Taem and the guard is false - the opposite of the block twenty lines down,
+  // and the wrong one of the two.) Either way the terminal strategy runs having
+  // never been told where the vehicle is. Its leg stays whatever it was constructed
   // with, which is the acquisition leg, and the acquisition leg promptly decides
   // to fly a circle.
   //
@@ -597,10 +601,20 @@ Command Autopilot::update(const VehicleState &state, double dt) {
     }
   }
 
-  // Re-scored every cycle until the turn starts. The energy the choice is made
-  // against is falling the whole time, so an approach that was the best one at
-  // the interface may not be the best one two minutes later, and up to the turn
-  // changing it costs nothing.
+  // Chosen once, and this block no longer changes it.
+  //
+  // It used to say the approach is re-scored every cycle until the turn starts,
+  // on the argument that the energy behind the choice keeps falling. That
+  // argument was overruled inside selectApproach itself, which now returns
+  // immediately once approachLocked_ is set - and its own comment gives the
+  // reason: every approach costs energy to abandon, so a later re-evaluation
+  // compares a path already half flown against one that has not been paid for.
+  //
+  // So the call here is a no-op after the first selection and only the nav solve
+  // still does anything, which it would do anyway. Kept rather than deleted
+  // because approachCommitted() is the hook a deliberate re-selection would use
+  // if the lock is ever revisited, and because a reader who finds selectApproach
+  // called here should find out here that it will decline.
   if (!terminal_->approachCommitted()) {
     selectApproach(state);
     nav_ = nav::solve(state, target_, planet_);

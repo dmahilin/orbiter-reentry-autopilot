@@ -14,12 +14,23 @@ enum class Phase {
   Preentry,            // attitude only, open loop, until drag builds up
   TemperatureControl,  // drag reference quadratic in velocity
   EquilibriumGlide,    // constant flight path angle
+  // NOT IMPLEMENTED. Nothing assigns this. It is in the Shuttle phase sequence
+  // this design follows, between equilibrium glide and transition, and it is
+  // kept because the sequence is the specification: deleting the name would
+  // quietly turn an unfinished phase into a phase nobody ever intended. The
+  // drag profile currently runs equilibrium glide straight into transition.
   ConstantDrag,        // constant drag acceleration
   Transition,          // drag linear in energy, down to the TAEM interface
   Taem,                // energy, dynamic pressure and ground track
   Approach,            // glide slope, then airspeed, then sink rate
   Rollout,             // centreline and deceleration
   Complete,            // wheel stop
+  // NOT IMPLEMENTED, and this one is a gap rather than a simplification.
+  // Autopilot::update tests for it and would release the controls, but nothing
+  // ever sets it, so the guidance has no way to give up. A vehicle outside any
+  // corridor it can fly goes on being flown at the corridor instead of being
+  // handed back. Naming what is missing is worth more than the name costing
+  // nothing.
   Aborted,             // guidance gave up; controls released to the pilot
 
   // Ahead of the entry, and appended rather than placed first so that the

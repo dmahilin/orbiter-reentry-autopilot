@@ -26,7 +26,6 @@
 #include <fstream>
 #include <limits>
 #include <string>
-#include <vector>
 
 #include "deorb/core/Autopilot.h"
 #include "deorb/core/guidance/DragProfileGuidance.h"

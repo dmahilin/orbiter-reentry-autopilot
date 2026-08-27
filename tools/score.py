@@ -114,6 +114,23 @@ def main():
                  num(rows[-1], "veh_x"), num(rows[-1], "veh_y")))
         return 1
 
+    # The flight ends at wheel stop, not at the end of the file.
+    #
+    # The recorder keeps writing for as long as the module is loaded, so anything
+    # the pilot does afterwards lands in the same file. On 2026-08-27 a vehicle
+    # that had rolled to a clean stop at +2289 m in 21 s was flown off again by
+    # hand and climbed to 8502 m, and this script counted that take-off as part
+    # of the rollout: 20.9 degrees of bank and 146.8 of sideslip reported against
+    # a rollout whose real figures were hundredths of a degree. Scoring stops
+    # where the vehicle does.
+    stop = len(rows)
+    for i in range(td, len(rows)):
+        if num(rows[i], "speed") < 1.0 and all(
+                num(rows[j], "speed") < 1.0 for j in range(i, min(i + 20, len(rows)))):
+            stop = min(i + 20, len(rows))
+            break
+    rows = rows[:stop]
+
     t, prev, end = rows[td], rows[td - 1], rows[-1]
     print("\ntouchdown")
     print("  %+.0f m past the threshold   (aim point %+.0f, so %s by %.0f m)"
