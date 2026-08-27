@@ -95,7 +95,8 @@ struct DerivedGeometry {
 
   double finalDistance = 0.0;    // threshold to alignment tangency [m]
   double approachSpeed = 0.0;    // [m/s]
-  double touchdownSpeed = 0.0;   // [m/s]
+  double touchdownSpeed = 0.0;
+  double wheelBrakeSpeed = 0.0;   // [m/s]
   double bestGlideAoa = 0.0;     // attitude of best lift-to-drag [rad]
   double bestLiftToDrag = 0.0;
   double referenceDynPressure = 0.0;  // held on the outer slope [Pa]

@@ -90,6 +90,11 @@ constexpr double kSettlingTimeConstants = 6.0;
 // project owner, 2026-08-27: the last two kilometres are flown wings level.
 constexpr double kLateralSettleMargin = 2000.0;  // [m]
 
+// Added to the rollout geometry to make the final straight long enough to
+// settle on rather than merely long enough to roll out on. Asked for by the
+// project owner, 2026-08-27.
+constexpr double kFinalStraightMargin = 2000.0;  // [m]
+
 // The attitude error at which the flare asks for everything the pitch axis has.
 //
 // The attitude loop sizes itself against fifteen degrees, which is right for
@@ -261,6 +266,7 @@ bool TaemTerminal::configure(const VehicleProfile &profile, const PlanetModel &p
   geometry_ = DerivedGeometry{};
   geometry_.approachSpeed = profile.approachSpeed;
   geometry_.touchdownSpeed = profile.touchdownSpeed;
+  geometry_.wheelBrakeSpeed = profile.wheelBrakeSpeed;
 
   // Approach attitude: the one that glides best, searched for in the table.
   const double approachMach = profile.approachSpeed / sound;
@@ -395,7 +401,27 @@ bool TaemTerminal::configure(const VehicleProfile &profile, const PlanetModel &p
   // quadrupled the circle over a full turn, which put the outer spiral over the
   // runway itself.
   geometry_.hacRadiusGain = 0.0684 * geometry_.hacRadius;
-  geometry_.finalDistance = 2.0 * geometry_.hacRadius;
+  // Twice the radius is what the rollout geometry needs. The margin is what the
+  // approach needs, and it is not the same statement.
+  //
+  // Two radii is the distance the vehicle covers rolling wings level out of the
+  // turn onto the centreline - a geometric minimum, and it was the whole of the
+  // straight. Nothing in it was set aside for arriving somewhere in particular
+  // by the time the flare starts, so the straight was long enough to roll out
+  // on and no longer.
+  //
+  // That showed as the lateral loop: sized to the straight, it had the offset
+  // gone only at the very end, so the vehicle was still correcting at the
+  // moment of touchdown. Measured 2026-08-27 entering 1116 m off - 364 m at
+  // 8 km, 167 at 6, 75 at 4, 34 at 2, and 14 m still there over the threshold.
+  //
+  // The margin is chosen, not derived, and it is stated as its own constant so
+  // it can be read as a decision. Two kilometres, asked for by the project
+  // owner: it raises the height at which the straight begins from 3675 m to
+  // 4403 m on the twenty degree slope, and every reference that is a function
+  // of finalDistance - the settling bandwidth, the reference dynamic pressure,
+  // the alignment range - follows it without being touched.
+  geometry_.finalDistance = 2.0 * geometry_.hacRadius + kFinalStraightMargin;
 
   // Inner glide slope, from the energy the shallow segment actually has.
   //
@@ -558,16 +584,26 @@ bool TaemTerminal::configure(const VehicleProfile &profile, const PlanetModel &p
   // loop failing - six over 0.089 rad/s settles to two per cent of 976 m, which
   // is 19.5 m, so it did what it was asked. The requirement was wrong.
   //
-  // The requirement set by the project owner on 2026-08-27 is that the offset be
-  // gone two kilometres before the runway, so the last two kilometres, the
-  // threshold and the touchdown are flown with the wings level. The settling
-  // distance is therefore 12098 - 2000 = 10098 m, 56.1 s at 180 m/s, so
-  // 0.107 rad/s against the 0.089 it was.
+  // The settle ends where the flare begins, so the flare, the threshold and the
+  // touchdown are all flown with the wings level.
   //
-  // Two kilometres is a stated requirement and not a derived one, so it is a
-  // named constant rather than an expression. It is deliberately softer than
-  // ending the settle at the flare, which begins 4198 m out and would give
-  // 0.137 rad/s; that alternative is one number away if this proves late.
+  // This has moved twice. Sized on the whole straight it met the letter of
+  // "gone by the threshold" and left the vehicle correcting at touchdown - 28 m
+  // off, entering 976 m off. Moved to two kilometres before the runway it
+  // reached 34 m at 2 km and 14 m over the threshold, entering 1116 m off,
+  // which is better and still not gone. The flare entry is the last point at
+  // which a bank angle is a normal thing to be holding, so that is where the
+  // requirement belongs.
+  //
+  // Derived from flareStart rather than restated as its own number, because it
+  // IS the flare entry and a second copy would drift away from it the first
+  // time the flare geometry changes. kLateralSettleMargin is kept for the case
+  // where the settle has to end short of the flare instead.
+  //
+  // The authority is there: the bank limit on final is 31.5 degrees and this
+  // asks 25.5 for 250 m of offset. At the entry it saturates, which is correct -
+  // 31.5 degrees is 6.0 m/s2 of lateral acceleration and closes a kilometre of
+  // offset in 26 s, about 4.5 km of straight.
   //
   // The authority for it was already there and unused. The bank limit on final
   // is 31.5 degrees and the old loop asked for six for most of the straight;
@@ -578,7 +614,7 @@ bool TaemTerminal::configure(const VehicleProfile &profile, const PlanetModel &p
   // lateral acceleration, enough to close 976 m in 25 s, which is 4.5 km of
   // straight. The old loop spent 11.5 km of it.
   const double lateralSettlingDistance =
-      std::max(geometry_.finalDistance - kLateralSettleMargin, 1.0);
+      std::max(geometry_.finalDistance - geometry_.flareStart, 1.0);
   const double finalTime = profile.approachSpeed > 0.0
                                ? lateralSettlingDistance / profile.approachSpeed
                                : 0.0;
@@ -1770,6 +1806,12 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // the flare should begin where the sink can still be arrested, and that
   // depends on the sink and on how long the vehicle takes to rotate - but a
   // threshold that works beats two that oscillate.
+  // Set inside the sink hold, and read by the feed-forward far below. The hold
+  // flies a different reference from the glide slope, so it needs a different
+  // feed-forward, and the one computed down there is for the slope.
+  bool inSinkHold = false;
+  double sinkHoldAccel = 0.0;
+
   const double sinkHoldHeight = kSinkHoldHeight;
   if (onFinalApproach && heightAboveRunway <= sinkHoldHeight) {
     href = heightAboveRunway;
@@ -1795,6 +1837,46 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     const double f = std::clamp(heightAboveRunway / sinkHoldTop_, 0.0, 1.0);
     hdotRef = -(kTouchdownSink + f * (sinkHoldEntry_ - kTouchdownSink));
 
+    // What the ramp itself costs, before any error is corrected.
+    //
+    // The ramp is a straight line in HEIGHT, so following it is not free: as the
+    // vehicle descends the sink it is asked for weakens, and weakening a sink
+    // requires a steady upward acceleration for the whole descent. Differentiate
+    // the line and it falls out with no constant to choose:
+    //
+    //   hdot_ref = -(S1 + (h/top)(S0 - S1))
+    //   d(hdot_ref)/dh = -(S0 - S1)/top
+    //   d(hdot_ref)/dt = -(S0 - S1)/top * hdot
+    //
+    // and hdot is negative, so the result is positive. For the flight of
+    // 2026-08-27: S0 = 8.08 m/s, S1 = 1.0, top = 29.9 m, hdot about -5, which is
+    // +1.18 m/s2 needed continuously.
+    //
+    // Nothing was supplying it. The feed-forward further down is built from
+    // referenceSlope, which is the GLIDE SLOPE, and inside the hold the vehicle
+    // is not on the glide slope any more - it is on this ramp. The shallow slope
+    // is 1.5 degrees and near enough straight, so that term contributes about
+    // zero exactly where 1.18 m/s2 is wanted.
+    //
+    // Measured without it: the loop tracked well from 30 m down to 18 m, then at
+    // 18.3 m the vehicle was 0.43 m/s SLOWER than the reference, the loop
+    // correctly commanded it to sink faster - vacc went +1.94 to -0.29, angle of
+    // attack 1.09 to 0.53 - and from that moment it was always behind. By 12.5 m
+    // it was 1.08 m/s fast, by 8.1 m 1.71 m/s fast. Nothing was saturated: the
+    // load factor stayed between 1.00 and 1.33 g the whole way down. It was not
+    // short of authority, it was short of a term.
+    //
+    // The last fifteen metres then took 4.5 s instead of 6, and at 148 m/s that
+    // is 240 m of runway - which is the touchdown point arriving about 250 m
+    // short of the 670 m aim point on every flight measured today.
+    inSinkHold = true;
+    if (sinkHoldTop_ > 0.0) {
+      // The vehicle's own vertical rate, formed here rather than taken from
+      // hdot, which is not declared until further down. Same expression the
+      // latch above uses, without the sign flip and the floor.
+      const double hdotNow = speed * std::sin(state.fpa);
+      sinkHoldAccel = -(sinkHoldEntry_ - kTouchdownSink) / sinkHoldTop_ * hdotNow;
+    }
   }
 
   // On final the reference always descends. It may never ask for level flight
@@ -1900,7 +1982,9 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // height and the rate already come from.
   const double groundSpeed = speed * std::cos(state.fpa);
   double referenceAccel = 0.0;
-  if (groundSpeed > 1.0) {
+  if (inSinkHold) {
+    referenceAccel = sinkHoldAccel;
+  } else if (groundSpeed > 1.0) {
     const double step = 10.0;
     const double ahead = referenceSlope(hacGeometry(), std::max(referenceRange - step, 0.0));
     const double here = referenceSlope(hacGeometry(), referenceRange);
@@ -2740,31 +2824,27 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     command.rolling = true;
     command.speedbrake = 1.0;
     command.gearDown = true;
-    // Wheel brakes OFF, 2026-08-27, as an isolation step.
+    // Brakes at the speed the manual gives for a vehicle coming back from
+    // orbit, which is not the speed it gives for a runway circuit.
     //
-    // touchdown_speed is 150 m/s and the vehicle arrives at about 137, so the
-    // old line put FULL brakes on at the first sample of the rollout, in the
-    // same instant the wheels touched and before any weight had transferred to
-    // them.
+    // "Deploy airbrakes fully. Use wheel brakes at ground speed < 100 m/s" -
+    // Orbiter User Manual, the DeltaGlider reentry walkthrough. Elsewhere, for
+    // a local flight that never left the atmosphere, it says 150. The old code
+    // took its threshold from touchdown_speed, which is 150, so full braking
+    // went on at the first sample of the rollout: the vehicle arrives at about
+    // 140 and 140 is under 150.
     //
-    // Measured that run, with every control surface and every jet already at
-    // zero: the vehicle lost 7.2 m/s in half a second, which is 1.5 g, and then
-    // built sideslip 0.4, 2.3, 4.0, 5.9 degrees, rolled to 36 degrees of bank
-    // and lifted off the runway again at t+1.8. Nothing was commanding it. A
-    // vehicle sliding on locked wheels has no cornering force from its tyres,
-    // so the smallest asymmetry diverges and there is nothing to arrest it.
+    // Measured with that in force, and with every surface and every jet already
+    // at zero: 7.2 m/s lost in half a second - 1.5 g - then sideslip building
+    // 0.4, 2.3, 4.0, 5.9 degrees, 36 degrees of bank, and the vehicle back off
+    // the ground at t+1.8. Nothing was commanding it. Sliding on locked wheels
+    // there is no cornering force from the tyres and the smallest asymmetry
+    // runs away.
     //
-    // The Orbiter User Manual's "once below 150 m/s" is advice to a pilot who
-    // has already settled the vehicle on its undercarriage. It is not a
-    // statement that full braking is safe in the instant of touchdown, and the
-    // profile key was read as though it were.
-    //
-    // Off entirely for this run, deliberately. The vehicle will run long, and
-    // that is accepted: the question this build answers is whether the
-    // departure stops. If it does, the brakes come back on a schedule chosen
-    // from what is then measurable - weight on wheels, or a settling time, or a
-    // lower speed. If it does not, the speedbrake is next.
-    command.wheelBrake = 0.0;
+    // With them off entirely the speedbrake alone stopped the vehicle in 2270 m
+    // of a 5131 m runway, so waiting until 100 m/s costs nothing that matters.
+    command.wheelBrake =
+        state.groundSpeed <= geometry_.wheelBrakeSpeed ? 1.0 : 0.0;
   }
 
   // Kept for the airspeed floor next cycle. One guidance cycle of lag against a

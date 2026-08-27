@@ -53,6 +53,7 @@ approach_bank_limit_deg = 40.0
 approach_bank_limit_altitude = 30000.0
 approach_speed = 150.0
 touchdown_speed = 100.0
+wheel_brake_speed = 100.0
 gear_down_altitude = 300.0
 
 [guidance]

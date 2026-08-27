@@ -211,6 +211,7 @@ bool VehicleProfile::validate(std::vector<std::string> &missing) const {
   requireFinite("approach_bank_limit_altitude", approachBankAltitude, missing);
   requireFinite("approach_speed", approachSpeed, missing);
   requireFinite("touchdown_speed", touchdownSpeed, missing);
+  requireFinite("wheel_brake_speed", wheelBrakeSpeed, missing);
   requireFinite("gear_down_altitude", gearDownAltitude, missing);
   if (aero.empty()) missing.emplace_back("[aero]");
   guidance.validate(missing);
@@ -252,6 +253,7 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
   profile.approachBankAltitude = nan;
   profile.approachSpeed = nan;
   profile.touchdownSpeed = nan;
+  profile.wheelBrakeSpeed = nan;
   profile.gearDownAltitude = nan;
 
   // The guidance gains get the same treatment: no key, no flight.
@@ -411,6 +413,7 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
     else if (key == "steep_aim_point") profile.steepAim = v;
     else if (key == "flare_entry_height") profile.flareEntryHeight = v;
     else if (key == "touchdown_speed") profile.touchdownSpeed = v;
+    else if (key == "wheel_brake_speed") profile.wheelBrakeSpeed = v;
     else if (key == "gear_down_altitude") profile.gearDownAltitude = v;
     else {
       error = "line " + std::to_string(lineNo) + ": unknown key '" + key + "'";

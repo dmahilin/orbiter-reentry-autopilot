@@ -534,6 +534,27 @@ Command Autopilot::update(const VehicleState &state, double dt) {
   Command command;
   if (!engaged_) return command;
 
+  // A status line has to state the state, every step, or it states the last
+  // thing that happened to write it.
+  //
+  // status_ was only ever assigned on particular paths: the reasons engagement
+  // was refused, the stages of the deorbit burn, the terminal handover, and
+  // disengage(). There IS an "ENGAGED" below, but it sits inside the
+  // isDeorbitPhase branch, on the cycle the burn hands over to the entry
+  // guidance. A flight that comes down from orbit therefore gets it, and a
+  // flight that engages directly into entry - every entry-only scenario,
+  // including the forty kilometre one used for every test today - never reaches
+  // it. The string then keeps whatever disengage() left in it at construction,
+  // so the MFD read STATUS DISENGAGED with the vehicle flying a drag profile,
+  // and the same words went into the log at the moment of engagement:
+  // "engage accepted, status DISENGAGED".
+  //
+  // Stated first and overwritten afterwards by whichever branch has something
+  // more specific to say. That ordering is the point: the default cannot go
+  // stale, because it is rewritten every cycle, and it cannot mask a real
+  // message, because every real message is written after it.
+  status_ = "ENGAGED";
+
   if (phase_ == Phase::Complete || phase_ == Phase::Aborted) return command;
 
   // The burn runs ahead of everything. When it finishes it hands the vehicle to

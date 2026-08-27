@@ -189,6 +189,23 @@ struct VehicleProfile {
 
   double approachSpeed = 0.0;     // key: approach_speed
   double touchdownSpeed = 0.0;    // key: touchdown_speed
+
+  // Ground speed at which the wheel brakes may be applied, key:
+  // wheel_brake_speed.
+  //
+  // Its own key, because it is its own statement. It used to be taken from
+  // touchdownSpeed, which put full braking on at the first sample of the
+  // rollout - the vehicle arrives at about 140 m/s and touchdownSpeed is 150 -
+  // in the same instant the wheels touched and before any weight had
+  // transferred to them. Measured 2026-08-27: 1.5 g of deceleration, sideslip
+  // building to 48 degrees, and the vehicle rolled off the runway with every
+  // control surface and every jet already at zero.
+  //
+  // The number is the Orbiter User Manual's, and from the right paragraph. The
+  // manual gives two: 150 m/s for a runway circuit, and for a vehicle returning
+  // from orbit, "Deploy airbrakes fully. Use wheel brakes at ground speed
+  // < 100 m/s". That second one is this case.
+  double wheelBrakeSpeed = 0.0;   // key: wheel_brake_speed
   double gearDownAltitude = 0.0;  // key: gear_down_altitude
 
   // Where the steep glide slope sits between the clean glide and the fully
