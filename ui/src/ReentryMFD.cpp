@@ -51,7 +51,12 @@ char *ReentryMFD::ButtonLabel(int bt) {
   //
   // The position is kept rather than the list shortened, so that PLN stays on
   // the button it has always been on. ConsumeButton tests bt == 2 for it.
-  static char *label[3] = {const_cast<char *>("ENG"), nullptr,
+  // An EMPTY LABEL, not a null one. MFDAPI.h says this returns "a 0-terminated
+  // character string of up to 3 characters", and the base class returns 0 to
+  // mean there is no button at all - so a null in the middle of the list told
+  // Orbiter the list ended there and took PLN down with it. Reported from the
+  // cockpit within the hour: the button labels had gone.
+  static char *label[3] = {const_cast<char *>("ENG"), const_cast<char *>(""),
                            const_cast<char *>("PLN")};
   return bt < 3 ? label[bt] : nullptr;
 }
@@ -59,7 +64,7 @@ char *ReentryMFD::ButtonLabel(int bt) {
 int ReentryMFD::ButtonMenu(const MFDBUTTONMENU **menu) const {
   static const MFDBUTTONMENU mnu[3] = {
       {"Engage/disengage", nullptr, 'E'},
-      {nullptr, nullptr, 0},
+      {" ", nullptr, 0},
       {"Plan view", "on/off", 'P'},
   };
   if (menu) *menu = mnu;

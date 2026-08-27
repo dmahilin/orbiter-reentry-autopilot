@@ -254,7 +254,8 @@ class TaemTerminal : public ITerminal {
   // the last place a height error can be removed by geometry rather than by
   // flying. Working on the altitude error and not the energy error is the point:
   // the final straight inherits whatever this leaves behind.
-  void updateRadiusTrim(double altitudeError, double deadbandHeight, double turnAngle,
+  void updateRadiusTrim(const RunwayFrame &frame, const VehicleState &state,
+                        double altitudeError, double deadbandHeight, double turnAngle,
                         double dt);
 
   VehicleProfile vehicle_;

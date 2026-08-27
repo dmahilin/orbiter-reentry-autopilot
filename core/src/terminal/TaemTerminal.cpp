@@ -940,7 +940,8 @@ double TaemTerminal::spiralRadius(double turnAngle) const {
   return rolloutRadius() + geometry_.hacRadiusGain * std::max(turnAngle, 0.0);
 }
 
-void TaemTerminal::updateRadiusTrim(double altitudeError, double deadbandHeight,
+void TaemTerminal::updateRadiusTrim(const RunwayFrame &frame, const VehicleState &state,
+                                    double altitudeError, double deadbandHeight,
                                     double turnAngle, double dt) {
   if (dt <= 0.0) return;
   if (leg_ != Leg::HacTurn || turnAngle < kRadiusTrimMinTurn) {
@@ -978,10 +979,38 @@ void TaemTerminal::updateRadiusTrim(double altitudeError, double deadbandHeight,
   const double slope = std::tan(geometry_.outerGlideSlope);
   const double rangeWanted = slope > 0.0 ? excess / slope : 0.0;
 
-  // Range around the spiral is RF psi to first order, so the radius that buys
-  // that range follows by division. The document's 1/psi, and its reason: late
-  // in the turn there is little turn left to buy anything with.
-  const double command = rangeWanted / turnAngle;
+  // How much range a metre of radius actually buys, measured rather than assumed.
+  //
+  // This divided by turnAngle, which is TM-104744's 1/psi and is correct for the
+  // geometry that document describes: a circle whose CENTRE is pinned, where
+  // growing the radius lengthens the arc by psi per metre and nothing else
+  // moves. This file does not have that geometry. predictedRange places the
+  // centre at rolloutRadius() abeam the rollout point, so growing the radius
+  // moves the centre as well, and the run-in shortens by very nearly as much as
+  // the arc lengthens. The true sensitivity is several times smaller than psi
+  // and, over the last third of the turn, changes sign - which turns the trim
+  // from a slow corrector into a slow divergence.
+  //
+  // So it is not assumed. The same function that produces the range is asked
+  // twice, a metre either side of the current radius, and the difference is the
+  // lever. Nothing can drift out of agreement with it because it IS it.
+  const double probe = 1.0;
+  double angleUp = 0.0, radiusUp = 0.0, angleDown = 0.0, radiusDown = 0.0;
+  const double saved = radiusTrim_;
+  radiusTrim_ = saved + probe;
+  const double rangeUp = predictedRange(frame, state, angleUp, radiusUp);
+  radiusTrim_ = saved - probe;
+  const double rangeDown = predictedRange(frame, state, angleDown, radiusDown);
+  radiusTrim_ = saved;
+  const double lever = (rangeUp - rangeDown) / (2.0 * probe);
+
+  // A lever too small to act through is one the trim must not divide by. Below
+  // it the turn has no purchase left on the range and the right answer is to
+  // leave the radius alone, which is what the document's own 1/psi was reaching
+  // for when it said that late in the turn there is little turn left to buy
+  // anything with.
+  constexpr double kMinTrimLever = 0.2;
+  const double command = std::fabs(lever) > kMinTrimLever ? rangeWanted / lever : 0.0;
 
   const double travel = kRadiusTrimTravel * geometry_.hacRadius;
   const double wanted = std::clamp(command, -travel, travel);
@@ -1076,11 +1105,36 @@ double TaemTerminal::predictedRange(const RunwayFrame &frame, const VehicleState
   const double aroundSpiral =
       rolloutRadius() * sweep + 0.5 * geometry_.hacRadiusGain * sweep * sweep;
 
-  // Straight to the spiral from where the vehicle is, if outside it.
-  const double toSpiral = std::max(distanceToCentre - turnRadius, 0.0);
+  // Straight to the spiral from where the vehicle is, along the TANGENT.
+  //
+  // This priced the run-in as the radial gap, distanceToCentre - turnRadius,
+  // and measured the sweep from the vehicle's own radial. Neither is the path
+  // the vehicle flies: it flies the tangent and joins the circle at the tangency
+  // point, so the straight is sqrt(d^2 - r^2) and the arc is shorter than the
+  // vehicle's own radial by acos(r/d).
+  //
+  // The two errors pull opposite ways and do not cancel. At ten kilometres out
+  // with a six kilometre circle the radial gap is 4.0 km against a tangent of
+  // 8.0, understating the straight by four; and the extra sweep is
+  // 6 * acos(0.6) = 5.6 km, overstating the arc by more. Net, the prediction was
+  // about a kilometre and a half long, and every reference on the approach is a
+  // function of it.
+  //
+  // Inside the circle there is no tangent and no correction: the vehicle is
+  // already within the turn and flies to it directly.
+  const bool outside = distanceToCentre > turnRadius;
+  const double toSpiral =
+      outside ? std::sqrt(distanceToCentre * distanceToCentre - turnRadius * turnRadius)
+              : 0.0;
+  const double tangencyOffset =
+      outside ? std::acos(std::clamp(turnRadius / distanceToCentre, -1.0, 1.0)) : 0.0;
+  const double arcSweep = std::max(sweep - tangencyOffset, 0.0);
+  const double aroundTangency =
+      rolloutRadius() * arcSweep + 0.5 * geometry_.hacRadiusGain * arcSweep * arcSweep;
 
   (void)state;
-  return toSpiral + aroundSpiral + geometry_.finalDistance;
+  (void)aroundSpiral;
+  return toSpiral + aroundTangency + geometry_.finalDistance;
 }
 
 double TaemTerminal::referenceAltitude(double predicted) const {
@@ -1674,7 +1728,7 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // Deadband as a height: a tenth of the flare entry height, which is the
   // vertical scale the approach is built on. Rolling out inside that is the
   // turn having done its job.
-  updateRadiusTrim(terminal_.altitudeError,
+  updateRadiusTrim(frame, state, terminal_.altitudeError,
                    kRadiusTrimDeadband * std::max(geometry_.flareEntry, 1.0), turnAngle, dt);
   terminal_.turnRadiusTrim = radiusTrim_;
 
@@ -1695,7 +1749,28 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // frame.x is therefore the range to the threshold with its sign kept, and the
   // reference falls through zero at the aim point as it should.
   const bool onFinalApproach = leg_ == Leg::Prefinal || leg_ == Leg::Flare;
-  const double referenceRange = onFinalApproach ? -frame.x : predicted;
+  //
+  // The remaining PATH, not the name of the leg.
+  //
+  // This picked -frame.x as soon as the leg said Prefinal and predicted before
+  // that, and the two do not meet at that boundary. The leg turns Prefinal when
+  // the sweep left is small enough to roll the wings level through, which is a
+  // LATERAL statement; the vehicle still has the rest of that sweep and its
+  // tangent to fly. Measured 2026-08-27 at the boundary: predicted jumped 16631
+  // to 14738, a step of 1893 m, while -frame.x went 14745 to 14729 without a
+  // ripple. The reference height fell 563 m in one cycle and handed the straight
+  // an error the alignment turn had just finished removing - the turn delivered
+  // the vehicle 3 m off its reference and the next sample said 563.
+  //
+  // predicted is the path: run-in plus arc plus the straight while the turn is
+  // still to be flown, and the distance to the threshold once it is not. Past
+  // the threshold it is useless, because it is unsigned and starts growing
+  // again, which is what -frame.x was brought in to fix. So take the larger of
+  // the two while short of the threshold, and -frame.x beyond it. While the turn
+  // remains, predicted is the larger and is right; as the turn is consumed it
+  // falls to meet -frame.x and the two merge with no step to cross.
+  const double referenceRange =
+      frame.x > 0.0 ? -frame.x : std::max(predicted, -frame.x);
 
   // Capture the glide slope from above, once, and never let go.
   //
@@ -1761,7 +1836,24 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // Prefinal at any range at all, so onFinalApproach alone would capture the
   // slope for a vehicle tens of kilometres out - which is precisely the failure
   // the paragraph above says the energy reference exists to prevent.
-  if (!captured_ && onFinalApproach && predicted <= geometry_.finalDistance) {
+  //
+  // Measured with the SAME ruler the reference is measured with, and that is not
+  // a detail. This tested `predicted`, which is the range the guidance plans
+  // around the spiral, while referenceHeight is evaluated at referenceRange,
+  // which on final approach is -frame.x, the signed distance along the runway.
+  // The two do not agree, and they disagreed by two kilometres the moment the
+  // run-in geometry was corrected: the vehicle captured at -frame.x = 14733
+  // while the straight is 14098 long, so it entered the straight BEFORE the
+  // straight begins and found itself 561 m above a glide slope that does not
+  // extend that far out. The vertical loop then spent the whole straight
+  // removing an error it had been handed rather than one it had made, and
+  // overshot 17 m doing it - 35 samples past the ten metre requirement, in a
+  // flight that otherwise touched down 1 m off the centreline.
+  //
+  // Two ranges for one boundary is the same class of defect as two datums for
+  // one height, which cost a day earlier today, and it is fixed the same way: by
+  // making one of them go away.
+  if (!captured_ && onFinalApproach && referenceRange <= geometry_.finalDistance) {
     captured_ = true;
   }
 
