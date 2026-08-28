@@ -281,6 +281,7 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
   profile.maxDynPressure = nan;
   profile.minDynPressure = 0.0;
   profile.minLoadFactor = 0.0;
+  profile.minWingLoad = 0.0;
   profile.holdDynPressure = nan;
   profile.maxWingLoad = nan;
   profile.outerSlopeFraction = nan;
@@ -460,6 +461,7 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
     else if (key == "max_dynamic_pressure") profile.maxDynPressure = v;
     else if (key == "min_dynamic_pressure") profile.minDynPressure = v;
     else if (key == "min_load_factor") profile.minLoadFactor = v;
+    else if (key == "min_wing_load") profile.minWingLoad = v;
     else if (key == "hold_dyn_pressure_at_entry_aoa") profile.holdDynPressure = v;
     else if (key == "max_wing_load") profile.maxWingLoad = v;
     else if (key == "max_load_factor") profile.maxLoadFactor = v;

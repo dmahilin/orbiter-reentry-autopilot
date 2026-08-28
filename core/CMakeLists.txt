@@ -19,6 +19,7 @@ add_library(deorb_core STATIC
   include/deorb/core/nav/Runway.h
   include/deorb/core/nav/SiteChoice.h
   include/deorb/core/nav/Wind.h
+  include/deorb/core/plan/Constraints.h
   include/deorb/core/terminal/ApproachSelector.h
   include/deorb/core/terminal/HacGeometry.h
   include/deorb/core/terminal/ITerminal.h
@@ -27,6 +28,7 @@ add_library(deorb_core STATIC
   src/GuidanceParams.cpp
   src/Phase.cpp
   src/Types.cpp
+  src/plan/Constraints.cpp
   src/VehicleProfile.cpp
   src/deorbit/DeorbitSolver.cpp
   src/guidance/DragProfile.cpp

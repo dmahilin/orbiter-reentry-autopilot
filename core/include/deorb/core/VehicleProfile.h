@@ -154,6 +154,10 @@ struct VehicleProfile {
   // must still load.
   PitchAuthorityTable pitchAuthority;
   double maxWingLoad = 0.0;     // key: max_wing_load [N/m^2]
+  // The NEGATIVE structural limit, and optional: a profile that does not state
+  // it gets zero, which check() reads as "not stated" rather than as a limit of
+  // nought. Making it required would fail every existing profile.
+  double minWingLoad = 0.0;     // key: min_wing_load [N/m^2], negative
 
   // Design limit on total aerodynamic acceleration, in surface gravities.
   // This is not the structural limit above it: it is how hard the vehicle is
