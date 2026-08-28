@@ -160,6 +160,19 @@ class ITerminal {
   // be told before its own handover point means anything.
   virtual void setApproachTurn(double turnAngle) { (void)turnAngle; }
 
+  // The terminal phase's own references, queried at an arbitrary range and
+  // therefore answerable BEFORE the terminal phase starts.
+  //
+  // The entry has to hand over onto one of these and has never been able to see
+  // any of them. It inverts one curve to place the handover and the terminal
+  // then regulates a different one, and the gap between them is not small: on
+  // the Habana deorbit of 2026-08-28 the vehicle arrived within 2.9 km of the
+  // glide slope and 12.6 km above the height the terminal actually asked for.
+  // Neither phase could see the other's number and neither was wrong by its own.
+  virtual double referenceHeightAt(double range) const { (void)range; return 0.0; }
+  virtual double referenceSplitAt(double range) const { (void)range; return 0.0; }
+  virtual double referenceEnergyAt(double range) const { (void)range; return 0.0; }
+
   // True once the approach can no longer be changed. The selection is re-run
   // every cycle until this goes true, because the energy it scores against is
   // still moving; after it, a change of runway end would ask for a reversal at

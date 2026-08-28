@@ -193,6 +193,9 @@ class TaemTerminal : public ITerminal {
   HacGeometry hacGeometry() const override;
   void setApproachSide(int side) override;
   void setApproachTurn(double turnAngle) override;
+  double referenceHeightAt(double range) const override { return referenceAltitude(range); }
+  double referenceSplitAt(double range) const override { return referenceSplitAltitude(range); }
+  double referenceEnergyAt(double range) const override { return referenceEnergy(range); }
   bool approachCommitted() const override;
 
   // TM-104744 phase numbering, kept so the code reads against the document.

@@ -426,7 +426,20 @@ int main(int argc, char **argv) {
                    // order optionIndex gives. An approach leaves the set
                    // when its asked value walks outside that pair, and
                    // these eight columns are the whole of that event.
-                   "appr_live,appr_reach,fp_min,fp_max,asked_0,asked_1,asked_2,asked_3\n");
+                   "appr_live,appr_reach,fp_min,fp_max,asked_0,asked_1,asked_2,asked_3,"
+                   // The two reference curves and the energy line, asked
+                   // of the terminal phase at the range still to fly, for
+                   // EVERY sample including the whole entry.
+                   //
+                   // h_glide is the landing glide slope, which
+                   // consumedRangeFrom inverts to place the handover.
+                   // h_split is what the terminal actually regulates until
+                   // the slope is captured. e_veh and e_ref are the
+                   // vehicle energy height and the reference energy at the
+                   // same range. Without these four the entry and the
+                   // terminal argue about the interface in numbers neither
+                   // of them can see.
+                   "h_glide,h_split,e_veh,e_ref\n");
     }
   }
 
@@ -550,7 +563,8 @@ int main(int argc, char **argv) {
                    // was missing.
                    "%s,%.0f,%.3f,%.3f,%.2f,%.3f,%.1f,"
                    "%.2f,%.2f,%.1f,%.1f,%.3f,%.1f,%.1f,%.1f,"
-                   "%d,%d,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f\n",
+                   "%d,%d,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,"
+                   "%.0f,%.0f,%.0f,%.0f\n",
                    state.time, state.lat / kDeg, state.lon / kDeg,
                    heightAboveRunway, state.groundSpeed, state.mach, state.fpa / kDeg,
                    state.dragAccel, command.bank / kDeg, command.aoa / kDeg,
@@ -577,7 +591,12 @@ int main(int argc, char **argv) {
                        (autopilot.approachReachable(1, 1) ? 8 : 0),
                    autopilot.reachMin(), autopilot.reachMax(),
                    autopilot.approachAsked(0, -1), autopilot.approachAsked(0, 1),
-                   autopilot.approachAsked(1, -1), autopilot.approachAsked(1, 1));
+                   autopilot.approachAsked(1, -1), autopilot.approachAsked(1, 1),
+                   terminalView->referenceHeightAt(solution.rangeToGo),
+                   terminalView->referenceSplitAt(solution.rangeToGo),
+                   heightAboveRunway +
+                       state.groundSpeed * state.groundSpeed / (2.0 * gSurface),
+                   terminalView->referenceEnergyAt(solution.rangeToGo));
     }
 
     previousAltitude = state.altitude;
