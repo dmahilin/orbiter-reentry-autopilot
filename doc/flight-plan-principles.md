@@ -172,6 +172,47 @@ currently met with a whole g to spare - and is therefore not a concession that
 could be spent. Making it one requires allowing negative lift, which is a
 separate change agreed on 2026-08-28 and not yet made.
 
+## The planner starts anywhere
+
+Required now, not later. The plan must be computable from ANY state in the
+chain, not only from a circular orbit at 400 km.
+
+The immediate reason is that half the testing already starts elsewhere: the
+harness generates states directly at the entry interface and never flies a burn
+at all, and the short scenario begins at forty kilometres. A planner that only
+answers the question "from this orbit, can I land" cannot be tested by either of
+them, and a guidance law that can only be validated by a fifty minute flight
+will not be validated often.
+
+The deeper reason is that it makes the two things below the same piece of code.
+
+## Replanning on the pilot's word - a later version
+
+Force majeure includes the pilot deciding that the plan is no longer the best
+one available. On some phases it must be possible to recompute the entire
+trajectory from the present state to wheel stop, spending concessions if that is
+what it takes, and if the result is better than the plan being flown, to adopt
+it - but only on the pilot's approval, never automatically.
+
+This is for the next iteration. What has to be built NOW is only the shape that
+makes it possible later:
+
+- The planner takes a state and produces a plan. It does not care whether that
+  state is on orbit, at the entry interface, or on the alignment turn. This is
+  the same requirement as the section above, which is why they are one change.
+- A plan is comparable with another plan. "Better" has to be a number, and it is
+  a human decision like the harness cost function is: it expresses intent, and
+  an optimiser handed the wrong one returns exactly what it was asked for. It is
+  NOT the harness's scoring function, which grades a flight that has already
+  happened rather than one that has not.
+- Two plans can be displayed side by side with their difference stated, because
+  a pilot cannot approve what they cannot see.
+
+The gate from the rules above - no plan, no burn - is then the same machinery
+run at a different moment. Validating a burn on orbit and replanning at Mach 3
+are one function called twice, and building them as two would guarantee they
+disagree.
+
 ## Still open
 
 - Bank rate: 5 deg/s planned, but the true capability has never been measured.
@@ -179,3 +220,5 @@ separate change agreed on 2026-08-28 and not yet made.
   measurement.
 - Whether the plan should check that it fits in the RCS propellant aboard.
   Deferred.
+- What makes one plan better than another. Needed before replanning can be
+  implemented, not before the planner can be.
