@@ -39,7 +39,13 @@ class Autopilot {
   // target somebody nominated and starts choosing between the four approaches
   // the runway offers. Without it setTarget still works and the choice is not
   // made, which is what every flight before this did.
-  void setRunway(const nav::Runway &runway);
+  //
+  // preferredEnd states which threshold the pilot asked for, 0 or 1, or -1 for
+  // none. It is a preference and not a restriction: the selection still looks
+  // at all four approaches and yields the preference entirely if the named end
+  // offers nothing flyable. Withholding the runway to pin an end is NOT the
+  // same thing and cost a landing - see ApproachSelector::select.
+  void setRunway(const nav::Runway &runway, int preferredEnd = -1);
   void setProfile(const VehicleProfile &profile);
 
   // The autopilot does not create its strategies: the caller chooses which ones
@@ -114,6 +120,26 @@ class Autopilot {
   // then or not at all.
   const std::vector<std::string> &approachReport() const { return approachReport_; }
 
+  // Whether the choice has become live, and which of the four the entry can
+  // still deliver. Published because a recording that shows the choice without
+  // showing when it became available cannot be read afterwards: the whole
+  // question is WHERE the approach stopped being free, and that is this.
+  bool approachLive() const { return approachLive_; }
+  bool approachReachable(int end, int hacSide) const {
+    return approachReachable_[terminal::ApproachSelector::optionIndex(end, hacSide)];
+  }
+
+  // The last reachability test itself: the range the entry can still fly at its
+  // steepest and its shallowest, and what each approach asked of it. Published
+  // because the elimination is otherwise invisible - a recording could show
+  // that the choice changed but never why, and "why" is two numbers straddling
+  // a third.
+  double reachMin() const { return reachMin_; }
+  double reachMax() const { return reachMax_; }
+  double approachAsked(int end, int hacSide) const {
+    return approachAsked_[terminal::ApproachSelector::optionIndex(end, hacSide)];
+  }
+
  private:
   PlanetModel planet_;
   Target target_;
@@ -159,6 +185,7 @@ class Autopilot {
   // Approach selection. The runway is the input the choice cannot be made
   // without, so its presence is what switches the choice on.
   nav::Runway runway_;
+  int preferredEnd_ = -1;
   bool haveRunway_ = false;
   terminal::ApproachSelector selector_;
   terminal::ApproachOption approach_;
@@ -170,15 +197,66 @@ class Autopilot {
   // held under review.
   bool approachLocked_ = false;
 
+  // Which of the four approaches the entry can still deliver, indexed by
+  // ApproachSelector::optionIndex, and a RATCHET: an approach that has left the
+  // footprint is never re-admitted.
+  //
+  // The ratchet is not caution, it is what makes the test unable to chatter. A
+  // predicate that only ever falls cannot oscillate, whatever noise is on the
+  // quantity underneath it, and no hysteresis band has to be invented to hold
+  // it still. The physics agrees with the ratchet in any case - the footprint
+  // narrows as energy falls - so it only forbids what the numerics could do,
+  // not what the vehicle could.
+  bool approachReachable_[4] = {true, true, true, true};
+
+  // True once the first approach fell out of the footprint, and never false
+  // again. Before that the choice is not made at all, because it cannot matter:
+  // all four are reachable, so being wrong costs one rescaling of a profile
+  // that is rescaled every cycle anyway.
+  //
+  // Measured on the Habana deorbit of 2026-08-28. The entry's one lever, the
+  // profile scale, was worth over a thousand kilometres of range between 4000
+  // and 8000 km out, about fifty at 1000-2000 km, and about thirty-four at
+  // 250-500 km. The four approaches to that runway are separated by 33 km, a
+  // figure fixed by the geometry of the field and constant for the whole
+  // flight. So the choice is forty times below the resolution of the entry's
+  // own authority early on - the entry cannot express the difference - and
+  // reaches it at a few hundred kilometres. That crossover is where this flag
+  // turns over, and it is measured rather than set.
+  bool approachLive_ = false;
+
+  // What the entry has set aside for the terminal phase this cycle. The
+  // reachability test needs it: the footprint describes the ENTRY's range, and
+  // an approach's requiredRange is the whole way to the runway.
+  double entryTerminalRange_ = 0.0;
+
+  // The last reachability test, kept for the recording.
+  double reachMin_ = 0.0;
+  double reachMax_ = 0.0;
+  double approachAsked_[4] = {0.0, 0.0, 0.0, 0.0};
+
   // No wind model yet. Stated as an object rather than as a zero so that the
   // day a real one arrives it is one assignment and not a rewrite of the
   // scoring.
   nav::NoWind wind_;
 
-  // Chooses among the four approaches and applies the result: the target for
-  // the runway end, the circle side for the terminal guidance. Safe to call
-  // every cycle; the terminal refuses a swap once it is committed to a turn.
-  void selectApproach(const VehicleState &state);
+  // Scores the four approaches, updates the reachability ratchet, and applies
+  // the result when the choice has become live: the target for the runway end,
+  // the circle side for the terminal guidance.
+  //
+  // force is the handover, where the choice must be made whether or not it has
+  // started to matter, because there is no later. Everywhere else it is false
+  // and the call is free to decline, which is what it does for most of an
+  // entry. Returns true when it committed on this call, so the caller knows the
+  // target moved and the navigation has to be solved again.
+  bool selectApproach(const VehicleState &state, bool force);
+
+  // Every candidate with its scoring and why it was or was not taken, which is
+  // what the MFD shows and what makes a surprising choice explicable.
+  void writeApproachReport();
+
+  // All four reachable again, and the choice not yet live. A new flight.
+  void resetReachability();
 
   // Altitude the entry's reference says the vehicle will reach the terminal
   // interface at. Kept for the display, which otherwise has no way to show why

@@ -233,21 +233,58 @@ ApproachOption ApproachSelector::evaluate(const nav::Runway &runway, int end, in
 
 ApproachOption ApproachSelector::select(const nav::Runway &runway, const VehicleState &state,
                                         const nav::WindModel &wind,
-                                        std::vector<ApproachOption> *options) const {
-  ApproachOption best;
-  bool haveBest = false;
-
+                                        std::vector<ApproachOption> *options,
+                                        int preferredEnd, const bool *reachable) const {
+  // All four, always. The preference decides between them afterwards; it never
+  // decides which ones get looked at.
+  ApproachOption all[4];
+  int count = 0;
   for (int end = 0; end < 2; ++end) {
     for (int side = -1; side <= 1; side += 2) {
-      const ApproachOption option = evaluate(runway, end, side, state, wind);
-      if (options) options->push_back(option);
-      if (!haveBest || option.cost < best.cost) {
-        best = option;
+      all[count] = evaluate(runway, end, side, state, wind);
+      all[count].reachable = reachable ? reachable[optionIndex(end, side)] : true;
+      if (options) options->push_back(all[count]);
+      ++count;
+    }
+  }
+
+  // Four passes, in order of what the pilot would want, hardest constraint
+  // first:
+  //
+  //   named end, reachable, flyable   what was asked for
+  //   reachable and flyable           the instruction yields rather than the
+  //                                   landing - the other way round is a
+  //                                   disappointment, not landing is not
+  //   reachable                       the terminal phase dislikes what it will
+  //                                   arrive with, but the vehicle can at least
+  //                                   be flown there, which beats anywhere it
+  //                                   cannot
+  //   any at all                      nothing survives and the cheapest bad
+  //                                   option is still the one to report
+  //
+  // Written as passes rather than as a weighted penalty, because a penalty has
+  // to be a number and any number is either large enough to override the
+  // constraint below it or small enough to be overridden by rounding. The rule
+  // here has no number in it.
+  const bool wantEnd = preferredEnd == 0 || preferredEnd == 1;
+  for (int pass = 0; pass < 4; ++pass) {
+    ApproachOption best;
+    bool haveBest = false;
+    for (int i = 0; i < count; ++i) {
+      if (pass == 0 &&
+          (!wantEnd || all[i].runwayEnd != preferredEnd || !all[i].reachable || !all[i].feasible))
+        continue;
+      if (pass == 1 && (!all[i].reachable || !all[i].feasible)) continue;
+      if (pass == 2 && !all[i].reachable) continue;
+      if (!haveBest || all[i].cost < best.cost) {
+        best = all[i];
         haveBest = true;
       }
     }
+    if (haveBest) return best;
   }
-  return best;
+
+  return ApproachOption{};
 }
 
 }  // namespace terminal

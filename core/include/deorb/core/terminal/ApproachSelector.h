@@ -62,6 +62,14 @@ struct ApproachOption {
 
   double cost = 0.0;
   bool feasible = false;
+
+  // Whether the ENTRY can still deliver this approach at all, which is a
+  // different question from feasible and a harder one. feasible is the terminal
+  // phase's own judgement about energy once it has the vehicle; reachable says
+  // the entry guidance can put the vehicle there in the first place, and an
+  // approach that fails it cannot be argued back.
+  bool reachable = true;
+
   const char *rejection = "";
 };
 
@@ -70,12 +78,45 @@ class ApproachSelector {
   void configure(const VehicleProfile &profile, const PlanetModel &planet,
                  const HacGeometry &hac);
 
-  // Evaluates all four approaches to the runway and returns the best. When
-  // options is given it receives every candidate with its scoring, which is
-  // what the MFD shows and what makes a surprising choice explicable.
+  // Evaluates the approaches to the runway and returns the best. When options
+  // is given it receives every candidate with its scoring, which is what the
+  // MFD shows and what makes a surprising choice explicable.
+  //
+  // preferredEnd is a PREFERENCE and not a restriction: 0 or 1 for the threshold
+  // the pilot named, -1 for no preference. All four approaches are always
+  // evaluated; the preferred end wins only among the ones that are FEASIBLE.
+  //
+  // A pilot who names a runway has named an END - 33 and 15 face opposite ways -
+  // and is entitled to keep it when it can be flown. They have not chosen which
+  // side of the alignment cone to fly, and that choice must never go with it:
+  // the side is worth tens of kilometres of path and it is the terminal phase's
+  // only real lever against arriving with too much energy.
+  //
+  // Losing it cost a landing. On the Habana deorbit of 2026-08-28 a pinned end
+  // switched the selection off entirely - hac_side, rwy_end and appr_cost all
+  // read zero for the whole flight - and the one approach left was the shortest
+  // of the four, straight in. The vehicle arrived with 29.4 km of surplus energy
+  // height against a 76.9 km path, could not spend it, overflew the threshold
+  // and went into the ground 10 km short of the runway.
+  //
+  // And the preference yields entirely when the named end offers nothing
+  // flyable. Landing the other way round is a disappointment; not landing is
+  // not. The pilot's instruction is honoured wherever it can be, and the
+  // recording says which approach was taken and why.
+  // reachable, when given, is four flags indexed by optionIndex() saying which
+  // approaches the entry guidance can still deliver. It is a HARDER constraint
+  // than feasible and outranks it: an approach the vehicle cannot be flown to
+  // is not a candidate, whatever the terminal phase would think of it on
+  // arrival. Null means the question has not been asked and all four stand.
   ApproachOption select(const nav::Runway &runway, const VehicleState &state,
                         const nav::WindModel &wind,
-                        std::vector<ApproachOption> *options = nullptr) const;
+                        std::vector<ApproachOption> *options = nullptr,
+                        int preferredEnd = -1,
+                        const bool *reachable = nullptr) const;
+
+  // The four approaches in a fixed order, so a caller can keep its own state
+  // per approach across cycles without having to match them up by value.
+  static int optionIndex(int end, int hacSide) { return end * 2 + (hacSide > 0 ? 1 : 0); }
 
   // One candidate, scored. Public so a pilot override can be shown the
   // consequences of the choice it is overriding.

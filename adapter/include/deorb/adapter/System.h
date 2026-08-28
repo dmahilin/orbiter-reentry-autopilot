@@ -73,6 +73,10 @@ struct VesselContext {
   // side only.
   nav::SiteChoice siteChoice;
   bool runwayPinned = false;
+
+  // What the batch time-warp schedule last asked for. It acts only when this
+  // changes, so the pilot keeps the time controls between phase boundaries.
+  double lastScheduledWarp = 0.0;
   std::string siteChoiceError;
   std::string targetName;
   std::string siteError;

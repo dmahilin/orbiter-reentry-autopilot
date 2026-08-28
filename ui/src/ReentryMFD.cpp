@@ -117,11 +117,17 @@ bool ReentryMFD::ConsumeButton(int bt, int event) {
   }
   if (bt == 1) {
     page_ = Page::Site;
+    // The buttons change with the page, and Orbiter only re-reads their labels
+    // when it is told to. Without this the site page came up still labelled
+    // ENG/SIT/PLN, so SAV, AUT and BCK were not drawn at all and there was
+    // visibly no way back out - reported from the cockpit within the hour.
+    InvalidateButtons();
     InvalidateDisplay();
     return true;
   }
   if (bt == 2) {
     page_ = page_ == Page::Status ? Page::Plan : Page::Status;
+    InvalidateButtons();
     InvalidateDisplay();
     return true;
   }
@@ -146,11 +152,17 @@ bool ReentryMFD::ConsumeKeyBuffered(DWORD key) {
   }
   if (key == OAPI_KEY_S) {
     page_ = Page::Site;
+    // The buttons change with the page, and Orbiter only re-reads their labels
+    // when it is told to. Without this the site page came up still labelled
+    // ENG/SIT/PLN, so SAV, AUT and BCK were not drawn at all and there was
+    // visibly no way back out - reported from the cockpit within the hour.
+    InvalidateButtons();
     InvalidateDisplay();
     return true;
   }
   if (key == OAPI_KEY_P) {
     page_ = page_ == Page::Status ? Page::Plan : Page::Status;
+    InvalidateButtons();
     InvalidateDisplay();
     return true;
   }
@@ -181,6 +193,7 @@ bool ReentryMFD::siteAction(SiteAction action) {
       break;
     case SiteAction::Back:
       page_ = Page::Status;
+      InvalidateButtons();
       break;
   }
 

@@ -313,3 +313,158 @@ TEST(MoreTurnToFlyMeansMoreRangeToFly) {
     lastRange = range;
   }
 }
+
+// A named runway end is a PREFERENCE, not a restriction.
+//
+// The pilot who writes "33" has chosen a direction. They have not chosen which
+// side of the alignment cone to fly, and they have not chosen to crash rather
+// than land the other way round. Both halves of that were got wrong at once on
+// the Habana deorbit of 2026-08-28: pinning the end switched the whole
+// selection off, the one approach left was the shortest of the four, and the
+// vehicle arrived with 29.4 km of surplus energy it had nowhere to spend.
+TEST(ANamedEndIsPreferredWhileItCanBeFlown) {
+  const ApproachSelector selector = makeSelector();
+  const nav::Runway runway = northSouthRunway();
+  const nav::NoWind calm;
+
+  // Comfortably placed, so both ends are flyable and the preference decides.
+  const VehicleState state = approaching(60000.0, 0.0, 22000.0, 250.0);
+
+  std::vector<ApproachOption> all;
+  const ApproachOption free = selector.select(runway, state, calm, &all);
+  CHECK(all.size() == 4);
+
+  for (int end = 0; end < 2; ++end) {
+    std::vector<ApproachOption> options;
+    const ApproachOption chosen = selector.select(runway, state, calm, &options, end);
+    // All four are still evaluated - the preference chooses among them, it does
+    // not decide which ones get looked at.
+    CHECK(options.size() == 4);
+    // And the named end is the one flown, whether or not it was the cheapest.
+    bool endIsFlyable = false;
+    for (const ApproachOption &o : options) {
+      if (o.runwayEnd == end && o.feasible) endIsFlyable = true;
+    }
+    if (endIsFlyable) CHECK(chosen.runwayEnd == end);
+  }
+
+  // The free choice is still whatever it always was.
+  CHECK(free.runwayEnd == 0 || free.runwayEnd == 1);
+}
+
+// And it yields entirely when the named end offers nothing flyable. Landing the
+// other way round is a disappointment; not landing is not.
+TEST(ANamedEndYieldsRatherThanRefuseToLand) {
+  const ApproachSelector selector = makeSelector();
+  const nav::Runway runway = northSouthRunway();
+  const nav::NoWind calm;
+
+  // Far south and low: reaching the northern threshold means flying past the
+  // field and turning back, which this vehicle has not the height for.
+  const VehicleState state = approaching(70000.0, 0.0, 9000.0, 200.0);
+
+  std::vector<ApproachOption> options;
+  const ApproachOption chosen = selector.select(runway, state, calm, &options, 1);
+  CHECK(options.size() == 4);
+
+  bool preferredFlyable = false, anyFlyable = false;
+  for (const ApproachOption &o : options) {
+    if (o.feasible) anyFlyable = true;
+    if (o.runwayEnd == 1 && o.feasible) preferredFlyable = true;
+  }
+
+  if (anyFlyable && !preferredFlyable) {
+    // The instruction gave way, and what came back is flyable.
+    CHECK(chosen.feasible);
+    CHECK(chosen.runwayEnd == 0);
+  }
+}
+
+// The entry's reach, which is a harder constraint than the terminal's opinion.
+//
+// An approach the vehicle cannot be flown to is not a candidate, whatever the
+// terminal phase would think of it on arrival. These check that the mask really
+// is a constraint and not another term in the score.
+
+TEST(AnApproachOutOfReachIsNotChosenEvenWhenItIsCheapest) {
+  const ApproachSelector selector = makeSelector();
+  const nav::Runway runway = northSouthRunway();
+  const nav::NoWind calm;
+  const VehicleState state = approaching(60000.0, 0.0, 22000.0, 250.0);
+
+  const ApproachOption free = selector.select(runway, state, calm);
+  CHECK(free.target.valid);
+
+  bool reach[4] = {true, true, true, true};
+  reach[ApproachSelector::optionIndex(free.runwayEnd, free.hacSide)] = false;
+
+  std::vector<ApproachOption> options;
+  const ApproachOption limited = selector.select(runway, state, calm, &options, -1, reach);
+  CHECK(limited.target.valid);
+  // All four are still evaluated and reported; only the choice is restricted.
+  CHECK(options.size() == 4);
+  CHECK(!(limited.runwayEnd == free.runwayEnd && limited.hacSide == free.hacSide));
+}
+
+TEST(TheReachMaskIsCarriedOnEveryOption) {
+  const ApproachSelector selector = makeSelector();
+  const nav::Runway runway = northSouthRunway();
+  const nav::NoWind calm;
+  const VehicleState state = approaching(60000.0, 0.0, 22000.0, 250.0);
+
+  bool reach[4] = {true, false, true, false};
+  std::vector<ApproachOption> options;
+  selector.select(runway, state, calm, &options, -1, reach);
+  CHECK(options.size() == 4);
+  for (const ApproachOption &o : options) {
+    CHECK(o.reachable == reach[ApproachSelector::optionIndex(o.runwayEnd, o.hacSide)]);
+  }
+}
+
+// With nothing left in reach the selector still names the cheapest, because a
+// report of "no approach at all" helps nobody in the air.
+TEST(NothingInReachStillNamesTheCheapest) {
+  const ApproachSelector selector = makeSelector();
+  const nav::Runway runway = northSouthRunway();
+  const nav::NoWind calm;
+  const VehicleState state = approaching(60000.0, 0.0, 22000.0, 250.0);
+
+  const ApproachOption free = selector.select(runway, state, calm);
+  const bool none[4] = {false, false, false, false};
+  const ApproachOption forced = selector.select(runway, state, calm, nullptr, -1, none);
+
+  CHECK(forced.target.valid);
+  CHECK(forced.runwayEnd == free.runwayEnd);
+  CHECK(forced.hacSide == free.hacSide);
+}
+
+// Reach outranks feasibility, and it has to: the terminal phase's judgement is
+// about what it will arrive with, and it never arrives at all if the entry
+// cannot deliver the vehicle there.
+TEST(ReachOutranksFeasibility) {
+  const ApproachSelector selector = makeSelector();
+  const nav::Runway runway = northSouthRunway();
+  const nav::NoWind calm;
+
+  // Short of energy, so some approaches are rejected on their own merits.
+  const VehicleState state = approaching(60000.0, 0.0, 6000.0, 150.0);
+
+  std::vector<ApproachOption> all;
+  selector.select(runway, state, calm, &all);
+
+  int feasibleIndex = -1;
+  int rejectedIndex = -1;
+  for (const ApproachOption &o : all) {
+    const int i = ApproachSelector::optionIndex(o.runwayEnd, o.hacSide);
+    if (o.feasible && feasibleIndex < 0) feasibleIndex = i;
+    if (!o.feasible && rejectedIndex < 0) rejectedIndex = i;
+  }
+  // The situation only tests anything if it produced one of each.
+  if (feasibleIndex < 0 || rejectedIndex < 0) return;
+
+  // The flyable one is out of reach, the rejected one is not. Reach wins.
+  bool reach[4] = {false, false, false, false};
+  reach[rejectedIndex] = true;
+  const ApproachOption chosen = selector.select(runway, state, calm, nullptr, -1, reach);
+  CHECK(ApproachSelector::optionIndex(chosen.runwayEnd, chosen.hacSide) == rejectedIndex);
+}

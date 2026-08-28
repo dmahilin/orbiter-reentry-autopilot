@@ -116,7 +116,11 @@ struct TerminalState {
   double referenceEnergy = 0.0;   // energy over weight [m]
   double energyError = 0.0;
   double maxEnergy = 0.0;
-  double returnCost = 0.0;   // energy the way back from an S-turn will spend [m]
+  double returnCost = 0.0;
+    // How far sideways the return from the S-turn will carry the vehicle
+    // before its heading error is gone. The S-turn stops this far short of
+    // the centreline so that the return ends on it.
+    double returnDrift = 0.0;   // energy the way back from an S-turn will spend [m]
   double minEnergy = 0.0;
   double turnRadius = 0.0;        // current spiral radius [m]
   double turnAngle = 0.0;         // remaining alignment turn [rad]
@@ -188,6 +192,7 @@ class TaemTerminal : public ITerminal {
 
   HacGeometry hacGeometry() const override;
   void setApproachSide(int side) override;
+  void setApproachTurn(double turnAngle) override;
   bool approachCommitted() const override;
 
   // TM-104744 phase numbering, kept so the code reads against the document.
@@ -359,6 +364,10 @@ class TaemTerminal : public ITerminal {
   Leg leg_ = Leg::Acquire;
   int hacSide_ = 1;
   bool sideChosen_ = false;  // set by setApproachSide, so reset stops guessing
+
+  // The alignment turn of the chosen approach, negative when no approach has
+  // been chosen yet and the question genuinely has no answer.
+  double approachTurn_ = -1.0;
   bool stopped_ = false;
   double speedbrakeIntegral_ = 0.0;
   double radiusTrim_ = 0.0;

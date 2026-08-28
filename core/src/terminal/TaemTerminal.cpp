@@ -956,8 +956,34 @@ double TaemTerminal::consumedRangeFrom(double interfaceAltitude) const {
 
   // The spiral is a detour: it adds path without bringing the vehicle closer.
   // The run in and the final straight do both, so only the spiral comes off.
+  //
+  // How much of it there is depends on WHICH approach, and until one is chosen
+  // this question has no answer at all.
+  //
+  // It used to answer it anyway, with a half circle - pi times the mean radius,
+  // 21046 m on the Habana geometry - for every approach alike. Measured at the
+  // handover frame of that flight, the real detour of the four candidates was
+  // 52 m, 0 m, 50955 m and 49243 m. A single constant standing in for a
+  // quantity that spans fifty one kilometres at one instant is not an
+  // approximation of it; it is a different quantity. On the approach actually
+  // flown the constant was 21 km too large, and had the far end been taken it
+  // would have been 30 km too small with the sign reversed.
+  //
+  // This is why choosing the approach early, on its own, made every case on the
+  // dispersion grid worse rather than better: mean cost 23.3 to 582.8, worst
+  // 135.4 to 2349.2, bank travel 1008 to 4379 degrees, measured 2026-08-28. The
+  // entry was being told which approach to fly to while still setting aside a
+  // nominal half circle for it. Choosing well and then budgeting for something
+  // else is worse than not choosing, because at least the old code did both
+  // wrong in the same direction.
+  //
+  // So the turn comes from the chosen approach. Before there is one, the half
+  // circle stays - not because it is right, but because it is the value every
+  // flight before this one was flown on, and an unchosen approach has no better
+  // answer to offer.
   const double meanRadius = geometry_.hacRadius + 0.5 * kPi * geometry_.hacRadiusGain;
-  const double spiral = kPi * meanRadius;
+  const double turn = approachTurn_ >= 0.0 ? approachTurn_ : kPi;
+  const double spiral = turn * meanRadius;
   return std::max(groundTrack - spiral, geometry_.flareStart);
 }
 
@@ -1479,6 +1505,10 @@ bool TaemTerminal::approachCommitted() const {
   return leg_ != Leg::Acquire && leg_ != Leg::STurn;
 }
 
+void TaemTerminal::setApproachTurn(double turnAngle) {
+  if (turnAngle >= 0.0) approachTurn_ = turnAngle;
+}
+
 void TaemTerminal::setApproachSide(int side) {
   if (side == 0) return;
   sideChosen_ = true;
@@ -1650,6 +1680,7 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // instantaneous bank would put a near zero tangent in a denominator every time
   // the wings came level.
   double returnCost = 0.0;
+  double returnDrift = 0.0;
   {
     const double phi = kBankLimitSTurn * vehicle_.maxBankAngle;
     const double tanPhi = std::tan(phi);
@@ -1663,9 +1694,27 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
         const double track = headingBack * speed * speed / (g0 * tanPhi);
         returnCost = std::max(slopeInTurn - refSlope, 0.0) * track;
       }
+
+      // And how far SIDEWAYS the same return travels, which is the other half
+      // of its price and was not being charged at all.
+      //
+      // Same manoeuvre, same bank, same heading to take out. In a coordinated
+      // turn the heading closes at g tan(phi) / V while the vehicle slides
+      // across at V sin(psi), so
+      //
+      //     dy/dpsi = V^2 sin(psi) / (g tan(phi))
+      //
+      // and integrating from the present heading error down to zero gives
+      //
+      //     drift = V^2 (1 - cos psi) / (g tan(phi)).
+      //
+      // Nothing in it is a gain. It is the geometry of a turn at a bank the
+      // manoeuvre has already chosen.
+      returnDrift = speed * speed * (1.0 - std::cos(headingBack)) / (g0 * tanPhi);
     }
   }
   terminal_.returnCost = returnCost;
+  terminal_.returnDrift = returnDrift;
 
   // So the manoeuvre ends while there is still exactly enough surplus left to
   // pay for the way home.
@@ -1695,7 +1744,39 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     // So the excursion stops at the centreline. Whatever surplus is left goes
     // to the spiral trim and the speedbrake, which are the two things sized for
     // it, rather than to a manoeuvre that undoes the approach.
-    const bool crossedOver = frame.y * hacSide_ <= 0.0;
+    //
+    // Stopped where the vehicle will END UP, not where it is. Testing the
+    // present position stops the COMMAND at the centreline and the vehicle goes
+    // on across it, because at that instant the whole heading error of the
+    // manoeuvre is still to be taken out and every second of taking it out is
+    // flown sideways.
+    //
+    // Habana, 2026-08-28, and it cost the landing. The approach selection had
+    // chosen the near cone, correctly and for exactly this reason: the vehicle
+    // was 6.4 km out on that same side, converging at 14 degrees, and the cone
+    // centre lay 354 m from its own track. Cost 6.008, the cheapest of the four
+    // by a wide margin. Then the S-turn ran until y changed sign at t=4553.9
+    // and handed the lateral channel a vehicle at 722 m/s with 28.9 degrees of
+    // heading error pointing away. It carried another 7155 m across before the
+    // rate was gone, ending 7.3 km on the WRONG side of a cone it could not
+    // re-choose. The pilot took over.
+    //
+    // The return was already being paid for in energy twenty lines above and
+    // not in geometry, which is half a manoeuvre costed. The same drift term
+    // closes it. Replayed against that recording the guard ends the S-turn at
+    // t=4544.4, ten seconds earlier, at y = -2692 with 19.6 degrees to take
+    // out and 2734 m of drift left to run: it arrives within about forty metres
+    // of the centreline instead of 7.3 km beyond it.
+    //
+    // The drift term under-reads the measured excursion by a fifth - 5.6 km
+    // predicted against 7.2 km flown - because the reversal itself, plus 49.5
+    // degrees through zero to minus 48.7, is flown at the old bank before the
+    // new one takes effect. It is not modelled, and the error it leaves is in
+    // the safe direction: leaving the S-turn early spends less energy than
+    // planned, and the speedbrake and the spiral trim are sized for exactly
+    // that surplus. Leaving late crosses the centreline, and nothing is sized
+    // for that.
+    const bool crossedOver = frame.y * hacSide_ <= returnDrift;
 
     // And never while the vehicle is below its own reference altitude.
     //

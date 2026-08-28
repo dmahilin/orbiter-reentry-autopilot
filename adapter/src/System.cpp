@@ -273,16 +273,26 @@ void System::applyRunway(VesselContext &ctx) {
   // than fly the one this function happened to nominate. The nominated end
   // stays the initial target and remains what the entry aims at.
   //
-  // UNLESS the user named a designator. Then half the choice is already made
-  // and handing the runway over would let the selection undo it - it would be
-  // free to land on the opposite end, which is the one thing a pilot who wrote
-  // "33" did not ask for. The side of the alignment cone is still chosen, since
-  // that is an energy question and not a direction one.
-  if (!ctx.runwayPinned) ctx.autopilot.setRunway(runway);
+  // The runway ALWAYS goes over. A named designator pins the END inside the
+  // selection rather than replacing the selection.
+  //
+  // This used to withhold the runway entirely when the end was pinned, and the
+  // comment claimed the side of the cone was still chosen. It was not: without
+  // a runway the selector has nothing to select among, and hac_side, rwy_end
+  // and appr_cost read zero for the whole of the Habana deorbit of 2026-08-28.
+  // Four candidate approaches became one, the shortest of them, and the vehicle
+  // arrived with 29.4 km of surplus energy height it had no path left to spend.
+  // It overflew the threshold and hit the ground 10 km short.
+  //
+  // The side is worth tens of kilometres of path and it is the terminal phase's
+  // only real lever against a surplus. A pilot who writes "33" has chosen a
+  // direction, not a trajectory.
+  ctx.autopilot.setRunway(runway, ctx.runwayPinned ? ctx.runwayEnd : -1);
 
   oapiWriteLogV("DeorbMFD: landing site %s runway %02d%s, heading %.1f deg, length %.0f m",
                 ctx.targetName.c_str(), designator,
-                ctx.runwayPinned ? " (pinned by site.json)" : " (autopilot may reselect)",
+                ctx.runwayPinned ? " (end preferred, side chosen)"
+                                 : " (autopilot chooses end and side)",
                 target.heading * 180.0 / 3.14159265358979323846, runway.length);
 }
 
@@ -526,9 +536,38 @@ void System::step(double simt, double simdt) {
                         ctx.state.altitude - ctx.autopilot.target().elevation,
                         ctx.autopilot.burnCountdown(),
                         ctx.autopilot.phase() == Phase::DeorbitCoast);
-      if (want > 0.0 && std::fabs(oapiGetTimeAcceleration() - want) > 1e-6) {
+      // Not while the simulation is paused.
+      //
+      // oapiGetTimeAcceleration returns 0 when paused, so the test below saw a
+      // difference and set the acceleration - which resumes the simulation. The
+      // module was taking the pause key away from the pilot, and the log has the
+      // fingerprint: a "time acceleration 0 -> 1" line the moment it happened.
+      //
+      // A pause is the one command that must always belong to the person at the
+      // keyboard.
+      // Set it only when the SCHEDULE changes its mind, never to enforce it.
+      //
+      // This compared the schedule's wish against the current acceleration every
+      // step, so any change the pilot made was undone within one frame: the
+      // module held the time controls for the whole flight and would not give
+      // them back. Reported from the cockpit as "I cannot set the acceleration
+      // myself", which is exactly what it was.
+      //
+      // Now the module acts at its own phase boundaries - out of warp before
+      // ignition, back up for the coast, down to ten for the entry, down to one
+      // below twenty kilometres - and between them the pilot has the keys. If
+      // they choose to sit at one through the coast, that is their flight.
+      //
+      // Not while paused either. oapiGetTimeAcceleration returns 0 when paused,
+      // so the old test saw a difference and resumed the simulation. A pause is
+      // the one command that must always belong to the person at the keyboard.
+      const double now = oapiGetTimeAcceleration();
+      const bool scheduleChanged = std::fabs(want - ctx.lastScheduledWarp) > 1e-6;
+      if (want > 0.0) ctx.lastScheduledWarp = want;
+      if (want > 0.0 && scheduleChanged && !oapiGetPause() && now > 0.0 &&
+          std::fabs(now - want) > 1e-6) {
         oapiWriteLogV("DeorbMFD: time acceleration %.0f -> %.0f (q %.0f Pa, height %.0f m)",
-                      oapiGetTimeAcceleration(), want, ctx.state.dynPressure,
+                      now, want, ctx.state.dynPressure,
                       ctx.state.altitude - ctx.autopilot.target().elevation);
         oapiSetTimeAcceleration(want);
       }

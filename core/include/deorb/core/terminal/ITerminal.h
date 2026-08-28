@@ -155,6 +155,11 @@ class ITerminal {
   // made outside and handed in. Ignored by strategies that do not align.
   virtual void setApproachSide(int side) { (void)side; }
 
+  // The alignment turn the chosen approach will fly. The terminal range depends
+  // on it and cannot be computed without it, so this is what the entry has to
+  // be told before its own handover point means anything.
+  virtual void setApproachTurn(double turnAngle) { (void)turnAngle; }
+
   // True once the approach can no longer be changed. The selection is re-run
   // every cycle until this goes true, because the energy it scores against is
   // still moving; after it, a change of runway end would ask for a reversal at

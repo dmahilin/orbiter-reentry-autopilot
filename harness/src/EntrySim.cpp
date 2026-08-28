@@ -413,7 +413,20 @@ int main(int argc, char **argv) {
                    //
                    // aoa_deg and bank_deg above are COMMANDS. These are what the
                    // vehicle did, and h_agl is the datum the guidance regulates.
-                   "aoa_act,bank_act,h_agl,href,hdot_ref,predicted,veh_x,veh_y\n");
+                   "aoa_act,bank_act,h_agl,href,hdot_ref,predicted,veh_x,veh_y,"
+                   // The approach choice, and the reach it is being made
+                   // inside. Without these the harness can report that a
+                   // run got worse but not which of the four approaches
+                   // it was aiming at when it did, which is exactly the
+                   // question the choice was moved earlier to answer.
+                   //
+                   // fp_min and fp_max are the range the entry can still
+                   // fly at its steepest and its shallowest; asked_0 to
+                   // asked_3 are what each approach wants of it, in the
+                   // order optionIndex gives. An approach leaves the set
+                   // when its asked value walks outside that pair, and
+                   // these eight columns are the whole of that event.
+                   "appr_live,appr_reach,fp_min,fp_max,asked_0,asked_1,asked_2,asked_3\n");
     }
   }
 
@@ -536,7 +549,8 @@ int main(int argc, char **argv) {
                    // cost of computing them was already paid; only the record
                    // was missing.
                    "%s,%.0f,%.3f,%.3f,%.2f,%.3f,%.1f,"
-                   "%.2f,%.2f,%.1f,%.1f,%.3f,%.1f,%.1f,%.1f\n",
+                   "%.2f,%.2f,%.1f,%.1f,%.3f,%.1f,%.1f,%.1f,"
+                   "%d,%d,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f\n",
                    state.time, state.lat / kDeg, state.lon / kDeg,
                    heightAboveRunway, state.groundSpeed, state.mach, state.fpa / kDeg,
                    state.dragAccel, command.bank / kDeg, command.aoa / kDeg,
@@ -555,7 +569,15 @@ int main(int argc, char **argv) {
                                                                      state.radius),
                    state.aoa / kDeg, state.bank / kDeg, heightAboveRunway,
                    td.referenceAltitude, td.referenceAltitudeRate, td.predictedRange,
-                   td.vehicleX, td.vehicleY);
+                   td.vehicleX, td.vehicleY,
+                   autopilot.approachLive() ? 1 : 0,
+                   (autopilot.approachReachable(0, -1) ? 1 : 0) |
+                       (autopilot.approachReachable(0, 1) ? 2 : 0) |
+                       (autopilot.approachReachable(1, -1) ? 4 : 0) |
+                       (autopilot.approachReachable(1, 1) ? 8 : 0),
+                   autopilot.reachMin(), autopilot.reachMax(),
+                   autopilot.approachAsked(0, -1), autopilot.approachAsked(0, 1),
+                   autopilot.approachAsked(1, -1), autopilot.approachAsked(1, 1));
     }
 
     previousAltitude = state.altitude;
