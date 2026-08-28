@@ -100,6 +100,7 @@ class DragProfileGuidance : public IGuidance {
   Phase phase_ = Phase::Standby;
   int bankSign_ = 1;
   double commandedBank_ = 0.0;  // magnitude and sign, rate limited [rad]
+  double commandedSpeedbrake_ = 0.0;  // rate limited towards the demand
   bool started_ = false;
 
   // Attitude ceiling learned from the effectors. Zero means the schedule is

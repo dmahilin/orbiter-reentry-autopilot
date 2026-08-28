@@ -53,6 +53,11 @@ struct Diagnostics {
   double referenceAltitude = 0.0;      // [m above the runway]
   double referenceAltitudeRate = 0.0;  // [m/s]
   double verticalAccelCommand = 0.0;   // [m/s^2]
+  // The measured shortfall between the vertical acceleration commanded and the
+  // one the vehicle achieved, filtered. Published because an adaptive term that
+  // cannot be seen in a recording is a term nobody can argue with: through the
+  // flare it reached 0.394 m/s2, which is a third of what was being asked for.
+  double verticalAccelBias = 0.0;      // [m/s^2]
   double altitudeRate = 0.0;           // what the vehicle is actually doing [m/s]
   double verticalIntegral = 0.0;       // the vertical loop's integrator state
 

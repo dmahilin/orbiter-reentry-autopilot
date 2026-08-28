@@ -4,6 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
+#include <cstdlib>
+#include <cstdio>
 #include <fstream>
 
 #include "Orbitersdk.h"
@@ -59,6 +62,53 @@ bool readPlanetModel(OBJHANDLE hPlanet, PlanetModel &planet) {
                             : 0.0;
       if (g0 > 0.0 && prm.rho > 0.0) planet.scaleHeight = prm.p / (prm.rho * g0);
       if (prm.T > 0.0) planet.speedOfSoundSL = std::sqrt(atm->gamma * atm->R * prm.T);
+
+      // And the real thing, sampled from the same function Orbiter uses to fly
+      // the vehicle. Not a fit and not a model: the values themselves.
+      //
+      // The exponential above is a SEA LEVEL statement and is wrong by a factor
+      // of three at fifty kilometres and twenty at a hundred, measured against
+      // 76970 recorded samples. Inside Orbiter that never mattered, because
+      // Orbiter computes the forces; it mattered enormously in the 3-DOF model,
+      // which had nothing else to fly in, and it is why the harness and the
+      // simulator disagreed about the whole entry.
+      //
+      // A kilometre to eighty and two above it: the interesting structure is the
+      // stratopause and the mesosphere, and above eighty there is little enough
+      // air that the interpolation error is smaller than the force it produces.
+      planet.densityAltitude.clear();
+      planet.densityValue.clear();
+      for (double h = 0.0; h <= 200000.0; h += (h < 80000.0 ? 1000.0 : 2000.0)) {
+        ATMPARAM at;
+        oapiGetPlanetAtmParams(hPlanet, planet.meanRadius + h, &at);
+        if (!(at.rho > 0.0)) break;   // above the atmosphere, and the edge holds
+        planet.densityAltitude.push_back(h);
+        planet.densityValue.push_back(at.rho);
+      }
+      oapiWriteLogV("DeorbMFD: atmosphere sampled, %d points, rho %.4g at 0 m, %.4g at %.0f km",
+                    static_cast<int>(planet.densityValue.size()),
+                    planet.densityValue.empty() ? 0.0 : planet.densityValue.front(),
+                    planet.densityValue.empty() ? 0.0 : planet.densityValue.back(),
+                    planet.densityAltitude.empty() ? 0.0
+                                                   : planet.densityAltitude.back() / 1000.0);
+
+      // Written out on request so the 3-DOF model can fly the same air without
+      // Orbiter present. One file, generated, never hand-edited.
+      const char *dump = std::getenv("DEORB_ATMDUMP");
+      if (dump && dump[0] != '0' && !planet.densityValue.empty()) {
+        const std::string path = orbiterRoot() + "\\deorb_atmosphere.txt";
+        if (std::FILE *f = std::fopen(path.c_str(), "w")) {
+          std::fprintf(f, "# Orbiter's own atmosphere, sampled with "
+                          "oapiGetPlanetAtmParams.\n"
+                          "# altitude_m  density_kg_m3\n");
+          for (std::size_t i = 0; i < planet.densityValue.size(); ++i) {
+            std::fprintf(f, "%9.0f %14.7e\n", planet.densityAltitude[i],
+                         planet.densityValue[i]);
+          }
+          std::fclose(f);
+          oapiWriteLogV("DeorbMFD: atmosphere written to %s", path.c_str());
+        }
+      }
     }
   }
 

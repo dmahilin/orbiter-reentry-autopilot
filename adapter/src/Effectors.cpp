@@ -93,7 +93,8 @@ double naturalFrequency(double accel, double saturationError, double dt) {
 
 
 double Effectors::axisDemand(double error, double rate, double accel, double dt,
-                             AxisIntegral &integral, double saturationError) {
+                             AxisIntegral &integral, double saturationError,
+                             bool clearOnLargeError) {
   if (accel <= 0.0 || dt <= 0.0) return 0.0;
 
   // Proportional and derivative, with the rate it asks for limited to the rate
@@ -221,41 +222,78 @@ double Effectors::axisDemand(double error, double rate, double accel, double dt,
   // there. Cleared rather than frozen, so a manoeuvre does not deliver a stale
   // integral to the attitude it ends on.
   if (std::fabs(error) > scaleFor(saturationError)) {
-    integral.value = 0.0;
+    // Cleared only where a large error means the command moved. Where it means
+    // the vehicle is losing, the integral is the one term still fighting and is
+    // frozen instead - see Command::attitudeErrorIsSlew for the measurements
+    // that separate the two.
+    if (clearOnLargeError) integral.value = 0.0;
   } else if (std::fabs(demand) < accel || (demand > 0.0) != (error > 0.0)) {
     integral.value += error * dt;
   }
 
-  // And bounded, because the band alone does not bound it.
+  // NOT bounded by a share of the axis authority. That was tried and it was
+  // wrong, and the measurement that killed it is worth keeping.
   //
-  // The band stops the integral collecting through a slew. It says nothing
-  // about how large it may grow once inside, and the only other ceiling is the
-  // freeze test, which lets the integral run up until the integral TERM alone
-  // very nearly saturates the axis by itself. Measured in vacuum on the flight
-  // of 2026-08-27: 78 per cent of the full authority of the axis, held by the
-  // integral, with the proportional and rate terms left the remaining fifth to
-  // work in. Simulating the implemented law on a 140 degree step, removing only
-  // this term takes the overshoot from 7.25 degrees to exactly zero and leaves
-  // the peak rate unchanged - so the settling overshoot is the integral, all of
-  // it, and not the rate profile.
+  // The reasoning was that an integral exists to cancel a steady moment, not to
+  // fly the vehicle, so it must not take the authority the rest of the loop
+  // needs to respond with - and half was written down as a decision rather than
+  // a derivation, which it was. What it missed is that holding forty degrees of
+  // angle of attack against the airflow IS cancelling a steady moment, and that
+  // moment is most of what the axis can produce.
   //
-  // An integral on an attitude loop is there to cancel a steady moment - out of
-  // trim air, a mass offset, a target that moves at a constant rate. It is not
-  // there to fly the vehicle, and it must not be able to take the authority the
-  // rest of the loop needs to respond with.
+  // Measured on two flights of the same vehicle through the same entry, one
+  // before the cap and one after:
   //
-  // Half is a decision, not a derivation, and is written as one. There is no
-  // measurement of this vehicle's largest steady moment to size it against; when
-  // there is, this becomes that number. What is not a decision is that some
-  // bound has to exist: with none, the term that exists to remove a residue can
-  // end up holding four fifths of the control.
-  constexpr double kIntegralAuthorityShare = 0.5;
-  const double wn3 = wn * wn * wn;
-  if (wn3 > 1e-12) {
-    const double limit = kIntegralAuthorityShare * accel / wn3;
-    integral.value = std::clamp(integral.value, -limit, limit);
-  }
-
+  //                          integral term, as a share of axis authority
+  //                             maximum    mean     held 40 deg
+  //   uncapped                     91%      73%          100% of samples
+  //   capped at half               50%      35%           30%
+  //
+  // With the cap the elevator sat on its stop, the demand asked for 0.74 rad/s2
+  // against 0.295 available, and the angle of attack slid from 40 degrees to 17
+  // as the dynamic pressure built - which at Mach 21 is not a control problem,
+  // it is the thermal protection turning away from the flow. The project owner
+  // called it from the cockpit before the telemetry was read: something is
+  // interfering in the control loops.
+  //
+  // What DOES bound the integral is the band above: it collects only inside the
+  // linear region and is cleared outside it, so it cannot wind through a slew.
+  //
+  // Back-calculation anti-windup was added here on 2026-08-28 and REMOVED the
+  // same night, because it was flown and it was a disaster. Kept as a warning,
+  // because the argument for it is a good one and somebody will make it again.
+  //
+  // The observation was real: measured over two 400 km entries, the pitch
+  // integral alone reached 2.7 and 3.6 times the acceleration the axis can
+  // produce. The reasoning was standard: whatever the demand loses to the stops
+  // should be taken back out of the integral, and this file already does exactly
+  // that for the speedbrake.
+  //
+  // What was written was
+  //
+  //     if (delivered != demand) integral.value += (delivered - demand) / wn^3;
+  //
+  // and wn^3 is about a thousandth, so that removes the WHOLE excess in one
+  // step. It is a deadbeat correction - the same fault as a gain of 1/dt in
+  // another costume - and it turned a bounded integral into a violently
+  // oscillating one.
+  //
+  // Flown on the 400 km deorbit immediately afterwards, against the flight two
+  // hours earlier that differed in nothing else:
+  //
+  //     integral over authority, in air     0.92 peak  ->  27.53 peak
+  //     angle of attack error above 35 deg  -0.01 mean ->  -13.01 mean
+  //                                         -0.74 worst -> -219.99 worst
+  //     the entry                           flew        ->  fell out of the sky,
+  //                                         79 km to 1.3 km in 156 seconds
+  //
+  // Two lessons, and the second is the important one. Back-calculation needs its
+  // own tracking time constant; dividing by the integral gain is not a slower
+  // version of the right answer, it is a different and unstable law. And the
+  // problem it was aimed at was not the emergency it looked like: 2.7 and 3.6
+  // were VACUUM figures, where clearOnLargeError already deals with the slew,
+  // and in the air the integral never passed 0.92 of authority on a flight that
+  // landed 2 m off the centreline.
   return demand;
 }
 
@@ -436,7 +474,29 @@ void Effectors::holdAttitude(VESSEL *vessel, const VehicleProfile &profile,
   // NOT YET FLOWN. It can only act while thrustAxisTolerance is non-zero, which
   // is during the deorbit burn, and that needs a flight from orbit rather than
   // the forty kilometre scenario every test today has used.
-  const double pointing = command.thrustAxisTolerance;
+  // Only while the engine is actually burning, which is the only time the
+  // tolerance is an argument about anything.
+  //
+  // The field's own justification is that a pointing error costs the BURN a
+  // factor of cos of itself, so below the tolerance the jets are spending
+  // propellant to improve a number already inside the noise of the thing it
+  // feeds. That argument has no force while the vehicle is merely waiting for
+  // ignition: there is no burn to protect, and all the deadband buys there is
+  // wander.
+  //
+  // And wander is what it bought. Reported from the cockpit on the first flight
+  // that ever exercised it, and measured: through the pre-burn hold the yaw
+  // error swung between -2.9 and +2.8 degrees with a period near twenty seconds,
+  // the jets firing 9 per cent of the time to push it back each way. That is a
+  // deadband limit cycle, and the rate half that was supposed to prevent it was
+  // useless: wn is sqrt(0.17/0.0447) = 1.95 rad/s, so wn * tolerance allows five
+  // degrees a second and the vehicle can sail straight through the whole
+  // deadband while the test calls it quiet.
+  //
+  // Gating on the throttle rather than tightening the rate half, because the
+  // rate half was never the point. The tolerance describes what the burn can
+  // afford, so it applies while the burn is happening.
+  const double pointing = command.throttle > 0.0 ? command.thrustAxisTolerance : 0.0;
   const auto quiet = [&](double error, double rate, double accel) {
     if (pointing <= 0.0) return false;
     const double wn = naturalFrequency(accel, pointing, dt);
@@ -447,17 +507,20 @@ void Effectors::holdAttitude(VESSEL *vessel, const VehicleProfile &profile,
       quiet(errorPitch, avel.x, pitchAccel)
           ? 0.0
           : inertiaPitch * axisDemand(errorPitch, avel.x, pitchAccel, dt, pitchIntegral_,
-                                      command.attitudeSaturationError);
+                                      command.attitudeSaturationError,
+                                      command.attitudeErrorIsSlew);
   const double demandYaw =
       quiet(errorYaw, avel.y, yawAccel)
           ? 0.0
           : inertiaYaw * axisDemand(errorYaw, avel.y, yawAccel, dt, yawIntegral_,
-                                    command.attitudeSaturationError);
+                                    command.attitudeSaturationError,
+                                    command.attitudeErrorIsSlew);
   const double demandRoll =
       quiet(errorRoll, avel.z, rollAccel)
           ? 0.0
           : inertiaRoll * axisDemand(errorRoll, avel.z, rollAccel, dt, rollIntegral_,
-                                     command.attitudeSaturationError);
+                                     command.attitudeSaturationError,
+                                     command.attitudeErrorIsSlew);
 
   // The surfaces take over from the jets as the air arrives, and the jets go
   // quiet by themselves.
@@ -571,11 +634,27 @@ void Effectors::holdAttitude(VESSEL *vessel, const VehicleProfile &profile,
     // the limit both in force.
     //
     // So the rudder is silenced and the vehicle is left to roll on its wheels
-    // and its brakes. If it tracks the centreline acceptably, steering can be
-    // added back afterwards as its own loop with its own measured gain, sized
-    // against a vehicle on wheels rather than one in flight. If it does not,
-    // the drift is now a measurement rather than a guess. Either way this is
-    // the one change in this build, so the next recording answers one question.
+    // and its brakes. That was written as an isolation step with a promise to
+    // add steering back as its own loop.
+    //
+    // ANSWERED 2026-08-28, and the answer is that it is not needed. Seven
+    // consecutive rollouts of the 400 km deorbit, every one of them:
+    //
+    //     touchdown 2 m off the centreline
+    //     stop      within 1 m
+    //     worst excursion on the roll   2 m
+    //     rudder used                   never, 0.00 throughout
+    //
+    // The runway is 45 m wide. A vehicle that stays inside two metres of the
+    // centreline with nothing steering it does not have a steering problem, and
+    // the one time a steering loop WAS flown it put the vehicle off the runway
+    // at 130 m/s on half a degree of heading error.
+    //
+    // So this is not a gap waiting to be filled. It is a loop the vehicle does
+    // not need, and adding one would be adding a way to fail to something that
+    // does not currently fail. If a crosswind case or a different vehicle ever
+    // shows drift, sim3dof now models the rollout and can score a loop before it
+    // is flown - which is what was missing when the first one was written.
     groundRudder_ = 0.0;
 
     appliedAileron_ = 0.0;

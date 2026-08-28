@@ -30,9 +30,34 @@ DEFAULT = r"C:/Orbiter2024/deorb_flight_DeltaGlider.csv"
 
 # The aim point and the requirement, so the report says what it is judging
 # against rather than leaving the reader to remember.
-AIM_POINT = 670.0        # m past the threshold, touchdown_aim_point
 ERROR_LIMIT = 10.0       # m, below 1000 m, set by the project owner
 RUNWAY_LENGTH = 5131.0   # m, Shuttle Landing Facility 33
+
+
+def profile_value(key, default, path="config/vehicles/DeltaGlider.cfg"):
+  """One source of truth for a number the profile already states.
+
+  Both this and tools/score.py carried their own copy of the aim point, and a
+  copy of a number that lives somewhere else is a number that will disagree with
+  it. It did: the profile moved to 507 m and the score went on judging against
+  670, which made the comparison that justified the move meaningless.
+  """
+  try:
+    with open(path) as fh:
+      for line in fh:
+        line = line.split("#", 1)[0]
+        if "=" not in line:
+          continue
+        name, _, value = line.partition("=")
+        if name.strip() == key:
+          return float(value)
+  except (OSError, ValueError):
+    pass
+  return default
+
+# Read, not copied. This was 670.0 written out here, and when the profile moved
+# to 507 the score went on judging against the old number.
+AIM_POINT = profile_value("touchdown_aim_point", 670.0)
 
 
 def load(path):

@@ -258,6 +258,69 @@ def stall_speed(mass):
   return math.sqrt(2.0 * mass * 9.81 / (SEA_LEVEL_DENSITY * WING_AREA * cl_max))
 
 
+# MEASURED  tools/aoa_limit.py over 41823 trimmed samples from five recorded
+#           flights. The dynamic pressure at which each angle of attack stops
+#           being holdable, and the derivation needs no aerodynamic constant at
+#           all.
+#
+#           In a trimmed sample the moments balance, so the pitch jets are
+#           holding exactly the part of the aerodynamic moment the elevator
+#           could not reach. The elevator is on its stop in 98 per cent of
+#           samples above fifteen degrees, and its share scales with dynamic
+#           pressure exactly as the moment it opposes does; the jets are a
+#           constant torque. So the jets' share per pascal, j = T_rcs * level / q,
+#           fixes the limit as q_hold = T_rcs / j, with T_rcs the vacuum figure
+#           that no aerodynamics could have contaminated.
+#
+#           The curve is not monotonic and that is the point of having it. It
+#           falls to a minimum near twenty degrees, where the wing's lift
+#           coefficient peaks (DeltaGlider.cpp VLiftCoeff: CL is 1.0 at 20 deg
+#           against 0.457 at 40) and so does the nose-down moment. The entry
+#           schedule sweeps straight through that trough on its way from forty
+#           degrees to ten.
+#
+#           The old single-number model assumed the limit RELAXES as the
+#           attitude bleeds off, interpolating up to the structural figure. At
+#           22.5 degrees that allowed 132 kPa where the measurement says 2038 Pa.
+PITCH_AUTHORITY_NOTE = [
+    "# MEASURED  tools/aoa_limit.py, 41823 trimmed samples from five flights.",
+    "#           In trimmed flight the moments balance, so the pitch jets are",
+    "#           holding exactly the part of the aerodynamic moment the elevator",
+    "#           could not reach. The elevator is on its stop in 98 per cent of",
+    "#           samples above fifteen degrees. Its share scales with dynamic",
+    "#           pressure as the moment it opposes does; the jets are a constant",
+    "#           torque. So j = T_rcs * level / q fixes q_hold = T_rcs / j, with",
+    "#           T_rcs the vacuum measurement. No aerodynamic constant enters.",
+    "#",
+    "#           The curve is NOT monotonic. It falls to a minimum near twenty",
+    "#           degrees, where the wing's lift coefficient peaks (VLiftCoeff:",
+    "#           CL 1.0 at 20 deg against 0.457 at 40) and so does the nose-down",
+    "#           moment. The entry schedule sweeps through that trough on its way",
+    "#           from forty degrees to ten, and the model this replaces assumed",
+    "#           the limit RELAXES there: it allowed 132 kPa at 22.5 degrees",
+    "#           against a measured 2038 Pa.",
+    "#",
+    "#           Outside the listed angles the edge value holds. The first row is",
+    "#           the weakest: 347 samples with a tenth to ninetieth percentile",
+    "#           spread of 4643 to 16922 Pa. Everything from 17.5 degrees up is",
+    "#           tight - the two rows carrying the entry attitude rest on 38171",
+    "#           samples and span 3876 to 3908 Pa between them. A row at 7.5",
+    "#           degrees was measured at 48571 Pa and is NOT listed: its spread",
+    "#           was 20 kPa to 777 kPa, which is not a measurement.",
+]
+
+# aoa_deg, hold_pa, samples
+PITCH_AUTHORITY = [
+    (2.5, 22658, 9173),
+    (7.5, 16546, 1687),
+    (12.5, 5768, 347),
+    (17.5, 3823, 2341),
+    (22.5, 2038, 281),
+    (32.5, 3017, 570),
+    (37.5, 3903, 21541),
+    (42.5, 3898, 16630),
+]
+
 def main():
   vs = stall_speed(REFERENCE_LANDING_MASS)
 
@@ -306,7 +369,7 @@ def main():
   print("#           below it, because the drag loop overshoots the reference and")
   print("#           a limit set exactly at the loss point is reached by the")
   print("#           overshoot alone.")
-  print("hold_dyn_pressure_at_entry_aoa = 4775")
+  print("hold_dyn_pressure_at_entry_aoa = 4030")
   print("# SOURCE  DeltaGlider.h:134, WINGLOAD_MAX, the vessel's own damage limit.")
   print("max_wing_load = %.0f" % MAX_WING_LOAD)
   print("# CANDIDATE  Design limit on total aerodynamic acceleration, far below")
@@ -449,6 +512,13 @@ def main():
       for line in textwrap.wrap(note, 70):
         print("# %s" % line)
     print("%s = %s" % (key, repr(value)))
+  print()
+  for line in PITCH_AUTHORITY_NOTE:
+    print(line)
+  print("[pitch_authority]")
+  print("# aoa_deg   hold_pa      # samples the row rests on")
+  for aoa_deg, q, n in PITCH_AUTHORITY:
+    print("  %5.1f %9.0f    # %d" % (aoa_deg, q, n))
   print()
   print("# SOURCE  Evaluated from VLiftCoeff and HLiftCoeff (DeltaGlider.cpp:107")
   print("#         and 132) with oapiGetInducedDrag and oapiGetWaveDrag as")

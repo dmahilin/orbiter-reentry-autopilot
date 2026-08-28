@@ -5,6 +5,7 @@
 #include <cmath>
 #include <string>
 #include <cstdio>
+#include <fstream>
 
 #include "Orbitersdk.h"
 #include "deorb/adapter/Install.h"
@@ -95,7 +96,37 @@ void FlightRecorder::start(const std::string &vesselName) {
   for (int i = kFlightsKept - 1; i >= 1; --i) {
     std::rename(indexedPath(stem, i).c_str(), indexedPath(stem, i + 1).c_str());
   }
-  std::rename(path_.c_str(), indexedPath(stem, 1).c_str());
+
+  // The one rename that matters, and it is checked.
+  //
+  // The others shifting old files along can fail harmlessly. This one moves the
+  // recording that is about to be overwritten, and if it fails the fopen below
+  // truncates the very file the rotation exists to save - which is the original
+  // fault wearing the fix as a disguise. It fails for an ordinary reason: on
+  // Windows a file open in another program cannot be renamed, and the program
+  // holding it open is usually the analysis that is reading the last flight.
+  //
+  // So a failed rotation moves the NEW recording aside instead of the old one.
+  // Nothing is lost, the log says where the file went, and the flight is still
+  // recorded.
+  bool rotated = true;
+  if (std::ifstream previous{path_}; previous.good()) {
+    previous.close();
+    rotated = std::rename(path_.c_str(), indexedPath(stem, 1).c_str()) == 0;
+  }
+  if (!rotated) {
+    for (int i = 2; i <= 99; ++i) {
+      const std::string alternative = stem + ".new" + std::to_string(i) + ".csv";
+      std::ifstream taken{alternative};
+      if (!taken.good()) {
+        oapiWriteLogV("DeorbMFD: %s could not be rotated, probably open elsewhere. "
+                      "This flight goes to %s instead, and the previous one is kept.",
+                      path_.c_str(), alternative.c_str());
+        path_ = alternative;
+        break;
+      }
+    }
+  }
 
   file_ = std::fopen(path_.c_str(), "w");
   if (!file_) {
@@ -135,7 +166,7 @@ void FlightRecorder::start(const std::string &vesselName) {
                "hac_x,hac_y,hac_r2,brg_hac,tan_off,hdg_want,hac_side,rwy_end,appr_cost,"
                "predicted,veh_x,veh_y,aoa_ceil,"
                "aileron,elevator,rudder,rcs_roll,rcs_pitch,rcs_yaw,"
-               "throttle,sb_notch,gear,roll_sat,pitch_sat,"
+               "throttle,sb_notch,gear,roll_sat,pitch_sat,vbias,"
                // Appended, not inserted, because every analysis script and the
                // harness read this file by column position.
                //
@@ -212,6 +243,7 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
   double tBrgHac = 0.0, tTanOff = 0.0, tHdgWant = 0.0;
   int tHacSide = 0;
   double tPredicted = 0.0, tVehX = 0.0, tVehY = 0.0;
+  double tVBias = 0.0;
   if (const auto *taem =
           dynamic_cast<const deorb::terminal::TaemTerminal *>(autopilot.terminalStrategy())) {
     const deorb::terminal::Diagnostics &td = taem->diagnostics();
@@ -226,6 +258,7 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
     tHdgWant = td.desiredHeading;
     tHacSide = td.hacSide;
     tPredicted = td.predictedRange;
+    tVBias = td.verticalAccelBias;
     tVehX = td.vehicleX;
     tVehY = td.vehicleY;
   }
@@ -238,7 +271,8 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                "%.0f,%.0f,%.0f,%.2f,%.2f,%.2f,%d,%d,%.3f,"
                "%.0f,%.0f,%.0f,%.2f,"
                "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,"
-               "%.3f,%d,%d,%d,%d,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%.4f\n",
+               "%.3f,%d,%d,%d,%d,%.4f,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,"
+               "%.4f\n",
                simt, state.lat * kRadToDeg, state.lon * kRadToDeg, state.altitude,
                // The datum, and the height that is actually regulated.
                //
@@ -281,6 +315,7 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                effectors.rcsRoll, effectors.rcsPitch, effectors.rcsYaw,
                effectors.throttle, effectors.speedbrakeNotch, effectors.gearDown ? 1 : 0,
                effectors.rollSaturated ? 1 : 0, effectors.pitchSaturated ? 1 : 0,
+               tVBias,
                state.heading * kRadToDeg, effectors.wheelBrake,
                // The roll loop's error and demand, and the pitch loop's error.
                // All three were computed every step and published nowhere, and

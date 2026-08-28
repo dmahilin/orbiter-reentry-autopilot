@@ -16,6 +16,29 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kMinSpeed = 1.0;
 
+// Wheel stop. Below this the vehicle is not rolling and the flight is over.
+//
+// Deliberately not kMinSpeed. They were the same number once and that is exactly
+// why the stop was never detected: the test compared a speed floored at kMinSpeed
+// against kMinSpeed. Half a metre per second is under a walking pace and above
+// the numerical noise of a vehicle sitting on its wheels.
+constexpr double kStoppedSpeed = 0.5;
+
+// How long the vertical acceleration bias takes to settle.
+//
+// Long enough that one noisy difference of a differentiated signal cannot move
+// it, short enough to act inside a flare that lasts about twelve seconds. Two
+// seconds is about six samples at the rate the guidance runs.
+//
+// CANDIDATE. The number is a judgement; the bias it estimates is a measurement.
+constexpr double kAccelBiasTime = 2.0;    // [s]
+
+// And a hard bound on it, because it is a feedback path on a differentiated
+// signal and one bad step must not be able to fly the vehicle. A metre per
+// second squared is a tenth of a g and comfortably larger than the 0.394 that
+// was measured.
+constexpr double kAccelBiasLimit = 1.0;   // [m/s^2]
+
 // --- What transfers from TM-104744 and what does not -------------------------
 //
 // The Shuttle document supplies two kinds of number. Dimensionless shape
@@ -784,6 +807,7 @@ void TaemTerminal::reset(const VehicleState &state, const nav::NavSolution &navS
                          const Target &target) {
   phase_ = Phase::Taem;
   captured_ = false;
+  aboveGlideSlope_ = false;
   sinkHoldStarted_ = false;
   leg_ = Leg::Acquire;
 
@@ -853,6 +877,11 @@ void TaemTerminal::reset(const VehicleState &state, const nav::NavSolution &navS
   stopped_ = false;
   speedbrakeIntegral_ = 0.0;
   verticalIntegral_ = 0.0;
+  verticalAccelBias_ = 0.0;
+  lastVerticalSaturated_ = false;
+  lastHdot_ = 0.0;
+  lastVerticalAccel_ = 0.0;
+  haveLastVertical_ = false;
   radiusTrim_ = 0.0;
   lastBank_ = 0.0;
 
@@ -1041,13 +1070,18 @@ double TaemTerminal::predictedRange(const RunwayFrame &frame, const VehicleState
   // algorithm "used to start with the last guidance phase (3), but as part of
   // the OTT modifications, this start was delayed until XCIR < DR4 to provide a
   // smooth range calculation transition".
-  if (leg_ == Leg::Prefinal || leg_ == Leg::Flare || leg_ == Leg::Rollout ||
-      leg_ == Leg::Stopped) {
-    turnAngle = 0.0;
-    turnRadius = rolloutRadius();
-    (void)state;
-    return frame.range;
-  }
+  // The leg no longer decides this. The GEOMETRY does, further down, and the
+  // wrap is killed where it happens instead of being fenced off by a leg name.
+  //
+  // Keying it on the leg produced a step, because the leg changes while there is
+  // still turn left to fly. Measured on the 400 km deorbit of 2026-08-27: at the
+  // boundary the spiral branch returned 17053 m and frame.range was 14468, a
+  // step of -2585 m in one cycle, which took the published reference height down
+  // 713 m and flipped the tracking error from -299 m to +412 m.
+  //
+  // The two expressions are not discontinuous by themselves. With the vehicle
+  // exactly ON the spiral at the rollout sweep they agree to under a metre. The
+  // step is made by the vehicle being OFF the spiral and by the clamp below.
 
   // Ground track predictor, section 3.7. Range the long way: to the alignment
   // spiral, around it, and down final. Using straight line distance instead
@@ -1098,6 +1132,19 @@ double TaemTerminal::predictedRange(const RunwayFrame &frame, const VehicleState
   // in-flight knob for an energy error here is the spiral radius trim, which is
   // the mechanism TM-104744 uses and which this file already implements.
   sweep = nav::wrapTwoPi(sweep);
+
+  // Past the rollout radial the difference goes slightly negative and wraps to
+  // just under a full turn. That is the fault the leg gate used to fence off,
+  // and this is the place to kill it: a sweep of nearly a whole revolution is
+  // not a turn this geometry can express.
+  //
+  // The measured alignment turn is 176 degrees and one revolution costs 14.1 km
+  // of height against about 10.9 km available at entry, so a turn of more than
+  // 270 degrees cannot be flown and can only be the wrap. wrapPi is the tempting
+  // one-liner and is too tight: it leaves four degrees of margin over the
+  // measured turn, this leaves ninety-four.
+  if (sweep > 1.5 * kPi) sweep = 0.0;
+
   turnAngle = sweep;
   turnRadius = spiralRadius(sweep);
 
@@ -1128,7 +1175,33 @@ double TaemTerminal::predictedRange(const RunwayFrame &frame, const VehicleState
               : 0.0;
   const double tangencyOffset =
       outside ? std::acos(std::clamp(turnRadius / distanceToCentre, -1.0, 1.0)) : 0.0;
-  const double arcSweep = std::max(sweep - tangencyOffset, 0.0);
+  // When the tangency point lies BEYOND the rollout point there is no spiral
+  // left to fly, and the answer is the direct range.
+  //
+  // The clamp that used to be here guarded the arc and left the straight
+  // unguarded, which is the whole of the step. Once the remaining sweep is small
+  // - and small is the definition of the boundary, the leg used to switch at
+  // 3.87 degrees - any lateral offset over about r psi^2 / 2, which is nine
+  // metres, drives tangencyOffset past sweep. arcSweep clamped to zero but
+  // toSpiral went on charging the full length of a tangent whose tangency point
+  // is already behind the runway threshold, and then finalDistance was added on
+  // top of it. The last stretch was counted twice.
+  //
+  // Measured at the recorded boundary state: sweep 3.87 deg against a
+  // tangencyOffset of 36.4, arcSweep clamped to zero, and the branch returned
+  // 2955 + 0 + 14098 = 17053 m where the direct range was 14468. The error grows
+  // with the offset - 0.7 m at zero, 177 m at 25, 624 m at 100, 1752 m at 500 -
+  // which is why it appeared as the vehicle's lateral tracking got worse rather
+  // than as a constant bias somebody would have noticed.
+  const double arcSweep = sweep - tangencyOffset;
+  if (arcSweep <= 0.0) {
+    turnAngle = 0.0;
+    turnRadius = rolloutRadius();
+    (void)state;
+    (void)aroundSpiral;
+    return frame.range;
+  }
+
   const double aroundTangency =
       rolloutRadius() * arcSweep + 0.5 * geometry_.hacRadiusGain * arcSweep * arcSweep;
 
@@ -1711,7 +1784,22 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
       leg_ = Leg::Rollout;
       phase_ = Phase::Rollout;
     }
-    if (speed < 1.0) {
+    // The vehicle's own speed, not the floored one.
+    //
+    // This tested `speed`, which is state.groundSpeed floored at kMinSpeed - and
+    // kMinSpeed is 1.0, the same number the test compares against. So the
+    // condition was speed < 1.0 on a quantity that can never be below 1.0, and
+    // the STOPPED leg was unreachable. Confirmed across every recording this
+    // project has: three flights that rolled to a complete halt, none of them
+    // showing a single STOPPED sample, and Phase::Complete never once set.
+    //
+    // The floor exists because a dozen expressions above divide by speed. It has
+    // no business in a test about whether the vehicle has come to rest.
+    //
+    // It matters beyond tidiness: an unattended run has no other way to know the
+    // flight is over, so the batch script waited out its timeout on every
+    // successful landing.
+    if (state.groundSpeed < kStoppedSpeed) {
       leg_ = Leg::Stopped;
       stopped_ = true;
       phase_ = Phase::Complete;
@@ -1769,8 +1857,33 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // the two while short of the threshold, and -frame.x beyond it. While the turn
   // remains, predicted is the larger and is right; as the turn is consumed it
   // falls to meet -frame.x and the two merge with no step to cross.
+  // Past the threshold means past it AND near the centreline, not past it on
+  // one axis while a hundred kilometres away.
+  //
+  // frame.x is the coordinate ALONG the runway axis. Testing it alone answers
+  // "is the vehicle's projection beyond the threshold", which is not the same
+  // question as "has the vehicle passed the runway" and gives the wrong answer
+  // for anything abeam. Measured on the 400 km flight of 2026-08-27: at the
+  // handover into TAEM the vehicle was 23.9 km beyond the threshold on this axis
+  // and 74.5 km to the SIDE of it - not past the runway by any reading - and
+  // this test said it was. The reference range went negative, the glide slope
+  // floored at zero, and the channel published a reference altitude of 479 m for
+  // a vehicle at 42.8 km and a hundred kilometres out.
+  //
+  // That number was not an arithmetic slip. It is what the energy reference
+  // asymptotes to when it is asked about a point behind the runway, and asking
+  // it that was the fault. A guidance that answers questions outside its domain
+  // with a number instead of a refusal is the failure this file has spent the
+  // day removing from other columns.
+  //
+  // The lateral bound is the alignment circle's own radius: inside it the
+  // vehicle is on the approach and along-track position means something; outside
+  // it the vehicle is somewhere else entirely and the distance that matters is
+  // the distance to the runway, not its shadow on the runway's axis.
+  const bool pastThreshold =
+      frame.x > 0.0 && std::fabs(frame.y) < rolloutRadius();
   const double referenceRange =
-      frame.x > 0.0 ? -frame.x : std::max(predicted, -frame.x);
+      pastThreshold ? -frame.x : std::max(predicted, std::fabs(frame.x));
 
   // Capture the glide slope from above, once, and never let go.
   //
@@ -1853,7 +1966,28 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // Two ranges for one boundary is the same class of defect as two datums for
   // one height, which cost a day earlier today, and it is fixed the same way: by
   // making one of them go away.
-  if (!captured_ && onFinalApproach && referenceRange <= geometry_.finalDistance) {
+  // And it must actually have been above the slope, which until now the test
+  // only claimed in its comment.
+  //
+  // The member is named for capture FROM ABOVE and the paragraph above explains
+  // why that direction is the only reachable one - the outer slope is steeper
+  // than this vehicle glides clean, so it is descended onto and cannot be
+  // climbed to - but nothing in the code remembered whether the vehicle had ever
+  // been above it. A vehicle arriving low therefore captured a slope it was
+  // under and was immediately asked to climb back onto it, which is the one
+  // thing an unpowered vehicle cannot do and which the whole paragraph exists to
+  // prevent.
+  //
+  // No fallback is needed and none is wanted. The glide slope DESCENDS towards
+  // the runway faster than a vehicle at best glide does, so a vehicle that is
+  // short does not stay short: the slope comes down to meet it and the latch
+  // sets itself. The fallback that used to force the switch regardless is what
+  // put a 329 m step into the reference four kilometres from the threshold.
+  aboveGlideSlope_ = aboveGlideSlope_ ||
+                     heightAboveRunway >= referenceAltitude(referenceRange);
+
+  if (!captured_ && aboveGlideSlope_ && onFinalApproach &&
+      referenceRange <= geometry_.finalDistance) {
     captured_ = true;
   }
 
@@ -2062,6 +2196,51 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   }
   const double hdot = speed * std::sin(state.fpa);
 
+  // Measure what the last command actually bought.
+  //
+  // The difference of the sink rate over one step is the vertical acceleration
+  // the vehicle achieved; the residue against what was asked is the part the
+  // force inversion did not deliver. Filtered rather than used raw, because it
+  // is a difference of a measured rate and a single step of it means little.
+  //
+  // Only while airborne and only on a sane step: on the ground the sink rate is
+  // meaningless, and a step from a time acceleration change would otherwise
+  // enter the estimate as a spike.
+  // Estimated and applied ONLY on the final approach, because that is the only
+  // place it has been shown to be an estimate.
+  //
+  // Measured on the 400 km deorbit, the fraction of samples where the estimate
+  // was sitting on its own clamp:
+  //
+  //     alignment turn   36 per cent, and 47 with a saturation gate added
+  //     final straight   19 per cent
+  //     flare below 30 m  0 per cent, reading -0.397 m/s2 against a shortfall
+  //                       measured independently at -0.394
+  //
+  // A term that spends half the alignment turn on its bound is not measuring
+  // anything; it is a bias generator with a limiter. Gating it on whether the
+  // vertical command was saturated does not help - that was tried and made it
+  // worse - so the cause is not the limiter but the manoeuvre: around the cone
+  // the bank, the reference and every bound are all moving, and a difference of
+  // a differentiated sink rate under those conditions is noise.
+  //
+  // On the straight and in the flare the vehicle is doing one thing, the
+  // estimate is quiet, and the correction it supplies is worth 0.5 m/s of sink
+  // at touchdown. So that is where it is used and nowhere else.
+  const bool biasApplies = leg_ == Leg::Prefinal || leg_ == Leg::Flare;
+  if (!biasApplies) verticalAccelBias_ = 0.0;
+  if (biasApplies && haveLastVertical_ && dt > 1e-3 && dt < 1.0 &&
+      !state.onGround && heightAboveRunway > 0.0) {
+    const double achieved = (hdot - lastHdot_) / dt;
+    const double residue = achieved - lastVerticalAccel_;
+    const double alpha = dt / (kAccelBiasTime + dt);
+    verticalAccelBias_ =
+        std::clamp(verticalAccelBias_ + alpha * (residue - verticalAccelBias_),
+                   -kAccelBiasLimit, kAccelBiasLimit);
+  }
+  lastHdot_ = hdot;
+  haveLastVertical_ = true;
+
   // No special case for the flare. It is part of referenceAltitude now.
   //
   // Three attempts at a separate flare law lived here and all three failed in
@@ -2183,9 +2362,13 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     referenceAccel = (here - ahead) / step * groundSpeed * groundSpeed;
   }
 
+  // The measured shortfall goes in with the feed-forward, because that is what
+  // it is: a correction to the force inversion, known from the last cycle, not
+  // an error signal to be regulated. Adding it to the integral instead would
+  // make it fight the integral's own anti-windup.
   const double nominal =
       verticalCommand(href - heightAboveRunway, hdotRef - hdot, wnUse, sizeUse) +
-      verticalIntegral_ + referenceAccel;
+      verticalIntegral_ + referenceAccel - verticalAccelBias_;
   const double upper = verticalCommand(terminal_.maxEnergy - energy, hdotRef - hdot);
   const double lower = verticalCommand(terminal_.minEnergy - energy, hdotRef - hdot);
   const double energyLimited = median(nominal, upper, lower);
@@ -2505,7 +2688,40 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
       verticalAccel >= upwardBound - 1e-6 || verticalAccel <= downwardBound + 1e-6;
   const double gain = integralGain(wnUse);
   if (!saturated && gain > 0.0) {
-    const double bounded = std::clamp(href - heightAboveRunway, -sizeUse, sizeUse);
+    // In the sink hold the height error is zero BY CONSTRUCTION, so the integral
+    // has to be driven by the quantity actually being regulated.
+    //
+    // Below the sink hold entry href is set to heightAboveRunway - the channel
+    // has stopped tracking a height and is tracking a sink rate instead - so
+    // href - heightAboveRunway is identically zero and the integral cannot move.
+    // What is left is a proportional loop on the rate, and a proportional loop
+    // leaves a standing offset against anything it does not model.
+    //
+    // Measured on the 400 km deorbit of 2026-08-28, in the flare:
+    //
+    //     above the hold, 118 m to 35 m   sink within 0.09 m/s of the reference
+    //     the hold begins at 27.9 m       the command steps down 0.23 deg
+    //     below it, 22 m to 2 m           sink 0.18, 0.44, 0.49, 0.55 m/s FAST
+    //
+    // and the offset never comes out, because nothing is integrating. Three
+    // flights show the same signature to a hundredth: -0.34, -0.36, -0.38 m/s.
+    // Carried to the ground it is the whole of the 177 m the vehicle lands short
+    // of its aim point.
+    //
+    // The 3-DOF model does not show it, and that is consistent rather than
+    // contradictory: there aoaForVerticalAccel inverts exactly the force model
+    // that then flies, so the feed-forward is perfect and there is no residue to
+    // integrate. In Orbiter the two differ a little - gear drag, ground effect,
+    // the difference between the tabulated polar and the vessel's own - and a
+    // little is all a proportional loop needs to sit off by half a metre a
+    // second.
+    //
+    // No new constant. A rate error of e held for one over the loop frequency
+    // IS a height error of e/wn, so dividing by wnUse expresses the rate error
+    // in the units the one integral gain already takes.
+    const double error = inSinkHold && wnUse > 0.0 ? (hdotRef - hdot) / wnUse
+                                                   : href - heightAboveRunway;
+    const double bounded = std::clamp(error, -sizeUse, sizeUse);
     verticalIntegral_ = std::clamp(verticalIntegral_ + gain * bounded * dt,
                                    -verticalIntegralLimit_, verticalIntegralLimit_);
   }
@@ -2791,6 +3007,9 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     // 173 m/s to 2.0 km at 79 m/s. The lift stays non-negative either way,
     // which is the bound that keeps the recovery from becoming a bunt.
     diagnostics_.verticalAccelCommand = verticalAccel;
+  lastVerticalAccel_ = verticalAccel;
+  lastVerticalSaturated_ = saturated;
+  diagnostics_.verticalAccelBias = verticalAccelBias_;
 
   // Said last, because every branch above assigns the limiter unconditionally.
   //
@@ -2894,10 +3113,79 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     // The floor read the sign of that error, held five degrees, and at that
     // dynamic pressure five degrees carries more than the vehicle's weight. So
     // it climbed - 1080 m to 1261 - while its speed fell from 124 to 69.
+    // KNOWN AND NOT YET FIXED, 2026-08-28: this floor and the TOO STEEP bound
+    // above it form a limit cycle around the alignment turn.
+    //
+    // Neither bound is misbehaving. Each does exactly what it was written to do.
+    // The trouble is that the reference descends faster around the cone than the
+    // vehicle can follow at best glide, so the pair take turns saturating.
+    //
+    // Measured on the 400 km entry, over the alignment turn, by limiter:
+    //
+    //   ALT        200 samples   reference -59.0 m/s, flown -56.1   miss  +2.9
+    //   BACKSIDE   141 samples   reference -60.0 m/s, flown -27.1   miss +32.9
+    //   ZERO LIFT   37 samples   reference -58.9 m/s, flown  +10.2  miss +69.1
+    //   TOO STEEP   96 samples   reference -56.9 m/s, flown -72.5   miss -15.6
+    //
+    // Where the channel is free to fly its reference it tracks it to three
+    // metres per second. Where a bound is in charge it misses by thirty to
+    // seventy, first one way and then the other, and the height error swings
+    // 1148 m peak to peak in Orbiter and 838 m in the 3-DOF model - the same
+    // phenomenon at the same magnitude, which is what makes it fixable on the
+    // bench now rather than only in the simulator.
+    //
+    // The fix is NOT a gain and must not be guessed at. Either the reference
+    // around the turn has to ask for a descent the vehicle can actually fly at
+    // its energy state, or the turn has to be entered with the energy to fly the
+    // reference as written. That is a decision about the terminal energy plan,
+    // and harness/sweep.py can now score any answer to it against 36 cases.
     const bool shortOfEnergy = terminal_.energyError < 0.0;
     const bool belowPath = heightAboveRunway <= href;
     if (!onFinal && shortOfEnergy && belowPath && heightAboveRunway > geometry_.flareEntry &&
         geometry_.bestGlideAoa > 0.0 && command.aoa < geometry_.bestGlideAoa) {
+      // This floor drives a limit cycle around the alignment turn, it is known,
+      // and capping it was TRIED AND SCORED WORSE. Both measurements below,
+      // because the next person to look at this will see the cycle first and
+      // reach for the same cap.
+      //
+      // The cycle, from the 3-DOF model, one pass:
+      //
+      //     t 2196  BACKSIDE fires, sinking 65 m/s, 424 m below the path
+      //     t 2207  sinking 15 m/s
+      //     t 2210  CLIMBING at 5 m/s, ZERO LIFT now the binding limit
+      //     t 2220  370 m ABOVE the path, the channel diving to catch it
+      //     t 2228  TOO STEEP fires at 72 m/s of sink
+      //     t 2236  back below the path, BACKSIDE again
+      //
+      // Period 52 s, amplitude plus and minus 420 m. It is this floor and not an
+      // energy state: entry energies of +153, +14, +13 and +144 m all give a
+      // swing of 811 to 903 m.
+      //
+      // The mechanism is real. Best glide is an ATTITUDE, about five degrees,
+      // and five degrees at the eleven kilopascals of the alignment turn carries
+      // 2.3 times the vehicle's weight, so the floor does not stretch the glide,
+      // it pulls up.
+      //
+      // The obvious cap - min(bestGlideAoa, the attitude that holds the flight
+      // path level) - does exactly what it says locally: the vehicle stops
+      // climbing in the turn, the swing falls from 811-903 m to 465-763 m, and
+      // ZERO LIFT and TOO STEEP stop firing at all. And it is worse where it
+      // matters. Scored over the 36 case dispersion grid:
+      //
+      //     as it stands   worst cost   133.3   mean  22.9   0 failures
+      //     with the cap   worst cost 15097.8   mean 439.4   0 failures
+      //                    worst case lands 75.8 km short and 55.0 km off
+      //
+      // Capped, the floor binds for the whole turn, so the vehicle can no longer
+      // stretch its glide when it is genuinely short - and at the near end of
+      // the footprint that is what it needs. A local cycle of 800 m costs less
+      // than not reaching the runway.
+      //
+      // So the cycle stays until somebody finds a change that improves both
+      // numbers. It is not a gain to be twiddled: the fix has to be either a
+      // reference around the turn that asks for a descent the vehicle can fly at
+      // its energy state, or an entry to the turn with the energy to fly the
+      // reference as written.
       command.aoa = geometry_.bestGlideAoa;
       terminal_.limiter = "BACKSIDE";
     }

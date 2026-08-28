@@ -7,6 +7,10 @@
 #ifndef DEORB_CORE_TYPES_H
 #define DEORB_CORE_TYPES_H
 
+#include <iosfwd>
+#include <string>
+#include <vector>
+
 #include "deorb/core/Vec3.h"
 
 namespace deorb {
@@ -19,12 +23,55 @@ struct PlanetModel {
   double mu = 0.0;            // gravitational parameter [m^3 s^-2]
   double rotationRate = 0.0;  // sidereal rotation rate [rad/s]
 
-  // Exponential atmosphere used only by the 3-DOF model and by guidance
-  // predictions. In Orbiter the true density is measured, not predicted.
+  // Exponential atmosphere, kept because the guidance predictions are written
+  // in terms of a scale height and because it is the fallback when nothing has
+  // sampled the real thing.
+  //
+  // It is a SEA LEVEL fit - the adapter forms it as p/(rho g) at the surface -
+  // and it is badly wrong higher up. Measured against Orbiter's own atmosphere
+  // over 76970 recorded samples from three flights, 1.225 exp(-h/8500) is:
+  //
+  //     16 km   1.1x too dense        58 km   3.4x
+  //     23 km   1.5x                  78 km   5.1x
+  //     38 km   2.6x                  92 km  10.1x
+  //     48 km   3.3x                 103 km  20.0x
+  //
+  // Under 16 km it is within a tenth, which is why it survived this long: every
+  // approach and landing is flown there. The entry is not.
   double surfaceDensity = 0.0;  // [kg m^-3]
   double scaleHeight = 0.0;     // [m]
   double speedOfSoundSL = 0.0;  // [m/s]
+
+  // The real atmosphere, sampled rather than assumed. Ascending in altitude.
+  //
+  // Empty means nothing has sampled it and density() falls back to the
+  // exponential above. The adapter fills it from oapiGetPlanetAtmParams, which
+  // is the same function Orbiter uses to fly the vehicle, so a sampled table is
+  // exact and not a fit. The harness loads the same numbers from a data file so
+  // that a 3-DOF run and an Orbiter run fly the same air.
+  //
+  // This is the single largest defect the 3-DOF model has ever had. Flying an
+  // exponential, every harness entry was in air up to twenty times too thick,
+  // which puts the vehicle on a completely different trajectory from the one
+  // Orbiter flies and makes every terminal-phase number the harness produced
+  // about a vehicle that does not exist.
+  std::vector<double> densityAltitude;  // [m], ascending
+  std::vector<double> densityValue;     // [kg m^-3]
+
+  // Density at an altitude above the mean radius.
+  //
+  // Log-linear between the sampled points, because density is exponential in
+  // altitude to first order and a linear interpolation of an exponential
+  // undershoots between its knots by a fixed fraction of the interval. Outside
+  // the table the nearer edge holds rather than extrapolating: above the last
+  // sample there is effectively no air, and below the first there is ground.
+  double density(double altitude) const;
 };
+
+// Fills PlanetModel::density* from a two column table, altitude then density,
+// ascending, with # comments. The adapter writes that table from Orbiter and
+// the harness reads it, so a 3-DOF run and a simulator run fly the same air.
+bool loadAtmosphere(std::istream &in, PlanetModel &planet, std::string &error);
 
 // A landing site, read from Orbiter's own base configuration. Never hardcoded.
 struct Target {
@@ -158,6 +205,38 @@ struct Command {
   // controller with the same law serves both, and this is the only thing that
   // differs. Zero means the loop keeps its own default.
   double attitudeSaturationError = 0.0;  // [rad]
+
+  // What a LARGE attitude error means, which is not the same in every phase.
+  //
+  // The loop's integral has to treat the two cases oppositely and cannot tell
+  // them apart on its own, because both look like a big error:
+  //
+  //   A SLEW. The command moved - a hundred and eighty degrees onto retrograde -
+  //   and the vehicle is on its way. There is nothing steady to reject, and an
+  //   integral collecting the whole way there arrives carrying it and drives the
+  //   vehicle past the target. Measured in vacuum: six degrees of overshoot.
+  //   Here the integral must be CLEARED.
+  //
+  //   A SATURATION. The command has not moved and the vehicle is losing ground
+  //   against a steady moment it cannot overcome. The integral is the only term
+  //   producing that steady moment, and clearing it removes the one thing still
+  //   fighting. Measured on entry: with both effectors on their stops at 3.8 kPa
+  //   the band cleared the integral from 0.24 to zero and the angle of attack
+  //   fell from 40 degrees to 16 - which at Mach 17 is the thermal protection
+  //   turning away from the flow, not a tracking error. Here it must be FROZEN.
+  //
+  // Only the phase knows which it is in, so the phase says. This channel already
+  // exists for attitudeSaturationError above and is used the same way.
+  //
+  // The wider point, made by the project owner after this loop had been broken
+  // three times in one day by fixes belonging to another phase: vacuum,
+  // hypersonic entry and subsonic approach are different plants, not one plant
+  // at different speeds. A vehicle at Mach 25 with its elevator on the stop
+  // against a huge steady moment has nothing in common with the same airframe at
+  // Mach 0.5 on a glide slope except its name. Settings that suit one are not
+  // evidence about another, and every attempt to derive one from the other has
+  // cost a flight.
+  bool attitudeErrorIsSlew = false;
 
   // How closely the engine has to be pointed before pointing it better buys
   // nothing. Not a comfort setting: a pointing error costs the burn a factor of

@@ -22,9 +22,10 @@ Model::Model(const PlanetModel &planet, const VehicleProfile &profile,
     : planet_(planet), profile_(profile), wind_(wind) {}
 
 double Model::density(double altitude) const {
-  if (planet_.scaleHeight <= 0.0) return 0.0;
-  if (altitude < 0.0) altitude = 0.0;
-  return planet_.surfaceDensity * std::exp(-altitude / planet_.scaleHeight);
+  // The sampled table when there is one, the exponential when there is not.
+  // PlanetModel::density owns the choice, so the harness and Orbiter cannot end
+  // up flying different air by accident.
+  return planet_.density(altitude);
 }
 
 void Model::reset(const InitialConditions &ic) {
@@ -49,6 +50,14 @@ void Model::reset(const InitialConditions &ic) {
   const double vHorizontal = ic.speed * std::cos(ic.fpa);
   state_.groundVelocity = up * vUp + north * (vHorizontal * std::cos(ic.heading)) +
                           east * (vHorizontal * std::sin(ic.heading));
+
+  aoa_ = ic.aoa;
+  bank_ = ic.bank;
+  groundElevation_ = ic.groundElevation;
+  onGround_ = false;
+  aoaRate_ = 0.0;
+  bankRate_ = 0.0;
+  fpaRate_ = 0.0;
 
   Command none;
   refreshObservables(none);
@@ -115,13 +124,52 @@ void Model::derivative(const Vec3 &position, const Vec3 &velocity, const Command
   dVelocity = accel;
 }
 
-double Model::pitchAuthority(double dynPressure) const {
+double Model::pitchEffectorAccel(double dynPressure) const {
   const double inertia = mass_ * profile_.pitchInertiaPerMass;
   if (inertia <= 0.0) return 0.0;
   // Both effectors, on the one axis. The elevator scales with dynamic pressure
   // and the jets do not, which is why the axis behaves so differently at 500 Pa
   // and at 10000.
   return (profile_.elevatorPitchTorquePerPa * dynPressure + profile_.rcsPitchTorque) / inertia;
+}
+
+double Model::rcsPitchAccel() const {
+  const double inertia = mass_ * profile_.pitchInertiaPerMass;
+  return inertia > 0.0 ? profile_.rcsPitchTorque / inertia : 0.0;
+}
+
+double Model::aeroPitchAccel(double dynPressure, double aoa) const {
+  // The aerodynamic pitching moment, as an angular acceleration, nose DOWN.
+  //
+  // This is the term the model used to leave out, and leaving it out is what
+  // made the harness useless for the question it was being asked. With nothing
+  // to trim against, the attitude loop reproduced the lag of a slew and never
+  // the standing offset, and the model would happily plan an entry through
+  // dynamic pressure where the real vehicle cannot hold its nose up at all. It
+  // was validating trajectories reaching 15 kPa for a vehicle that loses the
+  // attitude at 3900 Pa.
+  //
+  // It is neither fitted nor transcribed from the vessel source. It falls out
+  // of the measured holding curve by definition: at q_hold(aoa) the vehicle is
+  // exactly on the edge, the elevator on its stop and the jets at full command,
+  // and the three moments sum to zero. So
+  //
+  //     aero = -(elevator_per_Pa * q_hold + rcs)
+  //
+  // and dividing by q_hold gives the coefficient per pascal. Written this way
+  // the balance at the limit is exact whatever the elevator constant is worth,
+  // which matters: that constant is a lower bound contaminated by rotational
+  // damping, while the holding curve is not.
+  const double inertia = mass_ * profile_.pitchInertiaPerMass;
+  if (inertia <= 0.0) return 0.0;
+  const double hold = profile_.pitchAuthority.empty() ? profile_.holdDynPressure
+                                                      : profile_.pitchAuthority.limit(aoa);
+  if (!(hold > 0.0)) return 0.0;
+  const double perPa = profile_.elevatorPitchTorquePerPa / inertia + rcsPitchAccel() / hold;
+  // Nose down while the nose is above the airflow. Below zero angle of attack
+  // the measured curve says nothing, so the moment is released rather than
+  // reversed; the entry never goes there.
+  return aoa > 0.0 ? -perPa * dynPressure : 0.0;
 }
 
 double Model::rollAuthority(double dynPressure) const {
@@ -138,8 +186,14 @@ double Model::pitchDamping(double dynPressure) const {
   // an angular acceleration with no mass in it, and at entry dynamic pressure it
   // returns a time constant of a tenth of a millisecond, which no airframe has.
   //
-  // CANDIDATE interpretation. AeroCheck already measures angular accelerations
-  // in flight and can settle it: command a rate, release, and time the decay.
+  // The reading is now supported rather than merely plausible. The profile's
+  // elevator figure was measured by holding full deflection for about three
+  // seconds at 5220 Pa and came out at 9.28 N m per pascal against a geometric
+  // 17.14 from the vessel source, a ratio of 0.54. A first order decay with
+  // this time constant reproduces exactly that: k = q S_y r / I = 0.438 per
+  // second, and (1 - exp(-kT)) / (kT) is 0.54 at T = 3.1 s. Read as a literal
+  // angular deceleration the same expression gives k = 97562 per second, and no
+  // control surface could ever have moved the vehicle at all.
   return dynPressure * profile_.crossSectionY * profile_.rotDragPitch / inertia;
 }
 
@@ -149,20 +203,66 @@ double Model::rollDamping(double dynPressure) const {
   return dynPressure * profile_.crossSectionY * profile_.rotDragRoll / inertia;
 }
 
+// How fast the rate loop closes on the rate it wants.
+//
+// This used to be the integration step: accel = (wanted - rate) / dt, which is a
+// deadbeat controller that arrives in exactly one step whatever the step is. Its
+// gain is therefore 1/dt, so the MODEL changed when the step changed, and a
+// harness result stopped being a property of the vehicle.
+//
+// Measured 2026-08-28 on the 400 km entry, touchdown miss against step size:
+//   dt 0.5   16823 m off the centreline
+//   dt 0.2      23 m
+//   dt 0.1      13 m
+//   dt 0.05     79 m
+// Converging from 0.5 to 0.1 and then walking away again at 0.05 is the
+// signature of a gain that is a function of the step rather than of the vehicle.
+//
+// CANDIDATE. The number itself is a placeholder: the adapter's attitude loop is
+// the one that flies in Orbiter and this should eventually BE that loop rather
+// than a stand-in sized by hand.
+constexpr double kRateTimeConstant = 0.2;  // [s]
+
 void Model::advanceAttitude(const Command &command, double dt) {
   const double q = state_.dynPressure;
 
-  // A critically damped servo on each axis, bounded by what the axis can
-  // actually produce. The bandwidth is not chosen: it is the fastest a
-  // critically damped loop can be while its peak demand still fits inside the
-  // available angular acceleration over the largest error it will meet.
+  // PITCH: a moment balance, not a bounded servo.
   //
-  // This deliberately does NOT model the aerodynamic pitching moment the
-  // elevator must trim against, because nobody has measured it. So the model
-  // reproduces the LAG that was measured in Orbiter and not the standing offset
-  // that went with it. Measuring Cm against angle of attack is the next thing
-  // this model needs, and until it exists the model remains optimistic in the
-  // steady state and honest in the transient.
+  // The aerodynamic moment is there whether the loop wants it or not, so what
+  // the effectors have to deliver is the demand MINUS what the air is already
+  // doing, and it is that difference which saturates. Two behaviours follow
+  // that the old model could not produce:
+  //
+  //   * a standing offset. Below saturation most of the authority is spent
+  //     simply holding the nose up, so the loop arrives at the commanded angle
+  //     slowly and sits slightly under it.
+  //   * loss of the attitude. Above the holding pressure the effectors cannot
+  //     cover the aerodynamic moment at all and the nose falls, exactly as it
+  //     does in Orbiter, with nothing in the model told to make it happen.
+  {
+    const double aero = aeroPitchAccel(q, aoa_);
+    const double capacity = pitchEffectorAccel(q);
+    const double damping = pitchDamping(q);
+    const double error = command.aoa - aoa_;
+    // The authority actually available in the direction being asked for. The
+    // air helps the nose down and fights it up, and a demand that ignores the
+    // asymmetry asks for a rate it cannot stop from.
+    const double reserve =
+        error > 0.0 ? std::max(capacity + aero, 0.0) : std::max(capacity - aero, 0.0);
+    const double stoppable = std::sqrt(2.0 * reserve * std::fabs(error));
+    const double wantedRate = std::copysign(std::min(stoppable, 0.5), error);
+    const double wantedAccel = (wantedRate - aoaRate_) / kRateTimeConstant;
+    const double effector = std::clamp(wantedAccel - aero, -capacity, capacity);
+    const double accel = aero + effector - damping * aoaRate_;
+    aoaRate_ += accel * dt;
+    // Angle of attack is the pitch attitude less the flight path angle, so a
+    // vehicle holding its nose still while the trajectory bends is changing its
+    // angle of attack all the same. Taking the body rate as the rate of change
+    // of angle of attack leaves that out, and it is the term that makes a
+    // vehicle which has lost the attitude keep falling away instead of settling.
+    aoa_ += (aoaRate_ - fpaRate_) * dt;
+  }
+
   const auto axis = [dt](double &value, double &rate, double target, double authority,
                          double damping) {
     if (authority <= 0.0) {
@@ -174,13 +274,15 @@ void Model::advanceAttitude(const Command &command, double dt) {
     // Bang-bang optimal turn: the rate this error can still be stopped from.
     const double stoppable = std::sqrt(2.0 * authority * std::fabs(error));
     const double wanted = std::copysign(std::min(stoppable, 0.5), error);
-    double accel = (wanted - rate) / std::max(dt, 1e-3);
+    double accel = (wanted - rate) / kRateTimeConstant;
     accel = std::clamp(accel, -authority, authority);
     rate += (accel - damping * rate) * dt;
     value += rate * dt;
   };
 
-  axis(aoa_, aoaRate_, command.aoa, pitchAuthority(q), pitchDamping(q));
+  // ROLL keeps the bounded servo. There is no measured aerodynamic rolling
+  // moment to trim against, because the vehicle is flown at zero sideslip and
+  // the wings are symmetric, so unlike pitch nothing is being left out here.
   axis(bank_, bankRate_, command.bank, rollAuthority(q), rollDamping(q));
 }
 
@@ -205,12 +307,79 @@ void Model::step(const Command &command, double dt) {
   state_.groundVelocity = v0 + (k1v + 2.0 * k2v + 2.0 * k3v + k4v) * (dt / 6.0);
   time_ += dt;
 
+  // The ground, and the rollout on it.
+  //
+  // Everything above integrates a vehicle in the air. Once the wheels are down
+  // the vertical degree of freedom is gone - the runway holds the vehicle up -
+  // and what is left is a deceleration along the track and whatever steers it.
+  //
+  // Three forces, and none of them is invented:
+  //   the wheel brakes    profile.wheelBrakeForce, 200 kN from the vessel
+  //                       source, confirmed to three per cent by the recorded
+  //                       rollout of 2026-08-28
+  //   rolling friction    profile.rollingFriction times the weight, which is
+  //                       the residue of that same measurement
+  //   aerodynamic drag    the same table, speedbrake and gear areas the rest of
+  //                       the flight uses, still acting at this speed
+  //
+  // The vehicle is held ON the runway rather than allowed to sink through it,
+  // and the vertical component of its velocity is removed. A bounce is not
+  // modelled: this exists to measure where the vehicle stops and how far it
+  // wanders, not to reproduce a hard landing.
+  {
+    const double radius = norm(state_.position);
+    const double height = radius - planet_.meanRadius - groundElevation_;
+    if (height <= 0.0) {
+      onGround_ = true;
+      const Vec3 up = state_.position / std::max(radius, 1.0);
+      // Back onto the surface, and no vertical motion.
+      state_.position = up * (planet_.meanRadius + groundElevation_);
+      state_.groundVelocity =
+          state_.groundVelocity - up * dot(state_.groundVelocity, up);
+
+      const double speed = norm(state_.groundVelocity);
+      if (speed > 1e-6) {
+        const Vec3 forward = state_.groundVelocity / speed;
+        const double g = planet_.mu / (radius * radius);
+        const double density = this->density(groundElevation_);
+        const double qbar = 0.5 * density * speed * speed;
+        // One measured area, not a sum of airborne ones.
+        //
+        // Composed from the drag table at zero angle of attack plus the
+        // speedbrake and the gear it comes to 7.5 m2 and this model stopped the
+        // vehicle in half the distance Orbiter does: 8.04 m/s2 of deceleration
+        // against a measured 3.58 in the band where the brakes are still off.
+        // Measured off that same band it is 5.3 m2. On the ground the vehicle is
+        // at its undercarriage's attitude, in its own wake, with the speedbrake
+        // near the concrete, and the airborne table knows none of that.
+        const double dragArea = profile_.groundDragArea > 0.0
+                                    ? profile_.groundDragArea
+                                    : profile_.referenceArea *
+                                          profile_.aero.drag(
+                                              speed / planet_.speedOfSoundSL, 0.0);
+        const double aero = qbar * dragArea;
+        const double brake =
+            std::clamp(command.wheelBrake, 0.0, 1.0) * profile_.wheelBrakeForce;
+        const double rolling = profile_.rollingFriction * mass_ * g;
+        const double decel = (aero + brake + rolling) / std::max(mass_, 1.0);
+        const double newSpeed = std::max(speed - decel * dt, 0.0);
+        state_.groundVelocity = forward * newSpeed;
+      }
+    }
+  }
+
+  const double fpaBefore = state_.fpa;
   refreshObservables(command);
+  // Carried into the next attitude step, where the angle of attack needs it.
+  // One step of lag, which at the step sizes the harness uses is far below the
+  // time constant of anything it is measuring.
+  fpaRate_ = (state_.fpa - fpaBefore) / dt;
 }
 
 void Model::refreshObservables(const Command &command) {
   state_.time = time_;
   state_.mass = mass_;
+  state_.onGround = onGround_;
 
   double radius = 0.0;
   nav::cartesianToSpherical(state_.position, state_.lat, state_.lon, &radius);

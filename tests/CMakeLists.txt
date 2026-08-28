@@ -10,10 +10,11 @@ add_executable(deorb_tests
   ApproachSelectorTests.cpp
   TerminalTests.cpp
   DeorbitTests.cpp
+  Sim3dofTests.cpp
 )
 
 target_include_directories(deorb_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(deorb_tests PRIVATE deorb::core)
+target_link_libraries(deorb_tests PRIVATE deorb::core deorb::sim3dof)
 
 # The shipped profile is test data, so the tests read the real file rather than
 # a copy that can drift away from it.

@@ -148,7 +148,8 @@ class Effectors {
   // authority, with the integral frozen while saturated so it cannot wind up
   // against a limit it is not going to move.
   static double axisDemand(double error, double rate, double accel, double dt,
-                           AxisIntegral &integral, double saturationError = 0.0);
+                           AxisIntegral &integral, double saturationError,
+                           bool clearOnLargeError);
 
   // Whether an axis is close enough to leave alone. Applied only where the
   // correction would come from thrusters, since a control surface costs

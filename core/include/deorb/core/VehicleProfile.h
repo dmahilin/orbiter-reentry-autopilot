@@ -71,6 +71,47 @@ class AeroTable {
   std::vector<double> cd_;
 };
 
+// The dynamic pressure at which an angle of attack stops being holdable,
+// against the angle of attack itself.
+//
+// A single number is not enough, and assuming the limit relaxes as the schedule
+// bleeds the attitude off is wrong in the one place it matters. Holding an
+// attitude is a balance of moments: the aerodynamic pitching moment on one side,
+// the elevator and the pitch jets on the other. The elevator's share scales with
+// dynamic pressure exactly as the moment it opposes does, so their difference
+// stays a fixed fraction of q and only the jets, whose torque is fixed, decide
+// where the balance fails. The limit is therefore
+//
+//     q_hold(aoa) = T_jets / j(aoa)
+//
+// with j the part of the moment per pascal the elevator could not reach. Nothing
+// aerodynamic has to be known to measure it: in any trimmed sample the jets are
+// holding exactly that part, so j is read straight off a recording.
+//
+// Measured that way the curve is NOT monotonic. It has a minimum where the wing's
+// lift coefficient peaks, because that is where the nose-down moment peaks, and
+// for this glider that is near twenty degrees - in the middle of the range the
+// entry schedule sweeps through. See tools/aoa_limit.py.
+class PitchAuthorityTable {
+ public:
+  // aoa must be strictly ascending [rad] and q the same length [Pa].
+  bool set(std::vector<double> aoa, std::vector<double> q, std::string &error);
+
+  bool empty() const { return aoa_.empty(); }
+
+  // Linear between the measured points. Outside them the edge value holds,
+  // because extrapolating a control limit invents authority the vehicle may
+  // not have.
+  double limit(double aoa) const;
+
+  const std::vector<double> &aoaAxis() const { return aoa_; }
+  const std::vector<double> &limits() const { return q_; }
+
+ private:
+  std::vector<double> aoa_;
+  std::vector<double> q_;
+};
+
 struct VehicleProfile {
   std::string name;
 
@@ -95,6 +136,12 @@ struct VehicleProfile {
   // the pitch jets can produce together, both go to their stops, and the nose
   // falls to whatever the vehicle trims at on its own.
   double holdDynPressure = 0.0;  // key: hold_dyn_pressure_at_entry_aoa [Pa]
+
+  // The same limit as a curve, section [pitch_authority]. When it is present it
+  // supersedes the single number above, which stays because it names the entry
+  // attitude's own value and because a profile written before the curve existed
+  // must still load.
+  PitchAuthorityTable pitchAuthority;
   double maxWingLoad = 0.0;     // key: max_wing_load [N/m^2]
 
   // Design limit on total aerodynamic acceleration, in surface gravities.
@@ -159,6 +206,12 @@ struct VehicleProfile {
   // increment.
   double speedbrakeDragArea = 0.0;  // key: speedbrake_drag_area [m^2]
   double gearDragArea = 0.0;        // key: gear_drag_area [m^2]
+
+  // Rollout, so the 3-DOF model can stop the vehicle instead of ending the run
+  // at the moment of touchdown.
+  double groundDragArea = 0.0;    // key: ground_drag_area [m^2]
+  double wheelBrakeForce = 0.0;   // key: wheel_brake_force [N]
+  double rollingFriction = 0.0;   // key: rolling_friction, dimensionless
 
   // Terminal area. The glide slopes, the heading alignment radius and the flare
   // altitude used to live here as four invented numbers. They are now derived

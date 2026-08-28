@@ -272,6 +272,10 @@ class TaemTerminal : public ITerminal {
   double sinkHoldEntry_ = 0.0;   // sink rate when the hold began [m/s]
   double sinkHoldTop_ = 1.0;     // height it began at [m]
   bool captured_ = false;   // the glide slope has been reached from above
+  // Whether the vehicle has ever been above the glide slope. Latched, because
+  // the question is about history and not about this instant: a vehicle that
+  // dips below the slope for one cycle has still reached it from above.
+  bool aboveGlideSlope_ = false;
   // The vertical acceleration the load factor allows, kept because the
   // integrator has to know where saturation is to know when to stop.
   double allowance_ = 0.0;
@@ -296,6 +300,51 @@ class TaemTerminal : public ITerminal {
   // Latched attitude for the last few metres, and whether it is being held.
 
   double verticalIntegral_ = 0.0;      // [m/s^2]
+
+  // What the vertical channel asks for and does not get.
+  //
+  // aoaForVerticalAccel inverts a force model to turn a wanted vertical
+  // acceleration into an attitude. In the 3-DOF model that inversion is exact,
+  // because the same model then flies. In Orbiter it is not, and the difference
+  // is not small: measured through the flare of the 400 km deorbit, the vehicle
+  // delivered 0.394 m/s2 LESS than commanded, on 97 samples, consistently.
+  //
+  // Carried through the twelve seconds of the flare that is metres per second of
+  // extra sink, and it is the whole of the 176 m the vehicle lands short of its
+  // aim point. The integral cannot remove it: sized on three periods of a loop
+  // running at 0.136 rad/s, it needs minutes and the flare lasts seconds.
+  //
+  // So it is measured instead, from the sink rate the vehicle actually achieved
+  // against the acceleration it was actually asked for, and added back. Nothing
+  // here needs to know WHY the inversion is off - gear drag, the speedbrake, the
+  // tabulated polar at one degree of angle of attack - only by how much.
+  //
+  // Flown on the 400 km deorbit, against the flight before it that differed in
+  // nothing else:
+  //
+  //     flare tracking   -0.36 m/s mean  ->  +0.00, worst 0.02
+  //     sink at touchdown  1.86 m/s      ->  1.30
+  //     glide slope below 1000 m, mean   ->  -1.3 m to -0.8 m, no failures
+  //     touchdown        494 m, 176 SHORT of the aim point -> 837 m, 167 long
+  //
+  // The last line is not a regression. The 670 m aim point was calibrated with
+  // the bias present, so it was carrying the correction; with the flare tracking
+  // its reference to two hundredths of a metre per second, where the vehicle
+  // touches down is now set by the geometry rather than by a control offset, and
+  // the aim point can be calibrated honestly.
+  //
+  // Scored over the 36 case dispersion grid it costs nothing: worst 133.1 and
+  // mean 24.5 against 134.5 and 23.1. The 3-DOF model has no inversion error to
+  // correct - the same force model flies as is inverted - so the bias sits near
+  // zero there, which is the right answer for a model that is self-consistent.
+  double verticalAccelBias_ = 0.0;     // [m/s^2], filtered
+  double lastHdot_ = 0.0;              // [m/s], for the difference
+  double lastVerticalAccel_ = 0.0;     // [m/s^2], what was asked last cycle
+  bool haveLastVertical_ = false;
+  // Whether last cycle's command was at a bound. When it was, the vehicle got
+  // the bound and not the command, so the difference between them says nothing
+  // about the force inversion and everything about the limiter.
+  bool lastVerticalSaturated_ = false;
   double verticalIntegralLimit_ = 0.0; // [m/s^2]
 
   // Lateral loop on final, sized the same way the vertical one is: from a

@@ -24,6 +24,73 @@ namespace {
 // nearest, which is what an unfamiliar planet would want anyway.
 const char *const kDefaultSite = "Cape Canaveral";
 
+// Unattended runs, and the time acceleration they need to finish.
+//
+// A deorbit from 400 km is about fifty minutes of simulated time. At real time
+// a batch run of a dozen dispersion cases is half a day, which is another way of
+// saying the harness does not exist. DEORB_TIMEWARP names the largest
+// acceleration an unattended run may use; unset, nothing here does anything and
+// a hand flown session is untouched.
+//
+// The schedule is not one number, because the parts of the flight do not
+// tolerate the same acceleration. Orbiter integrates with a step that grows with
+// the warp factor, so warp is only free where the state is changing slowly.
+//
+//   vacuum coast   the whole requested factor. Nothing is happening but Kepler,
+//                  and Kepler integrates exactly.
+//   the burn       none. Thrust integrated over a coarse step puts the vehicle
+//                  on a different orbit from the one the solver planned, and the
+//                  burn is the one place in the flight where that is not
+//                  recoverable.
+//   upper entry    ten. The pilot flew this scenario by hand at ten on
+//                  2026-08-27 and the flight was good, so ten is a MEASURED
+//                  ceiling for this phase rather than a chosen one.
+//   below 20 km    none. Everything the terminal phase regulates - the glide
+//                  slope, the flare, the touchdown - has time constants of
+//                  seconds, and the flare is decided in the last thirty metres.
+//
+// CANDIDATE. Every entry above except the ten is a judgement, and a batch result
+// that differs from a real time run is evidence against this table, not against
+// the guidance.
+double batchTimeWarp(const VehicleState &state, const Command &command,
+                     double heightAboveRunway, double burnCountdown, bool burnAhead) {
+  const char *requested = std::getenv("DEORB_TIMEWARP");
+  if (!requested || requested[0] == '\0' || requested[0] == '0') return 0.0;
+  const double ceiling = std::atof(requested);
+  if (!(ceiling > 1.0)) return 0.0;
+
+  // Out of warp BEFORE ignition, not when the throttle appears.
+  //
+  // Reacting to the throttle is one step too late, and one step at a hundred is
+  // a second and a half against a burn of five. Measured on the first run of
+  // this facility, 2026-08-27: the acceleration dropped from a hundred to one
+  // only once the engine was already lit. The impulse still came out right, to
+  // a tenth of a metre per second, because the burn is flown to accumulated
+  // delta-v rather than to a clock - but the attitude and the position it was
+  // applied at were integrated at the coarse step, and neither of those is
+  // self-correcting.
+  //
+  // The lead covers the slew as well as the burn. The vehicle turns a hundred
+  // and eighty degrees onto retrograde first, on reaction jets, in vacuum, with
+  // nothing to damp it. That is the part of the flight a coarse step damages
+  // most and the part that has no aerodynamic authority to recover with.
+  if (burnAhead && burnCountdown < 120.0) return 1.0;
+  if (command.throttle > 0.0) return 1.0;
+
+  // On the ground, never. A vehicle stopped on the runway has zero airspeed and
+  // therefore zero dynamic pressure, which the vacuum arm below reads as an
+  // orbital coast: the first run of this facility landed, stopped, and then ran
+  // on at a hundred for twenty-nine thousand seconds of simulated time, filling
+  // the recording with a stationary vehicle. The test is the wheels, not the
+  // air.
+  if (state.onGround || heightAboveRunway < 100.0) return 1.0;
+
+  if (state.dynPressure < 1.0) return ceiling;
+  if (heightAboveRunway > 20000.0) return std::min(ceiling, 10.0);
+  return 1.0;
+}
+
+
 }  // namespace
 
 System &System::instance() {
@@ -304,6 +371,28 @@ void System::step(double simt, double simdt) {
     ctx.state.pitchAuthority = ctx.effectors.state().pitchAuthority;
 
     ctx.command = ctx.autopilot.update(ctx.state, simdt);
+
+    // Time acceleration for unattended runs. Applied after the command, because
+    // the burn arm of the schedule reads the throttle the guidance just asked
+    // for rather than the one the engine had last step - a warp that drops one
+    // step late has already integrated the ignition at the wrong resolution.
+    //
+    // Only ever set when it CHANGES. oapiSetTimeAcceleration broadcasts
+    // opcTimeAccChanged to every loaded DLL, so writing the same number every
+    // frame would be a message storm through the whole plugin set.
+    {
+      const double want =
+          batchTimeWarp(ctx.state, ctx.command,
+                        ctx.state.altitude - ctx.autopilot.target().elevation,
+                        ctx.autopilot.burnCountdown(),
+                        ctx.autopilot.phase() == Phase::DeorbitCoast);
+      if (want > 0.0 && std::fabs(oapiGetTimeAcceleration() - want) > 1e-6) {
+        oapiWriteLogV("DeorbMFD: time acceleration %.0f -> %.0f (q %.0f Pa, height %.0f m)",
+                      oapiGetTimeAcceleration(), want, ctx.state.dynPressure,
+                      ctx.state.altitude - ctx.autopilot.target().elevation);
+        oapiSetTimeAcceleration(want);
+      }
+    }
 
     // The black box runs whether or not the autopilot is flying.
     //

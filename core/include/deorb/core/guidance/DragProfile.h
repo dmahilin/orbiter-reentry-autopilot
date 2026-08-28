@@ -127,6 +127,29 @@ class DragProfile {
   // The dynamic pressure the pitch effectors can hold this attitude against.
   double dynPressureLimitAt(double aoa) const;
 
+  // The highest angle of attack the vehicle can actually GET TO from the one it
+  // is holding, at this dynamic pressure.
+  //
+  // Not the same question as whether an attitude is holdable, and the
+  // difference is the whole reason this exists. The measured holding curve is
+  // not monotonic: it falls to a minimum near twenty degrees, where the wing's
+  // lift coefficient peaks and so does the nose-down moment. So a vehicle at
+  // fourteen degrees asked for forty has to pass through a band it cannot hold,
+  // and it stops in the band. Both ends of the range can be perfectly holdable
+  // while the path between them is not.
+  //
+  // Measured in Orbiter on the 400 km deorbit of 2026-08-27: at Mach 2.7 with
+  // 3000 Pa the range solution saturated, the guidance commanded forty degrees
+  // in a single cycle against fourteen being flown, and the vehicle reached
+  // eighteen and sat there for the remaining twenty seconds of the entry. The
+  // 3-DOF model reproduces it from the same curve and nothing else.
+  //
+  // So the search walks upward from where the nose is and stops at the first
+  // angle the effectors could not hold. Commanding beyond that point is asking
+  // for an attitude that does not exist, and it costs the loop its integral and
+  // the vehicle the drag it could have had at a reachable angle.
+  double reachableAoa(double fromAoa, double toAoa, double dynPressure) const;
+
   // The heaviest mass that can fly the whole entry with the nose where the
   // schedule wants it, at this radius. Zero when the profile cannot answer.
   //

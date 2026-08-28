@@ -1,0 +1,72 @@
+BEGIN_HYPERDESC
+<h1>Deorbit from 400 km: five minutes to ignition</h1>
+<p>A DeltaGlider in a circular 400 km orbit, five minutes before the deorbit burn
+that puts it on the Shuttle Landing Facility. Engage the autopilot and do nothing
+else until the wheels stop.</p>
+<p>The whole flight is here: the attitude slew to retrograde, the burn, the coast to
+the entry interface, the entry at forty degrees of angle of attack, the S-turn, the
+alignment turn, the final straight, the flare, the touchdown and the rollout. About
+fifty minutes at normal rate.</p>
+<p><b>The five minutes are not padding.</b> The vehicle starts pointing along its
+velocity vector, so the autopilot has to turn it a hundred and eighty degrees onto
+retrograde before it can light the engine, and five minutes is the lead the burn
+planner assumes for exactly that. Watching that slew is half the point of the
+scenario: it is the only place in a flight where the reaction jets fly the vehicle
+with no air to help.</p>
+<p>Nothing here is a guess. The orbit was placed by
+<code>tools/scenario_state.py</code> from numbers the burn solver produced, and the
+solver was then asked again from this state: the first accepted ignition point is at
+t = 300 s, needing 95 m/s, reaching the entry interface at t = 2552 s with 8940 km
+still to fly and 247 km of crossrange, against a window of 5525 to 17867 km and a
+crossrange budget of 2051 km.</p>
+<p>The entry interface reads 98 km. Until 2026-08-27 it read 59, because
+<code>entryInterfaceAltitude()</code> substituted <code>max_wing_load</code> - a
+structural limit in newtons per square metre - into a formula that wants mass per
+unit area. The burn was being aimed thirty-eight kilometres below the height the
+entry guidance actually starts working at, and this scenario is the one that tests
+the correction.</p>
+END_HYPERDESC
+
+BEGIN_ENVIRONMENT
+  System Sol
+  Date MJD 51981.7506627074
+END_ENVIRONMENT
+
+BEGIN_FOCUS
+  Ship GL-01
+END_FOCUS
+
+BEGIN_CAMERA
+  TARGET GL-01
+  MODE Cockpit
+  FOV 60.00
+END_CAMERA
+
+BEGIN_HUD
+  TYPE Orbit
+END_HUD
+
+BEGIN_MFD Left
+  TYPE User
+  MODE Reentry AP
+END_MFD
+
+BEGIN_MFD Right
+  TYPE Orbit
+  PROJ Ship
+END_MFD
+
+BEGIN_SHIPS
+GL-01:DeltaGlider
+  STATUS Orbiting Earth
+  RPOS -1924785.2 -5290813.9 3761524.5
+  RVEL -6229.321 -860.314 -4397.650
+  AROT -167.887 53.143 -28.289
+  RCSMODE 1
+  AFCMODE 7
+  PRPLEVEL 0:0.30 1:1.00
+  NAVFREQ 0 0
+  XPDR 0
+  GEAR 0.0000 0.0000
+END
+END_SHIPS

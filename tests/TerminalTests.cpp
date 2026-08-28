@@ -367,3 +367,46 @@ TEST(TheSplitReferenceAgreesWithTheGlideSlopeWhereItIsCaptured) {
   CHECK(terminal.referenceSplitAltitude(60000.0) < splitFar);
   CHECK(terminal.referenceSplitAltitudeRate(60000.0) < 0.0);
 }
+
+// The glide slope is captured from ABOVE, and the test now has the memory that
+// its own comment always claimed.
+//
+// The latch is named for capture from above, and the reason is aerodynamic: the
+// outer slope is steeper than this vehicle glides clean, so it is descended onto
+// and cannot be climbed to. Nothing in the code remembered whether the vehicle
+// had ever BEEN above it, so a vehicle arriving low captured a slope it was
+// under and was immediately handed a reference asking it to climb - the one
+// thing an unpowered vehicle cannot do.
+//
+// Observed through what the channel publishes rather than through a test-only
+// accessor: below the slope it flies the energy reference, which at the start of
+// the straight is far above the glide slope, so the two are easy to tell apart.
+TEST(TheGlideSlopeIsNotCapturedFromBelow) {
+  VehicleProfile profile;
+  CHECK(shippedProfile(profile));
+
+  const Target target = northRunway();
+  TaemTerminal terminal;
+  std::string error;
+  CHECK(terminal.configure(profile, earth(), error));
+  const DerivedGeometry &geom = terminal.geometry();
+
+  // At the start of the straight, where capture is allowed to happen, and a
+  // long way UNDER the slope the vehicle is supposed to have come down onto.
+  const double onTheSlope = geom.finalDistance * std::tan(geom.outerGlideSlope);
+  CHECK(onTheSlope > 1000.0);
+
+  VehicleState state = placeAt(target, -geom.finalDistance, 0.0, 0.25 * onTheSlope,
+                               160.0, target.heading);
+  nav::NavSolution nav = nav::solve(state, target, earth());
+  terminal.reset(state, nav, target);
+  for (int i = 0; i < 20; ++i) {
+    nav = nav::solve(state, target, earth());
+    terminal.update(state, nav, target, 0.1);
+  }
+
+  // Flying the energy reference, which is well above where the vehicle is, and
+  // not the glide slope it has never been above.
+  const double published = terminal.diagnostics().referenceAltitude;
+  CHECK(published > 0.5 * onTheSlope);
+}

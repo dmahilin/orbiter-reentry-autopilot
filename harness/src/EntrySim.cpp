@@ -26,10 +26,12 @@
 #include <fstream>
 #include <limits>
 #include <string>
+#include <vector>
 
 #include "deorb/core/Autopilot.h"
 #include "deorb/core/guidance/DragProfileGuidance.h"
 #include "deorb/core/nav/Nav.h"
+#include "deorb/core/nav/Runway.h"
 #include "deorb/core/terminal/TaemTerminal.h"
 
 #include <memory>
@@ -38,6 +40,10 @@
 namespace {
 
 constexpr double kDeg = 3.14159265358979323846 / 180.0;
+
+// Wheel stop, the same figure the terminal phase uses to declare the flight
+// over. Below this the vehicle is not rolling.
+constexpr double kWheelStop = 0.5;  // [m/s]
 
 deorb::PlanetModel earth() {
   deorb::PlanetModel p;
@@ -59,7 +65,27 @@ struct Options {
   double fpaDeg = -1.2;
   double crossKm = 0.0;
   double mass = 15470.0;
-  double dt = 0.5;
+  // MEASURED 2026-08-28, by running the same entry at five step sizes:
+  //
+  //     dt 0.5    86987 m off the centreline, 242 m/s of sink   - unstable
+  //     dt 0.2        5 m off,  1071 m past the threshold, 2.6 m/s
+  //     dt 0.1        1 m off,   935 m past, 2.1 m/s
+  //     dt 0.05       1 m off,   990 m past, 2.0 m/s
+  //     dt 0.02       1 m off,   981 m past, 2.0 m/s
+  //
+  // Converged from 0.2 down. Half a second is not merely coarse, it is past the
+  // stability limit of the attitude rate loop, whose time constant is 0.2 s -
+  // and it is better that the model diverges visibly there than that it returns
+  // a plausible wrong answer, which is what it used to do.
+  //
+  // The terminal phase decides the flare in the last thirty metres, which at
+  // 150 m/s is a fifth of a second, so half a second could never have seen it.
+  double dt = 0.1;
+  std::string atmospherePath = "config/planets/Earth.atm";
+  std::string basePath = "C:/Orbiter2024/Config/Earth/Base/Canaveral.cfg";
+  double baseLatDeg = 28.58438;
+  double baseLonDeg = -80.65165;
+  double baseElevation = 3.0;
 
   // Overrides for tuning. NaN means "leave the profile value alone". Sweeping
   // these from a script beats rewriting the profile between runs, and it keeps
@@ -89,6 +115,8 @@ bool parseOptions(int argc, char **argv, Options &out) {
     else if (key == "--mass") out.mass = value;
     else if (key == "--dt") out.dt = value;
     else if (key == "--csv") out.csvPath = argv[i + 1];
+    else if (key == "--base") out.basePath = argv[i + 1];
+    else if (key == "--atm") out.atmospherePath = argv[i + 1];
     else if (key == "--aoa") out.aoaDeg = value;
     else if (key == "--maxbank") out.maxBankDeg = value;
     else if (key == "--draggain") out.dragGain = value;
@@ -133,6 +161,17 @@ struct Score {
   double touchdownAlongTrack = 0.0;  // past the threshold, negative is short
   double touchdownCrossTrack = 0.0;  // positive is right of the centreline
   double touchdownHeadingError = 0.0;
+  double touchdownTime = 0.0;
+
+  // The rollout, which the harness could not see at all until sim3dof learned
+  // to model the ground. Where the vehicle stops and how far it wandered on the
+  // way are the only measurements a ground steering loop could ever be judged
+  // by, and until now neither existed.
+  bool stopped = false;
+  double stopAlongTrack = 0.0;   // past the threshold [m]
+  double stopCrossTrack = 0.0;   // off the centreline [m]
+  double rolloutTime = 0.0;      // [s]
+  double maxRolloutDrift = 0.0;  // worst lateral offset while rolling [m]
 
   // Whether the entry had range authority throughout, and how badly it did not.
   // A run that saturates has stopped being guided, and a touchdown after that
@@ -192,15 +231,60 @@ int main(int argc, char **argv) {
   if (std::isfinite(opt.deadbandHighDeg))
     vehicle.guidance.azimuthDeadbandHigh = opt.deadbandHighDeg * kDeg;
 
-  const deorb::PlanetModel planet = earth();
+  // Not const: the sampled atmosphere is loaded into it a few lines below.
+  deorb::PlanetModel planet = earth();
 
-  // The Shuttle Landing Facility, which is where this is eventually going.
+  // The Shuttle Landing Facility, read from Orbiter's own base configuration.
+  //
+  // The same file the adapter reads, through the same parser, which lives in
+  // core precisely so this is possible with no simulator present.
+  //
+  // It used to be typed in here: 28.6156 N, -80.6944 E, heading 330.0. Orbiter's
+  // own answer for the same threshold is 28.5947 N, -80.6811 E, heading 330.1,
+  // and the difference is 2.3 km along the centreline. A harness scoring the
+  // miss distance against a threshold 2.3 km from the real one is scoring the
+  // wrong thing, and worse, it hands the terminal phase a different geometry
+  // from the one it is flown against in the simulator - so the two could never
+  // have been compared.
+  //
+  // The typed values remain as a fallback so that core/ and the harness still
+  // build and run on a machine with no Orbiter, which is a project rule. It says
+  // so on stderr rather than quietly pretending.
   deorb::Target target;
-  target.valid = true;
-  target.lat = 28.6156 * kDeg;
-  target.lon = -80.6944 * kDeg;
-  target.elevation = 3.0;
-  target.heading = 330.0 * kDeg;
+  std::vector<deorb::nav::Runway> runways;
+  {
+    std::ifstream base(opt.basePath);
+    std::string baseError;
+    if (base && deorb::nav::parseBaseRunways(base, opt.baseLatDeg * kDeg,
+                                             opt.baseLonDeg * kDeg, planet.meanRadius,
+                                             opt.baseElevation, runways, baseError) &&
+        !runways.empty()) {
+      // The long one. Picking by length rather than by index means a rearranged
+      // base file cannot silently move the harness to the Skid Strip.
+      std::size_t longest = 0;
+      for (std::size_t i = 1; i < runways.size(); ++i) {
+        if (runways[i].length > runways[longest].length) longest = i;
+      }
+      target = runways[longest].target(0);
+      if (!opt.quiet) {
+        std::printf("runway: %s %02d, %.0f m, heading %.1f deg, threshold %.4f %.4f\n",
+                    runways[longest].baseName.c_str(), runways[longest].designator(0),
+                    runways[longest].length, target.heading / kDeg, target.lat / kDeg,
+                    target.lon / kDeg);
+      }
+    } else {
+      std::fprintf(stderr,
+                   "WARNING: no runway at %s (%s).\n"
+                   "         Falling back to typed coordinates, 2.3 km from Orbiter's.\n",
+                   opt.basePath.c_str(),
+                   baseError.empty() ? "no runway block" : baseError.c_str());
+      target.valid = true;
+      target.lat = 28.6156 * kDeg;
+      target.lon = -80.6944 * kDeg;
+      target.elevation = 3.0;
+      target.heading = 330.0 * kDeg;
+    }
+  }
 
   // Place the entry interface up-range of the runway, offset laterally by the
   // requested crossrange. Approaching from the west, as an entry from a
@@ -217,6 +301,32 @@ int main(int argc, char **argv) {
     entryLon = offLon;
   }
 
+  // The air the vehicle actually flies in.
+  //
+  // Without this the model flies the sea level exponential above, which is 2.8
+  // times too dense at forty kilometres and seventeen times at a hundred. Every
+  // entry this harness scored before 2026-08-28 was flown in that air, which is
+  // why its trajectories and Orbiter's did not resemble each other. The file is
+  // sampled from Orbiter itself; see config/planets/Earth.atm.
+  {
+    std::ifstream atm(opt.atmospherePath);
+    std::string atmError;
+    if (!atm) {
+      std::fprintf(stderr,
+                   "WARNING: no atmosphere at %s. Falling back to the sea level\n"
+                   "         exponential, which is wrong by a factor of three over\n"
+                   "         the entry corridor. Not comparable with Orbiter.\n",
+                   opt.atmospherePath.c_str());
+    } else if (!deorb::loadAtmosphere(atm, planet, atmError)) {
+      std::fprintf(stderr, "%s: %s\n", opt.atmospherePath.c_str(), atmError.c_str());
+      return 2;
+    } else if (!opt.quiet) {
+      std::printf("atmosphere: %d sampled points to %.0f km\n\n",
+                  static_cast<int>(planet.densityValue.size()),
+                  planet.densityAltitude.back() / 1000.0);
+    }
+  }
+
   deorb::sim3dof::InitialConditions ic;
   ic.latitude = entryLat;
   ic.longitude = entryLon;
@@ -225,6 +335,14 @@ int main(int argc, char **argv) {
   ic.fpa = opt.fpaDeg * kDeg;
   ic.heading = deorb::nav::greatCircleBearing(entryLat, entryLon, target.lat, target.lon);
   ic.mass = opt.mass;
+  // The vehicle arrives at the interface already at the entry attitude. It was
+  // established in vacuum, where there is no aerodynamic moment to fight, and
+  // an entry that has to acquire it in dense air is a different and harder
+  // problem than the one being scored - one this vehicle cannot in fact solve,
+  // because the holding limit has a minimum between level flight and forty
+  // degrees.
+  ic.aoa = vehicle.entryAoa;
+  ic.groundElevation = target.elevation;
 
   deorb::sim3dof::Model model(planet, vehicle);
   model.reset(ic);
@@ -234,6 +352,16 @@ int main(int argc, char **argv) {
   deorb::Autopilot autopilot;
   autopilot.setPlanet(planet);
   autopilot.setTarget(target);
+  // Both ends of the runway, so the approach selection can actually select.
+  //
+  // Without this the terminal phase is handed one threshold and one side of the
+  // alignment cone and has to fly whatever it was given, while in Orbiter it
+  // scores all four approaches and picks. That is not a small difference: on the
+  // 400 km deorbit the adapter's own log shows the four candidates costing 5.537
+  // to 5.898, and the one it chose needed 33.5 km of energy against 27.2 km in
+  // hand while the worst needed 48.2 against 12.5. A harness that cannot make
+  // that choice is not testing the guidance that flies.
+  if (!runways.empty()) autopilot.setRunway(runways.front());
   autopilot.setProfile(vehicle);
   auto guidance = std::make_unique<deorb::guidance::DragProfileGuidance>();
   deorb::guidance::DragProfileGuidance *guidanceView = guidance.get();
@@ -254,8 +382,15 @@ int main(int argc, char **argv) {
     std::printf("  inner glide slope : %6.2f deg\n", geom.innerGlideSlope / kDeg);
     std::printf("  alignment radius  : %6.0f m\n", geom.hacRadius);
     std::printf("  flare entry       : %6.0f m\n", geom.flareEntry);
-    std::printf("  range consumed    : %6.1f km   (profile says %.1f km)\n\n",
-                geom.consumedRange / 1000.0);
+    // One conversion, one argument. It carried two of the first and one of the
+    // second, which is undefined behaviour under x86 varargs and which printed a
+    // stable "(profile says 0.0 km)" that reads like an unset cross-check.
+    //
+    // There is nothing to cross-check it against. No consumed-range key exists
+    // in VehicleProfile or in the shipped vehicle configuration, and the only
+    // such number in the whole system is TaemTerminal's own geometry, which is
+    // what is already being printed.
+    std::printf("  range consumed    : %6.1f km\n\n", geom.consumedRange / 1000.0);
   }
 
   std::FILE *csv = nullptr;
@@ -266,7 +401,19 @@ int main(int argc, char **argv) {
                    "t,lat_deg,lon_deg,altitude,speed,mach,fpa_deg,drag,bank_deg,"
                    "aoa_deg,speedbrake,range_km,cross_km,az_err_deg,dynp,load_g,"
                    "d_ref,rng_err,hac_r,hac_trim,e_err,q_min,limiter,phase,leg,"
-                   "e_state,rng_margin,scale,req_scale,sturn_deg,aoa_bias,d_ref_alt\n");
+                   "e_state,rng_margin,scale,req_scale,sturn_deg,aoa_bias,d_ref_alt,"
+                   // Commanded against flown, and the vertical reference.
+                   //
+                   // Without these a harness recording cannot be scored by
+                   // tools/score.py, which is the one place a landing is judged.
+                   // So a 3-DOF run and an Orbiter run were graded by different
+                   // rules and their numbers were never comparable, which is
+                   // half of why the harness could disagree with the simulator
+                   // for so long without anybody being able to say by how much.
+                   //
+                   // aoa_deg and bank_deg above are COMMANDS. These are what the
+                   // vehicle did, and h_agl is the datum the guidance regulates.
+                   "aoa_act,bank_act,h_agl,href,hdot_ref,predicted,veh_x,veh_y\n");
     }
   }
 
@@ -285,8 +432,16 @@ int main(int argc, char **argv) {
     solution = deorb::nav::solve(state, target, planet);
 
     const double heightAboveRunway = state.altitude - target.elevation;
-    if (heightAboveRunway <= 0.0) {
+    // Touchdown is recorded ONCE and the run continues to wheel stop.
+    //
+    // It used to break here, so the wheel brakes, the stopping distance and
+    // anything that steers on the ground were never exercised by the harness -
+    // and the ground steering loop is precisely the one this project has never
+    // dared to write, because there was nowhere to test it. sim3dof now models
+    // the rollout from the vessel's own brake force, so the run can finish.
+    if (heightAboveRunway <= 0.0 && !score.touchedDown) {
       score.touchedDown = true;
+      score.touchdownTime = state.time;
       score.touchdownSpeed = state.groundSpeed;
       score.touchdownSinkRate = -state.groundSpeed * std::sin(state.fpa);
       const double bearing =
@@ -296,7 +451,23 @@ int main(int argc, char **argv) {
       score.touchdownAlongTrack = solution.rangeToGo * std::cos(fromThreshold);
       score.touchdownCrossTrack = solution.rangeToGo * std::sin(fromThreshold);
       score.touchdownHeadingError = deorb::nav::wrapPi(state.heading - target.heading);
-      break;
+    }
+
+    // Wheel stop ends the run.
+    if (score.touchedDown) {
+      const double bearing =
+          deorb::nav::greatCircleBearing(state.lat, state.lon, target.lat, target.lon);
+      const double fromThreshold =
+          deorb::nav::wrapPi(bearing + 3.14159265358979323846 - target.heading);
+      const double across = solution.rangeToGo * std::sin(fromThreshold);
+      score.maxRolloutDrift = std::max(score.maxRolloutDrift, std::fabs(across));
+      if (state.groundSpeed < kWheelStop) {
+        score.stopped = true;
+        score.stopAlongTrack = solution.rangeToGo * std::cos(fromThreshold);
+        score.stopCrossTrack = across;
+        score.rolloutTime = state.time - score.touchdownTime;
+        break;
+      }
     }
     if (state.groundSpeed <= vehicle.guidance.taemVelocity && !score.reachedTerminal) {
       score.reachedTerminal = true;
@@ -351,6 +522,7 @@ int main(int argc, char **argv) {
     if (csv) {
       const deorb::terminal::TerminalState &ts = terminalView->terminalState();
       const deorb::guidance::Diagnostics &gd = guidanceView->diagnostics();
+      const deorb::terminal::Diagnostics &td = terminalView->diagnostics();
       const double dRef = gd.reference;
       const double rngErr = gd.rangeError;
       std::fprintf(csv,
@@ -363,7 +535,8 @@ int main(int argc, char **argv) {
                    // nowhere to land: 32 arguments against 30 conversions. The
                    // cost of computing them was already paid; only the record
                    // was missing.
-                   "%s,%.0f,%.3f,%.3f,%.2f,%.3f,%.1f\n",
+                   "%s,%.0f,%.3f,%.3f,%.2f,%.3f,%.1f,"
+                   "%.2f,%.2f,%.1f,%.1f,%.3f,%.1f,%.1f,%.1f\n",
                    state.time, state.lat / kDeg, state.lon / kDeg,
                    heightAboveRunway, state.groundSpeed, state.mach, state.fpa / kDeg,
                    state.dragAccel, command.bank / kDeg, command.aoa / kDeg,
@@ -379,7 +552,10 @@ int main(int argc, char **argv) {
                    guidanceView->rangeSolution().requiredScale, gd.sTurnAzimuth / kDeg,
                    gd.aoaBias / kDeg,
                    guidanceView->referenceProfile().referenceAltitude(state.groundSpeed,
-                                                                     state.radius));
+                                                                     state.radius),
+                   state.aoa / kDeg, state.bank / kDeg, heightAboveRunway,
+                   td.referenceAltitude, td.referenceAltitudeRate, td.predictedRange,
+                   td.vehicleX, td.vehicleY);
     }
 
     previousAltitude = state.altitude;
@@ -405,11 +581,26 @@ int main(int argc, char **argv) {
   if (opt.quiet) {
     // One comma-separated line per run, so a sweep can be scored by a script
     // without parsing prose.
-    std::printf("%d,%.1f,%.1f,%.1f,%.2f,%.2f,%.0f,%.3f,%d,%.0f\n",
+    // The touchdown is on this line now, and it is the whole point of it.
+    //
+    // The sweep used to score how well the ENTRY delivered - the miss at the
+    // terminal interface - because the terminal phase in this harness could not
+    // land: it flew a sea-level exponential atmosphere and went into the ground
+    // at 32 m/s with the flight path angle still at eleven degrees. Optimising
+    // gains against the interface miss while the landing was broken is
+    // optimising the half of the problem that was working.
+    //
+    // Ten fields became sixteen. Anything reading this line by position has to
+    // be updated with it, and harness/sweep.py is the only such reader.
+    std::printf("%d,%.1f,%.1f,%.1f,%.2f,%.2f,%.0f,%.3f,%d,%.0f,"
+                "%d,%.1f,%.1f,%.1f,%.2f,%.2f\n",
                 score.reachedTerminal ? 1 : 0, score.flightTime,
                 score.rangeErrorAtTerminal / 1000.0, score.crossrangeAtTerminal / 1000.0,
                 score.peakDrag, score.peakLoadFactor, score.peakDynPressure,
-                score.rmsTrackingError, score.bankReversals, score.bankTravel / kDeg);
+                score.rmsTrackingError, score.bankReversals, score.bankTravel / kDeg,
+                score.touchedDown ? 1 : 0, score.touchdownAlongTrack,
+                score.touchdownCrossTrack, score.touchdownSpeed,
+                score.touchdownSinkRate, score.touchdownHeadingError / kDeg);
     return score.touchedDown ? 0 : 1;
   }
 
@@ -454,6 +645,15 @@ int main(int argc, char **argv) {
     std::printf("    sink rate                : %8.1f m/s\n", score.touchdownSinkRate);
     std::printf("    heading error            : %8.1f deg\n",
                 score.touchdownHeadingError / kDeg);
+  }
+  if (score.stopped) {
+    std::printf("  rollout                    : %8.1f s\n", score.rolloutTime);
+    std::printf("    stopped                  : %8.0f m past the threshold\n",
+                score.stopAlongTrack);
+    std::printf("    off the centreline       : %8.0f m   (worst on the roll %.0f)\n",
+                score.stopCrossTrack, score.maxRolloutDrift);
+  } else if (score.touchedDown) {
+    std::printf("  rollout                    : DID NOT STOP within the run\n");
   }
 
   return score.touchedDown ? 0 : 1;

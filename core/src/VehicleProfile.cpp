@@ -167,6 +167,41 @@ double AeroTable::liftToDrag(double mach, double aoa) const {
   return lift(mach, aoa) / cd;
 }
 
+bool PitchAuthorityTable::set(std::vector<double> aoa, std::vector<double> q,
+                              std::string &error) {
+  if (aoa.empty() || aoa.size() != q.size()) {
+    error = "pitch authority table needs one dynamic pressure per angle of attack";
+    return false;
+  }
+  for (std::size_t i = 1; i < aoa.size(); ++i) {
+    if (!(aoa[i] > aoa[i - 1])) {
+      error = "pitch authority table angles of attack are not strictly ascending";
+      return false;
+    }
+  }
+  for (double v : q) {
+    if (!(v > 0.0)) {
+      error = "pitch authority table has a limit that is not positive";
+      return false;
+    }
+  }
+  aoa_ = std::move(aoa);
+  q_ = std::move(q);
+  return true;
+}
+
+double PitchAuthorityTable::limit(double aoa) const {
+  if (aoa_.empty()) return 0.0;
+  if (aoa <= aoa_.front()) return q_.front();
+  if (aoa >= aoa_.back()) return q_.back();
+  const auto it = std::upper_bound(aoa_.begin(), aoa_.end(), aoa);
+  const std::size_t hi = static_cast<std::size_t>(it - aoa_.begin());
+  const std::size_t lo = hi - 1;
+  const double span = aoa_[hi] - aoa_[lo];
+  const double f = span > 0.0 ? (aoa - aoa_[lo]) / span : 0.0;
+  return q_[lo] + f * (q_[hi] - q_[lo]);
+}
+
 double VehicleProfile::rcsRollAccel(double mass) const {
   if (mass <= 0.0 || rollInertiaPerMass <= 0.0) return 0.0;
   return rcsRollTorque / (mass * rollInertiaPerMass);
@@ -311,7 +346,9 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
 
   std::string line;
   int lineNo = 0;
-  enum class Section { Vehicle, Aero, Guidance };
+  enum class Section { Vehicle, Aero, Guidance, PitchAuthority };
+  std::vector<double> holdAoa;
+  std::vector<double> holdQ;
   Section section = Section::Vehicle;
 
   while (std::getline(in, line)) {
@@ -328,6 +365,10 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
       }
       if (text == "[guidance]") {
         section = Section::Guidance;
+        continue;
+      }
+      if (text == "[pitch_authority]") {
+        section = Section::PitchAuthority;
         continue;
       }
       error = "line " + std::to_string(lineNo) + ": unknown section " + text;
@@ -352,6 +393,19 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
       cells[key] = Cell{cl, cd, lineNo};
       machValues.insert(mach);
       aoaValues.insert(aoa);
+      continue;
+    }
+
+    if (section == Section::PitchAuthority) {
+      std::istringstream row(text);
+      double aoaDeg = 0.0, q = 0.0;
+      if (!(row >> aoaDeg >> q)) {
+        error = "line " + std::to_string(lineNo) +
+                ": expected 'aoa_deg hold_pa' in [pitch_authority]";
+        return false;
+      }
+      holdAoa.push_back(aoaDeg * kDegToRad);
+      holdQ.push_back(q);
       continue;
     }
 
@@ -423,6 +477,9 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
     else if (key == "effector_handover_dynp") profile.effectorHandoverDynP = v;
     else if (key == "speedbrake_drag_area") profile.speedbrakeDragArea = v;
     else if (key == "gear_drag_area") profile.gearDragArea = v;
+    else if (key == "ground_drag_area") profile.groundDragArea = v;
+    else if (key == "wheel_brake_force") profile.wheelBrakeForce = v;
+    else if (key == "rolling_friction") profile.rollingFriction = v;
     else if (key == "max_landing_pitch_deg") profile.maxLandingPitch = v * kDegToRad;
     else if (key == "max_landing_bank_deg") profile.maxLandingBank = v * kDegToRad;
     else if (key == "approach_bank_limit_deg") profile.approachBankLimit = v * kDegToRad;
@@ -473,6 +530,13 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
   }
 
   if (!profile.aero.set(machAxis, aoaAxis, std::move(cl), std::move(cd), error)) return false;
+
+  // Optional. A profile written before the curve existed carries only the single
+  // number at the entry attitude, and DragProfile falls back to it.
+  if (!holdAoa.empty() &&
+      !profile.pitchAuthority.set(std::move(holdAoa), std::move(holdQ), error)) {
+    return false;
+  }
 
   error.clear();
   return true;

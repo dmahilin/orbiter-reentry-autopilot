@@ -5,6 +5,7 @@
 #include <cmath>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include "TestFramework.h"
 #include "deorb/core/guidance/DragProfile.h"
@@ -15,6 +16,7 @@ using namespace deorb::guidance;
 namespace {
 
 constexpr double kRadius = 6371000.0;
+constexpr double kDeg = 3.14159265358979323846 / 180.0;
 
 PlanetModel earth() {
   PlanetModel p;
@@ -231,7 +233,21 @@ TEST(VehicleCanActuallyHoldTheReferenceAtEntry) {
   DragProfile dp = shippedProfile(vehicle);
   const PlanetModel planet = earth();
   const double radius = kRadius + 70000.0;
-  dp.setFlightCondition(15470.0, vehicle.entryAoa, 20.0, 20.0 * 340.0);
+
+  // At the mass the profile itself says is the most that may be flown, not at a
+  // number typed here.
+  //
+  // This used to fly 15470 kg, which was the mass of one recorded flight. Once
+  // the holding pressure became a measured CURVE rather than a single number at
+  // the entry attitude, the limit fell to about 13.1 t - the curve has a
+  // minimum near twenty degrees, and the schedule passes through it - and the
+  // reference stopped being flyable at 15470 kg in the last few hundred metres
+  // per second of this sweep. That is not a broken reference. It is the mass
+  // limit doing its job, and a test that asserts flyability has to ask the
+  // question at a mass the vehicle is allowed to have.
+  const double mass = dp.maxEntryMass(kRadius);
+  CHECK(mass > 0.0);
+  dp.setFlightCondition(mass, vehicle.entryAoa, 20.0, 20.0 * 340.0);
 
   // The reference is only a plan if the vehicle can fly it. Holding it needs a
   // vertical lift-to-drag ratio of (g - V^2/r) / D_ref, and the vehicle must be
@@ -306,11 +322,54 @@ TEST(EntryMassScalesWithTheHoldingPressure) {
   DragProfile base;
   base.configure(vehicle.guidance, earth(), vehicle);
 
+  // The knob is the measured curve now, so the curve is what gets doubled. The
+  // scalar below it is kept in step so the profile stays self-consistent, but
+  // it is no longer what DragProfile reads.
   VehicleProfile stronger = vehicle;
   stronger.holdDynPressure = vehicle.holdDynPressure * 2.0;
+  if (!vehicle.pitchAuthority.empty()) {
+    std::vector<double> q = vehicle.pitchAuthority.limits();
+    for (double &v : q) v *= 2.0;
+    std::string tableError;
+    CHECK(stronger.pitchAuthority.set(vehicle.pitchAuthority.aoaAxis(), q, tableError));
+    CHECK(tableError.empty());
+  }
   DragProfile twice;
   twice.configure(vehicle.guidance, earth(), stronger);
 
   CHECK_NEAR(twice.maxEntryMass(kRadius), 2.0 * base.maxEntryMass(kRadius),
              0.02 * base.maxEntryMass(kRadius));
+}
+
+// Reaching an attitude is a different question from holding it.
+//
+// The measured holding curve has a minimum near twenty degrees, so the band
+// between about fifteen and thirty degrees can be impassable at a dynamic
+// pressure at which BOTH ends are perfectly holdable. A guidance law that only
+// asks "can this attitude be held" will command the far side and get the near
+// side, which is what happened in Orbiter on the 400 km deorbit of 2026-08-27:
+// forty degrees commanded at 3000 Pa, eighteen delivered.
+TEST(TheReachableAttitudeStopsAtTheTrough) {
+  VehicleProfile vehicle;
+  DragProfile dp = shippedProfile(vehicle);
+
+  const double trough = dp.dynPressureLimitAt(22.5 * kDeg);
+  const double atEntry = dp.dynPressureLimitAt(40.0 * kDeg);
+  CHECK(trough < atEntry);
+
+  // Below everything, the whole range is available.
+  CHECK_NEAR(dp.reachableAoa(14.0 * kDeg, 40.0 * kDeg, 0.5 * trough), 40.0 * kDeg, 1e-9);
+
+  // Between the two limits the far side is holdable and still unreachable from
+  // below, and what comes back is short of the trough rather than past it.
+  const double between = 0.5 * (trough + atEntry);
+  const double reached = dp.reachableAoa(14.0 * kDeg, 40.0 * kDeg, between);
+  CHECK(reached < 25.0 * kDeg);
+  CHECK(reached > 14.0 * kDeg);
+
+  // A vehicle already above the trough is not dragged back down through it.
+  CHECK_NEAR(dp.reachableAoa(40.0 * kDeg, 40.0 * kDeg, between), 40.0 * kDeg, 1e-9);
+
+  // Lowering the nose never needs a search: the air is doing it.
+  CHECK_NEAR(dp.reachableAoa(40.0 * kDeg, 10.0 * kDeg, 50000.0), 10.0 * kDeg, 1e-9);
 }

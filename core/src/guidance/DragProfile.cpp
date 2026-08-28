@@ -114,6 +114,23 @@ double DragProfile::dynPressureLimitAt(double aoa) const {
   // the two attitudes, which is a first cut and is marked as one - the shape of
   // the moment curve between them has not been measured.
   double limit = vehicle_.maxDynPressure;
+
+  // The measured curve, when the profile carries one.
+  //
+  // It replaces the interpolation below rather than joining it, and the reason
+  // is that the interpolation is wrong in the middle. It assumed the limit
+  // relaxes as the schedule bleeds the attitude off, from the entry value up to
+  // the structural one. Measured over 43852 trimmed samples from three flights
+  // the curve does the opposite: it falls to a MINIMUM near twenty degrees,
+  // where the wing's lift coefficient peaks and so does the nose-down moment,
+  // and it is worst there by a factor of two against the entry attitude. At
+  // 22.5 degrees the interpolation allowed 132 kPa against a measured 2054 Pa,
+  // which is sixty-four times too permissive, in the exact band the schedule
+  // sweeps through on the way from forty degrees to ten. See tools/aoa_limit.py.
+  if (!vehicle_.pitchAuthority.empty()) {
+    return std::min(limit, kHoldMargin * vehicle_.pitchAuthority.limit(aoa));
+  }
+
   if (vehicle_.holdDynPressure > 0.0 && vehicle_.entryAoa > vehicle_.taemAoa) {
     const double span = vehicle_.entryAoa - vehicle_.taemAoa;
     const double f = std::clamp((aoa - vehicle_.taemAoa) / span, 0.0, 1.0);
@@ -138,6 +155,24 @@ double DragProfile::dynPressureLimitAt(double aoa) const {
     limit = std::min(limit, kHoldMargin * holding);
   }
   return limit;
+}
+
+double DragProfile::reachableAoa(double fromAoa, double toAoa, double dynPressure) const {
+  // Lowering the nose is always available: the aerodynamic moment helps in that
+  // direction, so a decrease needs no search.
+  if (!(toAoa > fromAoa) || dynPressure <= 0.0) return toAoa;
+
+  // A degree at a time. The measured curve is stated every five degrees and is
+  // linear between, so a finer step buys nothing and a coarser one can step
+  // straight over the trough it exists to find.
+  const double step = 1.0 * 3.14159265358979323846 / 180.0;
+  double reached = fromAoa;
+  for (double a = fromAoa + step; a <= toAoa + 0.5 * step; a += step) {
+    const double at = std::min(a, toAoa);
+    if (dynPressureLimitAt(at) < dynPressure) return reached;
+    reached = at;
+  }
+  return toAoa;
 }
 
 double DragProfile::dragCeiling(double speed) const {

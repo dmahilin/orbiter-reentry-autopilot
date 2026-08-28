@@ -445,6 +445,14 @@ bool Autopilot::updateDeorbit(const VehicleState &state, double dt, Command &com
     command.thrustAxisValid = true;
     command.thrustAxisTolerance = kPointingTolerance;
 
+    // In vacuum a large attitude error is a SLEW: the command has moved and the
+    // vehicle is on its way to it. There is no steady moment out here for an
+    // integral to be the memory of, so one that collects across a hundred and
+    // eighty degrees arrives carrying all of it. Every other phase flies in air,
+    // where a large error means the vehicle is losing against a moment it must
+    // keep fighting.
+    command.attitudeErrorIsSlew = true;
+
     // The whole attitude, not just the thrust axis. Roll about the engine axis
     // does not change where the engine points, but leaving it unstated leaves
     // one degree of freedom with nothing holding it, and nothing holding it is

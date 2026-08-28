@@ -58,6 +58,12 @@ constexpr double kMinDrag = 1e-3;  // [m/s^2]
 // the offset has to be flown back out of a budget that is shrinking.
 //
 // The extension it buys is 1 / cos 45 deg = 1.41 on top of max_profile_scale.
+// Full airbrake travel in this many seconds. CANDIDATE: the vessel animates its
+// airbrake over about a second and nothing has been measured about how fast the
+// drag loop tolerates the change, so this is deliberately slower than the
+// hardware and is a placeholder until the harness has scored it.
+constexpr double kSpeedbrakeRate = 1.0 / 4.0;
+
 constexpr double kSTurnAzimuthLimit = 0.7853981633974483;  // 45 deg [rad]
 
 }  // namespace
@@ -236,6 +242,24 @@ Command DragProfileGuidance::update(const VehicleState &state,
   // will fly, not of one it might have flown.
   command.aoa = reference_.aoaForRange(entryRangeToGo, speed, radius, command.aoa,
                                        state.mass, state.mach, speed);
+
+  // Bounded by what the nose can actually be brought to from where it is.
+  //
+  // aoaForRange answers an energy question and knows nothing about whether the
+  // attitude it wants can be held, let alone reached. On the 400 km deorbit of
+  // 2026-08-27 it asked for forty degrees at Mach 2.7 while fourteen was being
+  // flown, in one cycle, at 3000 Pa - and the vehicle got to eighteen and
+  // stopped, because the holding limit has a minimum of about 2000 Pa at twenty
+  // degrees and the path from fourteen to forty goes straight through it.
+  //
+  // Commanding the unreachable angle is not merely useless. It hands the
+  // attitude loop a standing error it can never remove, which is exactly the
+  // condition an integrator is worst in, and it leaves the drag loop believing
+  // it has asked for drag it will never get.
+  const double reachable =
+      reference_.reachableAoa(state.aoa, command.aoa, state.dynPressure);
+  diagnostics_.aoaCeiling = reachable;
+  command.aoa = reachable;
   rangeSolution_ = reference_.solveForRange(entryRangeToGo, speed, radius);
   const double scaleStep = params_.profileScaleRate * std::max(dt, 0.0);
   const double scaleDelta =
@@ -479,7 +503,36 @@ Command DragProfileGuidance::update(const VehicleState &state,
   commandedBank_ += std::clamp(delta, -maxStep, maxStep);
 
   command.bank = commandedBank_;
-  command.speedbrake = 0.0;
+
+  // The speedbrake, and only when everything else is spent.
+  //
+  // It was hard zero for the whole entry, which on the 400 km deorbit of
+  // 2026-08-27 left four square metres of drag area stowed through 3697 samples
+  // in which the vehicle was under its reference drag by 0.33 m/s2 on average.
+  // Fully out at the dynamic pressures of that stretch it is worth 0.67 m/s2,
+  // and it would have closed 2476 of those 3697 deficits on its own.
+  //
+  // Armed on the range solution rather than on the drag error, deliberately.
+  // The drag error is the bank loop's own signal, and a second effector reading
+  // the same error is two loops on one measurement - which is how a stable pair
+  // becomes an oscillating one. requiredScale exceeding what the profile is
+  // allowed to be scaled to is a different statement: it says the reference
+  // itself cannot be made steep enough, so no amount of bank will do, and the
+  // only remaining lever is more drag area. On the flight above that condition
+  // held for 175 samples out of 19241, all of them in the last two minutes.
+  //
+  // Rate limited to the vessel's own airbrake travel so the command is one the
+  // airframe can follow, and so a transient saturation cannot slam it.
+  double speedbrakeWanted = 0.0;
+  if (params_.maxProfileScale > 0.0 &&
+      rangeSolution_.requiredScale > params_.maxProfileScale) {
+    speedbrakeWanted = std::clamp(
+        rangeSolution_.requiredScale / params_.maxProfileScale - 1.0, 0.0, 1.0);
+  }
+  const double speedbrakeStep = kSpeedbrakeRate * std::max(dt, 0.0);
+  commandedSpeedbrake_ +=
+      std::clamp(speedbrakeWanted - commandedSpeedbrake_, -speedbrakeStep, speedbrakeStep);
+  command.speedbrake = std::clamp(commandedSpeedbrake_, 0.0, 1.0);
   command.gearDown = false;
   command.valid = true;
 

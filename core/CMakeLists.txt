@@ -25,6 +25,7 @@ add_library(deorb_core STATIC
   src/Autopilot.cpp
   src/GuidanceParams.cpp
   src/Phase.cpp
+  src/Types.cpp
   src/VehicleProfile.cpp
   src/deorbit/DeorbitSolver.cpp
   src/guidance/DragProfile.cpp

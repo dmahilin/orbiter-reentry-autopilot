@@ -124,3 +124,54 @@ TEST(DeltaGliderRollAuthorityCoversTheEntryEnvelope) {
   CHECK(aileron > 0.9 * rcs);
   CHECK(aileron < 1.1 * rcs);
 }
+
+// The pitch authority curve is present, and is the shape the measurement found.
+//
+// This is not a parser test - VehicleProfileTests covers the parsing. It is here
+// because the curve is the one number in the profile that a plausible-looking
+// edit can invert without anything complaining. The old model in the code
+// assumed the limit RELAXES as the schedule bleeds the attitude off, and that
+// assumption is what let the reference profile ask for 132 kPa at the attitude
+// where the vehicle can hold 2 kPa. Anyone restoring a monotone curve here is
+// restoring that fault, so the test states the shape rather than the values.
+TEST(TheShippedProfileCarriesAPitchAuthorityCurveWithATrough) {
+  VehicleProfile profile;
+  std::string error;
+  CHECK(loadShippedProfile(profile, error));
+  CHECK(error.empty());
+  CHECK(!profile.pitchAuthority.empty());
+
+  const double atEntry = profile.pitchAuthority.limit(40.0 * kDeg);
+  const double atPeakLift = profile.pitchAuthority.limit(22.5 * kDeg);
+  const double lower = profile.pitchAuthority.limit(15.0 * kDeg);
+
+  // The trough. Worst at the lift peak, better at both ends.
+  CHECK(atPeakLift < atEntry);
+  CHECK(atPeakLift < lower);
+
+  // And it is a trough of substance, not a dimple: measured, the entry attitude
+  // holds nearly twice the pressure the lift peak does.
+  CHECK(atEntry > 1.5 * atPeakLift);
+
+  // The entry attitude's own figure, which the whole entry corridor rests on.
+  CHECK(atEntry > 3500.0);
+  CHECK(atEntry < 4200.0);
+
+  // Outside the table the edge value holds. Extrapolating a control limit
+  // invents authority, and at fifty degrees this vehicle has never been
+  // measured at all.
+  CHECK(profile.pitchAuthority.limit(60.0 * kDeg) ==
+        profile.pitchAuthority.limit(42.5 * kDeg));
+  CHECK(profile.pitchAuthority.limit(0.0) == profile.pitchAuthority.limit(2.5 * kDeg));
+
+  // And the low end is not the trough's value.
+  //
+  // It was, briefly, and it was taken for the conservative choice. It is not:
+  // holding the twelve-and-a-half degree figure below twelve and a half says the
+  // vehicle cannot hold three degrees at approach dynamic pressure, and the
+  // approach is flown at fifteen to seventeen kilopascals. The 3-DOF model
+  // believes this table, so the flare stopped happening and the vehicle went
+  // into the ground at 32 m/s with the flight path angle still at -11.5 degrees.
+  CHECK(profile.pitchAuthority.limit(2.5 * kDeg) > 17000.0);
+  CHECK(profile.pitchAuthority.limit(7.5 * kDeg) > 15000.0);
+}
