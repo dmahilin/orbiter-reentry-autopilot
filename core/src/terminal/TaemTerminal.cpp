@@ -1452,7 +1452,22 @@ double TaemTerminal::stallDynPressure(const VehicleState &state, double bank) co
   // one moment it must not relax. The floor states what holding this bank
   // costs, not what this instant's trajectory happens to need.
   const double weightPerArea = state.mass * g0 / vehicle_.referenceArea;
-  return kStallSpeedMargin * kStallSpeedMargin * loadFactor * weightPerArea / clPeak;
+  const double stall = kStallSpeedMargin * kStallSpeedMargin * loadFactor * weightPerArea / clPeak;
+
+  // And a stated floor underneath the computed one.
+  //
+  // The computed floor is what the wing needs at this instant and it is
+  // correct, but it is also generous where the vehicle is light or shallow, and
+  // the plan should not be allowed to route through those places just because
+  // the arithmetic permits it. Measured on the Habana deorbit of 2026-08-28:
+  // the vehicle entered the terminal phase at 3611 Pa against a computed floor
+  // of 3611 - a margin of exactly nothing - and the S-turn then asked it for
+  // forty-nine degrees of bank, which raises this floor as 1/cos. The stated
+  // floor is that measurement, rounded, so the planner cannot put the interface
+  // there again.
+  //
+  // The higher of the two always wins, so stating it can only tighten.
+  return std::max(stall, vehicle_.minDynPressure);
 }
 
 HacGeometry TaemTerminal::hacGeometry() const {

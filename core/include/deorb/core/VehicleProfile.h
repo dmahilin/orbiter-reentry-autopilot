@@ -126,6 +126,12 @@ struct VehicleProfile {
   // Structural envelope
   double maxDynPressure = 0.0;  // key: max_dynamic_pressure [Pa]
 
+  // Lowest dynamic pressure the vehicle is planned to fly at, as a STATED
+  // floor alongside the one computed from the lift peak and the bank. The
+  // effective floor is the higher of the two, so stating it can only ever
+  // tighten the corridor and never open it.
+  double minDynPressure = 0.0;  // [Pa]
+
   // The dynamic pressure at which the vehicle can still HOLD the entry angle of
   // attack, which is a different and much lower limit than the one above.
   //
