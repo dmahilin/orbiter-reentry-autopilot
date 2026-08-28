@@ -438,7 +438,21 @@ int main(int argc, char **argv) {
                    // order optionIndex gives. An approach leaves the set
                    // when its asked value walks outside that pair, and
                    // these eight columns are the whole of that event.
-                   "h_glide,h_split,e_veh,e_ref\n");
+                   "h_glide,h_split,e_veh,e_ref,"
+                   // What a STATE is, as opposed to what a trajectory is.
+                   //
+                   // A recording without the mass cannot be replayed: every
+                   // load, every floor and every energy in this project is
+                   // per unit mass, and the vehicle burns propellant. The
+                   // 107 recordings made before today can only be replayed
+                   // under an assumed constant, and any tool that does so
+                   // has to say which constant it assumed.
+                   //
+                   // wing_load is what Orbiter itself checks the vehicle
+                   // against - DeltaGlider.cpp:571 fails it outside
+                   // WINGLOAD_MIN..MAX - and nothing in this project has
+                   // ever computed it.
+                   "mass,lift,wing_load\n");
     }
   }
 
@@ -562,7 +576,8 @@ int main(int argc, char **argv) {
                    // was missing.
                    "%s,%.0f,%.3f,%.3f,%.2f,%.3f,%.1f,"
                    "%.2f,%.2f,%.1f,%.1f,%.3f,%.1f,%.1f,%.1f,"
-                   "%.0f,%.0f,%.0f,%.0f\n",
+                   "%.0f,%.0f,%.0f,%.0f,"
+                   "%.0f,%.0f,%.1f\n",
                    state.time, state.lat / kDeg, state.lon / kDeg,
                    heightAboveRunway, state.groundSpeed, state.mach, state.fpa / kDeg,
                    state.dragAccel, command.bank / kDeg, command.aoa / kDeg,
@@ -586,7 +601,11 @@ int main(int argc, char **argv) {
                    terminalView->referenceSplitAt(solution.rangeToGo),
                    heightAboveRunway +
                        state.groundSpeed * state.groundSpeed / (2.0 * gSurface),
-                   terminalView->referenceEnergyAt(solution.rangeToGo));
+                   terminalView->referenceEnergyAt(solution.rangeToGo),
+                   state.mass,
+                   state.dynPressure * vehicle.referenceArea *
+                       vehicle.aero.lift(state.mach, state.aoa),
+                   state.dynPressure * vehicle.aero.lift(state.mach, state.aoa));
     }
 
     previousAltitude = state.altitude;

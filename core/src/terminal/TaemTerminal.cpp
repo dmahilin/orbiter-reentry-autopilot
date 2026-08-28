@@ -3564,6 +3564,7 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   diagnostics_.lateralError = frame.y;
   diagnostics_.energyMargin = terminal_.energyError;
   diagnostics_.onHac = leg_ == Leg::HacTurn || leg_ == Leg::Acquire;
+  diagnostics_.captured = captured_;
   diagnostics_.sTurning = leg_ == Leg::STurn;
   // Radius of a coordinated turn at the bank being held: V^2 / (g tan phi).
   // Published rather than left for the display to reconstruct, because the

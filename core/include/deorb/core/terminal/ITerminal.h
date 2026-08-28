@@ -27,6 +27,11 @@ struct Diagnostics {
   double lateralError = 0.0;     // distance from the extended centreline [m]
   double energyMargin = 0.0;     // energy over weight minus the reference [m]
   bool onHac = false;            // flying the heading alignment cone
+  // The glide slope has been reached from above and is now being held. Before
+  // it the terminal area regulates the energy split instead, and the two
+  // references differ by tens of kilometres at long range, so a recording that
+  // does not say which one was in force cannot be read.
+  bool captured = false;
 
   // True while the vehicle is deliberately turning AWAY from the alignment
   // path to spend energy. The plan view needs it: during the S-turn the run in

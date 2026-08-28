@@ -176,7 +176,29 @@ void FlightRecorder::start(const std::string &vesselName) {
                // is a numerical derivative of two rounded fields and it is worst
                // exactly where the samples are closest together. A recorded state
                // that cannot be turned back into a scenario cannot be replayed.
-               "heading_deg,wheelbrake,bank_err,aoa_err,r_dem,p_dem,p_avail,p_int,p_rate,p_share,v_int\n");
+               "heading_deg,wheelbrake,bank_err,aoa_err,r_dem,p_dem,p_avail,p_int,p_rate,p_share,v_int,"
+               // What a STATE is, as opposed to what a trajectory is.
+               //
+               // A recording without the mass cannot be replayed: every
+               // load, every floor and every energy in this project is per
+               // unit mass, and the vehicle burns propellant. The 107
+               // recordings made before today are replayable only under an
+               // assumed constant, and any tool that does so has to print
+               // which constant it assumed.
+               //
+               // wing_load is what Orbiter itself checks this vehicle
+               // against - DeltaGlider.cpp:571 damages it outside
+               // WINGLOAD_MIN..MAX, -10e3 to +16e3 N/m2 - and until today
+               // nothing in this project computed it. lift is Orbiter's
+               // own GetLift, VesselAPI.h:2009, the sum over all airfoils,
+               // so it is the simulator's answer rather than ours.
+               //
+               // captured says which reference the terminal area was
+               // holding: the glide slope once it has been reached from
+               // above, the energy split before that. The two differ by
+               // tens of kilometres at long range, so a sample that does
+               // not say which was in force cannot be read.
+               "mass,lift,wing_load,captured\n");
   oapiWriteLogV("DeorbMFD: flight recorder writing %s", path_.c_str());
 }
 
@@ -272,7 +294,7 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                "%.0f,%.0f,%.0f,%.2f,"
                "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,"
                "%.3f,%d,%d,%d,%d,%.4f,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,"
-               "%.4f\n",
+               "%.4f,%.0f,%.0f,%.1f,%d\n",
                simt, state.lat * kRadToDeg, state.lon * kRadToDeg, state.altitude,
                // The datum, and the height that is actually regulated.
                //
@@ -328,7 +350,14 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                effectors.pitchIntegral, effectors.pitchRate, effectors.pitchAeroShare,
                autopilot.terminalStrategy()
                    ? autopilot.terminalStrategy()->diagnostics().verticalIntegral
-                   : 0.0);
+                   : 0.0,
+               state.mass, vessel->GetLift(),
+               autopilot.profile().referenceArea > 0.0
+                   ? vessel->GetLift() / autopilot.profile().referenceArea
+                   : 0.0,
+               autopilot.terminalStrategy()
+                   ? (autopilot.terminalStrategy()->diagnostics().captured ? 1 : 0)
+                   : 0);
 }
 
 }  // namespace adapter
