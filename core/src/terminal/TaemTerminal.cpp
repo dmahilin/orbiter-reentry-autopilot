@@ -2961,7 +2961,33 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     const double groundLimit = vehicle_.maxLandingBank;
     bankLimit = std::min(bankLimit, groundLimit + f * (bankLimit - groundLimit));
   }
-  command.bank = std::clamp(bank, -bankLimit, bankLimit);
+  // Rate limited to the same figure the entry uses, and for a reason that is
+  // not smoothness.
+  //
+  // This phase did not limit it at all. Measured on the Habana deorbit of
+  // 2026-08-28: the commanded bank reached 885 deg/s here - the S-turn exit
+  // flipping from +49 to -49 in a single guidance cycle - against 5.00 deg/s at
+  // the 95th percentile during the entry, which is exactly the profile figure
+  // and shows the entry's limiter working. The vehicle then rolled at up to
+  // 43 deg/s trying to follow.
+  //
+  // The reason it matters is not the roll itself. Two hundred lines above, the
+  // turn exit computes when to start rolling out from turnBankNominal divided
+  // by THIS SAME max_bank_rate_dps - nine seconds for forty-five degrees. The
+  // vehicle was doing it in one. So the exit lead was sized from a rate the
+  // vehicle was never flown at, and one number was being used to mean two
+  // different things in the same file.
+  //
+  // Limiting the command here makes that prediction true rather than making the
+  // vehicle slower: at the rate the plan states, the roll takes the time the
+  // plan assumed.
+  const double bankTarget = std::clamp(bank, -bankLimit, bankLimit);
+  if (vehicle_.maxBankRate > 0.0 && dt > 0.0) {
+    const double maxStep = vehicle_.maxBankRate * dt;
+    command.bank = lastBank_ + std::clamp(bankTarget - lastBank_, -maxStep, maxStep);
+  } else {
+    command.bank = bankTarget;
+  }
 
   // --- attitude and speedbrake ---------------------------------------------
   // What happens when the constraint cannot be met, which is the state the
