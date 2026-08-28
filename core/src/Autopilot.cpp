@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 
 #include <cstdio>
 #include <utility>
@@ -41,15 +40,9 @@ void Autopilot::setRunway(const nav::Runway &runway, int preferredEnd) {
   // again, which is the one thing that reopens it.
   approachLocked_ = false;
   approach_ = terminal::ApproachOption{};
-  resetReachability();
 }
 
-void Autopilot::resetReachability() {
-  for (int i = 0; i < 4; ++i) approachReachable_[i] = true;
-  approachLive_ = false;
-}
-
-bool Autopilot::selectApproach(const VehicleState &state, bool force) {
+void Autopilot::selectApproach(const VehicleState &state) {
   // Chosen once, then flown. The choice is not revisited.
   //
   // Re-scoring it every cycle was tried and is worse than any single wrong
@@ -70,138 +63,21 @@ bool Autopilot::selectApproach(const VehicleState &state, bool force) {
   // energy to abandon, so a later re-evaluation is systematically comparing a
   // path already half flown against one that has not been paid for. Committing
   // is not a simplification; it is the correct reading of the problem.
-  // The commitment holds until the approach it was made to stops being flyable.
-  //
-  // Choosing early is what lets the entry aim at something, and it is the point
-  // of all of this. But choosing early also means choosing on less information,
-  // and a commitment that cannot be undone even by its own subject becoming
-  // unreachable would be worse than what it replaces: the old code at least
-  // chose at the handover, with everything known.
-  //
-  // So the lock yields to exactly one thing, and it is not a cost comparison -
-  // it is the chosen approach failing the same reachability test it was chosen
-  // under. That cannot oscillate. The ratchet lets each of the four fail once
-  // and never readmits it, so a whole flight can reopen the question at most
-  // four times, and every reopening is a fact about the vehicle rather than a
-  // change of preference about the approach.
-  // Only while the entry is still flying, which is what force == false means
-  // here. Past the handover the footprint is not a statement about anything:
-  // it measures what the ENTRY guidance can still fly, and the entry guidance
-  // has stopped. Left ungated it declared the committed approach unreachable on
-  // every terminal cycle, reopened the choice, and handed the alignment phase a
-  // fresh side to fly to ten times a second - the exact failure the commitment
-  // exists to prevent. Grid mean 23.3 to 244.2, measured 2026-08-28.
-  if (!force && approachLocked_ &&
-      !approachReachable_[terminal::ApproachSelector::optionIndex(approach_.runwayEnd,
-                                                                  approach_.hacSide)]) {
-    approachLocked_ = false;
-  }
-  if (approachLocked_) return false;
-  if (!haveRunway_ || !terminal_) return false;
+  if (approachLocked_) return;
+  if (!haveRunway_ || !terminal_) return;
 
   const terminal::HacGeometry hac = terminal_->hacGeometry();
-  if (!hac.valid()) return false;
+  if (!hac.valid()) return;
 
   selector_.configure(profile_, planet_, hac);
 
   approachOptions_.clear();
-  // The reach mask is NOT passed in yet, deliberately.
-  //
-  // It is computed below, recorded, and reported, because it is the evidence
-  // the next change is built on. It is not allowed to change the choice,
-  // because the comparison it is made of - an approach's ground track around
-  // the cone against a footprint measured along a great circle to the threshold
-  // - compares two different lengths, and letting a mismatched test veto an
-  // approach cost the grid its worst case twice over today. An instrument that
-  // is known to be miscalibrated may be read; it may not be steered by.
-  terminal::ApproachOption best =
+  const terminal::ApproachOption best =
       selector_.select(runway_, state, wind_, &approachOptions_, preferredEnd_);
-  if (!best.target.valid) return false;
-
-  // Which of them the entry can still deliver.
-  //
-  // The footprint is the range this vehicle can fly from here down to the
-  // terminal interface between the steepest and the shallowest profile it is
-  // allowed to hold - the reachable set, and the honest one, because it is
-  // computed from the drag profile at this mass and this attitude rather than
-  // from a nominal. An approach asks for its whole ground track to the runway,
-  // so what it asks OF THE ENTRY is that track less what the terminal phase
-  // will consume, which is the same allowance the entry is already flying to.
-  //
-  // Comparing those two is the whole test, and there is no constant in it.
-  // Likewise the ratchet itself: it is a statement about the entry's reach and
-  // is only meaningful while there is an entry left to reach with.
-  if (!force && guidance_ && entryTerminalRange_ > 0.0) {
-    const guidance::Footprint reach = guidance_->footprint(state);
-    reachMin_ = reach.minRange;
-    reachMax_ = reach.maxRange;
-    if (reach.maxRange > reach.minRange) {
-      bool narrowed = false;
-      for (const terminal::ApproachOption &o : approachOptions_) {
-        const double asked = o.requiredRange - entryTerminalRange_;
-        const int i = terminal::ApproachSelector::optionIndex(o.runwayEnd, o.hacSide);
-        approachAsked_[i] = asked;
-        if (asked >= reach.minRange && asked <= reach.maxRange) continue;
-        if (!approachReachable_[i]) continue;
-        approachReachable_[i] = false;
-        narrowed = true;
-      }
-      // The first one to fall out is the moment the question acquired an
-      // answer. Before it, all four were reachable and the choice was below the
-      // resolution of the lever that would have to serve it.
-      if (narrowed) approachLive_ = true;
-      {
-
-      }
-    }
-  }
-
-  // Every cycle of an entry passes through here and most of them decline. That
-  // is the point: while all four approaches are reachable, being wrong costs
-  // one rescaling of a profile that is rescaled every cycle anyway, so nothing
-  // is chosen, nothing is steered differently, and there is nothing to chatter.
-  //
-  // This is what makes the chattering objection recorded above survivable. That
-  // measurement is real and is not being waved away - re-scoring freely threw
-  // the crossrange from +16 km to -19 km and back - but it describes the
-  // vehicle near the field, where changing the answer means a reversal at the
-  // bank limit. Out here the answer is not connected to anything yet.
-  if (!approachLive_ && !force) {
-    writeApproachReport();
-    return false;
-  }
+  if (!best.target.valid) return;
 
   approach_ = best;
   target_ = approach_.target;
-
-  // The SIDE is not applied here, and that is the whole of the split.
-  //
-  // These are two decisions with three orders of magnitude between them, and
-  // averaging them into one four-way argmin was costing the larger one. Over
-  // the entry window of the Habana deorbit of 2026-08-28, measured by the same
-  // tangent form the terminal phase flies:
-  //
-  //   the two runway ENDS      52.7 to 53.7 km apart, and the cheaper one never
-  //                            changed - zero sign changes over the whole entry
-  //   the two cone SIDES       0.0 to 62.2 m apart, median 10.2 m
-  //
-  // Fifty three kilometres against ten metres. The end is a real decision about
-  // range, it is stable enough to make once and keep, and the entry must know
-  // it because its own handover range cannot be computed without it. The side
-  // is below the resolution of anything the entry does - it could not steer to
-  // ten metres at nine thousand kilometres if it wanted to - and it is the one
-  // whose change costs a reversal at the bank limit. So it waits for the
-  // terminal phase, where it is cheap to make and expensive to have got wrong.
-  // Nothing is applied unless this is the forced call, because until the two
-  // phases measure the same interface an applied choice aims the entry at a
-  // path it is not measuring. selectApproach still runs every cycle of the
-  // entry: it scores the four, keeps the reachability ratchet, and writes the
-  // report, so a recording shows what the choice WOULD have been and when it
-  // stopped being free - which is the evidence the next change needs.
-  if (!force) {
-    writeApproachReport();
-    return false;
-  }
   terminal_->setApproachSide(approach_.hacSide);
   approachLocked_ = true;
 
@@ -211,11 +87,6 @@ bool Autopilot::selectApproach(const VehicleState &state, bool force) {
   // outside failed repeatedly during 2026-08-25: three separate accounts of why
   // a particular end had been chosen were all wrong, because each rebuilt the
   // runway frame by hand and got it slightly different.
-  writeApproachReport();
-  return true;
-}
-
-void Autopilot::writeApproachReport() {
   approachReport_.clear();
   for (const terminal::ApproachOption &o : approachOptions_) {
     char line[256];
@@ -226,11 +97,7 @@ void Autopilot::writeApproachReport() {
                   o.turnAngle * 180.0 / 3.14159265358979323846, o.requiredEnergy,
                   o.energyMargin, o.corridorHalfWidth, o.cost,
                   o.feasible ? "" : " REJECTED: ", o.feasible ? "" : o.rejection);
-    approachReport_.emplace_back(std::string(line) + (o.reachable ? "" : " OUT OF REACH"));
-  }
-  if (!approachLive_) {
-    approachReport_.emplace_back(
-        "all four reachable: the choice cannot matter yet and is not being made");
+    approachReport_.emplace_back(line);
   }
 }
 void Autopilot::setProfile(const VehicleProfile &profile) { profile_ = profile; }
@@ -316,8 +183,6 @@ bool Autopilot::engage(const VehicleState &state) {
   // terminal handover closes it.
   approachLocked_ = false;
   approach_ = terminal::ApproachOption{};
-  resetReachability();
-  entryTerminalRange_ = 0.0;
 
   if (!target_.valid) {
     status_ = "NO TARGET";
@@ -466,9 +331,7 @@ bool Autopilot::engage(const VehicleState &state) {
   const bool pastInterface = state.groundSpeed <= profile_.guidance.taemVelocity ||
                              (terminalRange > 0.0 && nav_.rangeToGo <= terminalRange);
   if (pastInterface && terminal_) {
-    // Engaged with the interface already behind: there is no entry to spread
-    // the choice over, so it is made here whether or not it has become live.
-    selectApproach(state, true);
+    selectApproach(state);
     terminal_->reset(state, nav_, target_);
     phase_ = terminal_->phase();
     status_ = "TERMINAL";
@@ -724,13 +587,7 @@ Command Autopilot::update(const VehicleState &state, double dt) {
       // back to the sign of the lateral offset for the circle side, so a
       // selection made one cycle later would be correcting a guess the terminal
       // has already initialised itself from.
-      //
-      // Forced, because this is the last moment there is. Normally the choice
-      // has already been made a few hundred kilometres back, when the first
-      // approach left the footprint; this catches the flight where all four
-      // stayed reachable to the end, and on that flight choosing here costs
-      // nothing, which is exactly what all four being reachable means.
-      selectApproach(state, true);
+      selectApproach(state);
       nav_ = nav::solve(state, target_, planet_);
       terminal_->reset(state, nav_, target_);
       phase_ = terminal_->phase();
@@ -744,46 +601,8 @@ Command Autopilot::update(const VehicleState &state, double dt) {
       const double interfaceAltitude = guidance_->terminalInterfaceAltitude(state);
       if (interfaceAltitude > 0.0) {
         terminalInterfaceAltitude_ = interfaceAltitude;
-        entryTerminalRange_ = terminal_->consumedRangeFrom(interfaceAltitude);
-        guidance_->setTerminalRange(entryTerminalRange_);
+        guidance_->setTerminalRange(terminal_->consumedRangeFrom(interfaceAltitude));
       }
-
-      // The entry does NOT choose its approach yet, and the reason is measured.
-      //
-      // Everything needed to choose is here and has been all along, and choosing
-      // early is plainly the right architecture: the entry should aim at the
-      // approach it will fly rather than at a point belonging to none of them.
-      // It was built, and it made every case on the dispersion grid worse.
-      //
-      //   choose at the handover, as before      mean  23.3  worst  135.4
-      //   choose when the first candidate
-      //     leaves the footprint, 154 km out     mean 582.8  worst 2349.2
-      //   choose from the first cycle the
-      //     guidance has range authority         mean 1028.3 worst 2458.8
-      //   choose early, with the terminal
-      //     allowance following the chosen turn  mean 243.1  worst 2066.5
-      //
-      // All 36 cases, shipped gains, 2026-08-28. The worst case misses by 36 km
-      // however early or late the choice is made, and 36 km is the separation
-      // between the two runway ends.
-      //
-      // The cause is not the timing and it is not the spiral allowance, which
-      // is why moving one and fixing the other only recovered half of it. It is
-      // that the entry measures its range as a GREAT CIRCLE to the threshold,
-      // while the approach it would be aiming at is a ground track AROUND the
-      // alignment cone - and those differ by up to 51 km at one instant on one
-      // flight. Telling the entry which approach to fly, while it goes on
-      // measuring the distance to a different path, aims it accurately at
-      // somewhere it is not going.
-      //
-      // So the choice waits for the two phases to agree on what the interface
-      // between them IS, which is a separate change and the one this turned out
-      // to need first. Every piece of the machinery is in place and measured:
-      // the reachability ratchet, the four-way scoring with a reach mask, the
-      // turn routed into the terminal allowance, and the recording columns that
-      // showed all of the above.
-      selectApproach(state, false);
-
       command = guidance_->update(state, nav_, target_, dt);
       aerodynamicAttitude(state, command.aoa, command.bank, command);
       phase_ = guidance_->phase();
@@ -806,7 +625,7 @@ Command Autopilot::update(const VehicleState &state, double dt) {
   // if the lock is ever revisited, and because a reader who finds selectApproach
   // called here should find out here that it will decline.
   if (!terminal_->approachCommitted()) {
-    selectApproach(state, true);
+    selectApproach(state);
     nav_ = nav::solve(state, target_, planet_);
   }
 

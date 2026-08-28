@@ -192,7 +192,6 @@ class TaemTerminal : public ITerminal {
 
   HacGeometry hacGeometry() const override;
   void setApproachSide(int side) override;
-  void setApproachTurn(double turnAngle) override;
   double referenceHeightAt(double range) const override { return referenceAltitude(range); }
   double referenceSplitAt(double range) const override { return referenceSplitAltitude(range); }
   double referenceEnergyAt(double range) const override { return referenceEnergy(range); }
@@ -367,10 +366,6 @@ class TaemTerminal : public ITerminal {
   Leg leg_ = Leg::Acquire;
   int hacSide_ = 1;
   bool sideChosen_ = false;  // set by setApproachSide, so reset stops guessing
-
-  // The alignment turn of the chosen approach, negative when no approach has
-  // been chosen yet and the question genuinely has no answer.
-  double approachTurn_ = -1.0;
   bool stopped_ = false;
   double speedbrakeIntegral_ = 0.0;
   double radiusTrim_ = 0.0;

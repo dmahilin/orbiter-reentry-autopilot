@@ -956,34 +956,8 @@ double TaemTerminal::consumedRangeFrom(double interfaceAltitude) const {
 
   // The spiral is a detour: it adds path without bringing the vehicle closer.
   // The run in and the final straight do both, so only the spiral comes off.
-  //
-  // How much of it there is depends on WHICH approach, and until one is chosen
-  // this question has no answer at all.
-  //
-  // It used to answer it anyway, with a half circle - pi times the mean radius,
-  // 21046 m on the Habana geometry - for every approach alike. Measured at the
-  // handover frame of that flight, the real detour of the four candidates was
-  // 52 m, 0 m, 50955 m and 49243 m. A single constant standing in for a
-  // quantity that spans fifty one kilometres at one instant is not an
-  // approximation of it; it is a different quantity. On the approach actually
-  // flown the constant was 21 km too large, and had the far end been taken it
-  // would have been 30 km too small with the sign reversed.
-  //
-  // This is why choosing the approach early, on its own, made every case on the
-  // dispersion grid worse rather than better: mean cost 23.3 to 582.8, worst
-  // 135.4 to 2349.2, bank travel 1008 to 4379 degrees, measured 2026-08-28. The
-  // entry was being told which approach to fly to while still setting aside a
-  // nominal half circle for it. Choosing well and then budgeting for something
-  // else is worse than not choosing, because at least the old code did both
-  // wrong in the same direction.
-  //
-  // So the turn comes from the chosen approach. Before there is one, the half
-  // circle stays - not because it is right, but because it is the value every
-  // flight before this one was flown on, and an unchosen approach has no better
-  // answer to offer.
   const double meanRadius = geometry_.hacRadius + 0.5 * kPi * geometry_.hacRadiusGain;
-  const double turn = approachTurn_ >= 0.0 ? approachTurn_ : kPi;
-  const double spiral = turn * meanRadius;
+  const double spiral = kPi * meanRadius;
   return std::max(groundTrack - spiral, geometry_.flareStart);
 }
 
@@ -1503,10 +1477,6 @@ bool TaemTerminal::approachCommitted() const {
   // nothing; from it onwards the circle it is turning around is the only one it
   // can fly.
   return leg_ != Leg::Acquire && leg_ != Leg::STurn;
-}
-
-void TaemTerminal::setApproachTurn(double turnAngle) {
-  if (turnAngle >= 0.0) approachTurn_ = turnAngle;
 }
 
 void TaemTerminal::setApproachSide(int side) {

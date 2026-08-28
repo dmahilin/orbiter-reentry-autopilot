@@ -74,24 +74,6 @@ std::string indexedPath(const std::string &stem, int index) {
 
 }  // namespace
 
-namespace {
-
-// The four reachability flags as one number, so a recording carries them in a
-// single column and a reader can watch the set shrink.
-int approachReachMask(const Autopilot &autopilot) {
-  int mask = 0;
-  for (int end = 0; end < 2; ++end) {
-    for (int side = -1; side <= 1; side += 2) {
-      if (autopilot.approachReachable(end, side)) {
-        mask |= 1 << terminal::ApproachSelector::optionIndex(end, side);
-      }
-    }
-  }
-  return mask;
-}
-
-}  // namespace
-
 void FlightRecorder::start(const std::string &vesselName) {
   stop();
   const std::string stem = orbiterRoot() + "\\deorb_flight_" + vesselName;
@@ -194,18 +176,7 @@ void FlightRecorder::start(const std::string &vesselName) {
                // is a numerical derivative of two rounded fields and it is worst
                // exactly where the samples are closest together. A recorded state
                // that cannot be turned back into a scenario cannot be replayed.
-               "heading_deg,wheelbrake,bank_err,aoa_err,r_dem,p_dem,p_avail,p_int,p_rate,p_share,v_int,"
-               // Whether the approach choice has become live, and which of the
-               // four the entry could still deliver, as a four bit mask in the
-               // order ApproachSelector::optionIndex gives: end 0 side -1, end 0
-               // side +1, end 1 side -1, end 1 side +1.
-               //
-               // hac_side and rwy_end alone cannot answer the question these were
-               // added for. They say what was chosen; they cannot say when it
-               // stopped being free to choose, and that moment is the whole
-               // design. Reading it off a flight without these columns took an
-               // afternoon of inference.
-               "appr_live,appr_reach\n");
+               "heading_deg,wheelbrake,bank_err,aoa_err,r_dem,p_dem,p_avail,p_int,p_rate,p_share,v_int\n");
   oapiWriteLogV("DeorbMFD: flight recorder writing %s", path_.c_str());
 }
 
@@ -301,7 +272,7 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                "%.0f,%.0f,%.0f,%.2f,"
                "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,"
                "%.3f,%d,%d,%d,%d,%.4f,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,"
-               "%.4f,%d,%d\n",
+               "%.4f\n",
                simt, state.lat * kRadToDeg, state.lon * kRadToDeg, state.altitude,
                // The datum, and the height that is actually regulated.
                //
@@ -357,8 +328,7 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                effectors.pitchIntegral, effectors.pitchRate, effectors.pitchAeroShare,
                autopilot.terminalStrategy()
                    ? autopilot.terminalStrategy()->diagnostics().verticalIntegral
-                   : 0.0,
-               autopilot.approachLive() ? 1 : 0, approachReachMask(autopilot));
+                   : 0.0);
 }
 
 }  // namespace adapter

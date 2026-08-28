@@ -155,11 +155,6 @@ class ITerminal {
   // made outside and handed in. Ignored by strategies that do not align.
   virtual void setApproachSide(int side) { (void)side; }
 
-  // The alignment turn the chosen approach will fly. The terminal range depends
-  // on it and cannot be computed without it, so this is what the entry has to
-  // be told before its own handover point means anything.
-  virtual void setApproachTurn(double turnAngle) { (void)turnAngle; }
-
   // The terminal phase's own references, queried at an arbitrary range and
   // therefore answerable BEFORE the terminal phase starts.
   //

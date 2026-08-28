@@ -62,14 +62,6 @@ struct ApproachOption {
 
   double cost = 0.0;
   bool feasible = false;
-
-  // Whether the ENTRY can still deliver this approach at all, which is a
-  // different question from feasible and a harder one. feasible is the terminal
-  // phase's own judgement about energy once it has the vehicle; reachable says
-  // the entry guidance can put the vehicle there in the first place, and an
-  // approach that fails it cannot be argued back.
-  bool reachable = true;
-
   const char *rejection = "";
 };
 
@@ -103,20 +95,10 @@ class ApproachSelector {
   // flyable. Landing the other way round is a disappointment; not landing is
   // not. The pilot's instruction is honoured wherever it can be, and the
   // recording says which approach was taken and why.
-  // reachable, when given, is four flags indexed by optionIndex() saying which
-  // approaches the entry guidance can still deliver. It is a HARDER constraint
-  // than feasible and outranks it: an approach the vehicle cannot be flown to
-  // is not a candidate, whatever the terminal phase would think of it on
-  // arrival. Null means the question has not been asked and all four stand.
   ApproachOption select(const nav::Runway &runway, const VehicleState &state,
                         const nav::WindModel &wind,
                         std::vector<ApproachOption> *options = nullptr,
-                        int preferredEnd = -1,
-                        const bool *reachable = nullptr) const;
-
-  // The four approaches in a fixed order, so a caller can keep its own state
-  // per approach across cycles without having to match them up by value.
-  static int optionIndex(int end, int hacSide) { return end * 2 + (hacSide > 0 ? 1 : 0); }
+                        int preferredEnd = -1) const;
 
   // One candidate, scored. Public so a pilot override can be shown the
   // consequences of the choice it is overriding.
