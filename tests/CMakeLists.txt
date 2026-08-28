@@ -11,6 +11,7 @@ add_executable(deorb_tests
   TerminalTests.cpp
   DeorbitTests.cpp
   Sim3dofTests.cpp
+  SiteChoiceTests.cpp
 )
 
 target_include_directories(deorb_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

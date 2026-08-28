@@ -9,6 +9,7 @@
 #include <string>
 
 #include "deorb/core/VehicleProfile.h"
+#include "deorb/core/nav/SiteChoice.h"
 
 namespace deorb {
 namespace adapter {
@@ -27,6 +28,14 @@ std::string configDirectory();
 // Loads <root>\Config\DeorbMFD\<vesselClass>.cfg. Returns false and fills error
 // when the file is absent or malformed. A vessel with no profile is not an
 // error condition the autopilot can paper over: it simply cannot fly it.
+// Reads the user's landing site choice from <orbiter>\\Config\\DeorbMFD\\site.json.
+//
+// Absent is not an error and is the normal case: it means the autopilot decides,
+// which is what every flight before the file existed did. A file that is present
+// but malformed IS an error, and it is reported rather than ignored, because a
+// user who wrote a choice down is entitled to know it was not understood.
+bool loadSiteChoice(nav::SiteChoice &choice, std::string &error);
+
 bool loadProfileForClass(const std::string &vesselClass, VehicleProfile &profile,
                          std::string &error);
 

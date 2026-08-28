@@ -122,9 +122,45 @@ VesselContext &System::context(VESSEL *vessel) {
     oapiWriteLogV("DeorbMFD: %s", ctx.profileError.c_str());
   }
 
+  // The landing site choice, read once. Absent means the autopilot decides.
+  if (loadSiteChoice(ctx.siteChoice, ctx.siteChoiceError)) {
+    oapiWriteLogV("DeorbMFD: site.json asks for site '%s', runway %s",
+                  ctx.siteChoice.site.empty() ? "(nearest)" : ctx.siteChoice.site.c_str(),
+                  ctx.siteChoice.runway == 0 ? "(autopilot chooses)"
+                                             : std::to_string(ctx.siteChoice.runway).c_str());
+  } else if (!ctx.siteChoiceError.empty()) {
+    oapiWriteLogV("DeorbMFD: %s - flying the default site instead",
+                  ctx.siteChoiceError.c_str());
+  }
+
   ctx.aeroCheck.start(ctx.vesselClass);
   refreshEnvironment(ctx);
   return ctx;
+}
+
+// Honours a runway designator from site.json, if there is one.
+//
+// A designator names an END - 33 and 15 are the two ends of one strip and they
+// face opposite ways - so this searches both ends of every runway the base has.
+// Not finding it is not fatal: the log says so and the autopilot chooses, which
+// is better than refusing to land because a number was mistyped.
+void System::selectRequestedRunway(VesselContext &ctx) {
+  ctx.runwayPinned = false;
+  if (ctx.siteChoice.runway == 0 || ctx.runways.empty()) return;
+
+  for (std::size_t i = 0; i < ctx.runways.size(); ++i) {
+    for (int end = 0; end < 2; ++end) {
+      if (ctx.runways[i].designator(end) != ctx.siteChoice.runway) continue;
+      ctx.runwayIndex = static_cast<int>(i);
+      ctx.runwayEnd = end;
+      ctx.runwayPinned = true;
+      return;
+    }
+  }
+
+  oapiWriteLogV("DeorbMFD: site.json asks for runway %d and %s has none. "
+                "The autopilot will choose.",
+                ctx.siteChoice.runway, ctx.targetName.c_str());
 }
 
 void System::applyRunway(VesselContext &ctx) {
@@ -142,10 +178,17 @@ void System::applyRunway(VesselContext &ctx) {
   // Both ends, so the autopilot can choose between the four approaches rather
   // than fly the one this function happened to nominate. The nominated end
   // stays the initial target and remains what the entry aims at.
-  ctx.autopilot.setRunway(runway);
+  //
+  // UNLESS the user named a designator. Then half the choice is already made
+  // and handing the runway over would let the selection undo it - it would be
+  // free to land on the opposite end, which is the one thing a pilot who wrote
+  // "33" did not ask for. The side of the alignment cone is still chosen, since
+  // that is an energy question and not a direction one.
+  if (!ctx.runwayPinned) ctx.autopilot.setRunway(runway);
 
-  oapiWriteLogV("DeorbMFD: landing site %s runway %02d, heading %.1f deg, length %.0f m",
+  oapiWriteLogV("DeorbMFD: landing site %s runway %02d%s, heading %.1f deg, length %.0f m",
                 ctx.targetName.c_str(), designator,
+                ctx.runwayPinned ? " (pinned by site.json)" : " (autopilot may reselect)",
                 target.heading * 180.0 / 3.14159265358979323846, runway.length);
 }
 
@@ -175,8 +218,15 @@ void System::refreshEnvironment(VesselContext &ctx) {
   // one the vehicle is aimed at.
   double lon = 0.0, lat = 0.0, radius = 0.0;
   if (ctx.vessel->GetEquPos(lon, lat, radius) != nullptr) {
-    if (adapter::findLandingSite(hRef, lat, lon, kDefaultSite, ctx.runways, ctx.targetName,
+    // The user's site if they named one, otherwise the shipped default. Both
+    // are matched as substrings and both fall back to the nearest base with a
+    // runway, so an unknown name degrades to something flyable rather than to
+    // nothing.
+    const std::string wanted =
+        ctx.siteChoice.site.empty() ? std::string(kDefaultSite) : ctx.siteChoice.site;
+    if (adapter::findLandingSite(hRef, lat, lon, wanted, ctx.runways, ctx.targetName,
                                  ctx.siteError)) {
+      selectRequestedRunway(ctx);
       applyRunway(ctx);
     } else {
       oapiWriteLogV("DeorbMFD: landing site: %s", ctx.siteError.c_str());

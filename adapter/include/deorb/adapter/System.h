@@ -19,6 +19,7 @@
 #include "deorb/core/Autopilot.h"
 #include "deorb/core/Types.h"
 #include "deorb/core/nav/Runway.h"
+#include "deorb/core/nav/SiteChoice.h"
 
 class VESSEL;
 typedef void *OBJHANDLE;
@@ -52,6 +53,17 @@ struct VesselContext {
   bool approachReported = false;  // the candidate log is written once
   int runwayIndex = 0;   // which runway at the base
   int runwayEnd = 0;     // which end of it, so which landing direction
+
+  // The user's choice, read once from site.json, and whether it pinned an end.
+  //
+  // Pinning matters beyond the target: given both ends the autopilot chooses
+  // among four approaches, two thresholds by two sides. A user who has named a
+  // designator has already made half that choice and is entitled to have it
+  // kept, so the runway is NOT handed over and the selection is left with the
+  // side only.
+  nav::SiteChoice siteChoice;
+  bool runwayPinned = false;
+  std::string siteChoiceError;
   std::string targetName;
   std::string siteError;
   std::string vesselClass;
@@ -101,6 +113,7 @@ class System {
 
   // Hands the chosen runway end to the autopilot as its target. Called when the
   // site is first read and whenever the selection changes.
+  void selectRequestedRunway(VesselContext &ctx);
   void applyRunway(VesselContext &ctx);
 
   std::map<VESSEL *, VesselContext> contexts_;

@@ -1,0 +1,38 @@
+{
+  // Where to land.
+  //
+  // THIS IS THE EXAMPLE. Copy it to site.json in the same directory to use it:
+  //
+  //     <Orbiter>\Config\DeorbMFD\site.json
+  //
+  // The example is reinstalled on every build and your copy is never touched.
+  // With no site.json at all the autopilot behaves exactly as it always has -
+  // Cape Canaveral, and it chooses the runway - so nothing has to be configured
+  // to fly.
+  //
+  // This file names your CHOICE. It is not a runway database and it must never
+  // become one: every coordinate, heading, length and elevation is read from
+  // Orbiter's own Config/<planet>/Base/<base>.cfg, so a scenery add-on that
+  // moves a runway moves it here too, and a runway this file has never heard of
+  // works the moment Orbiter knows about it.
+  //
+  // Both fields are optional. Delete either one and the autopilot decides.
+
+  // The base, matched as a SUBSTRING of the name Orbiter gives it - "Canaveral"
+  // finds "Cape Canaveral". Leave it out or empty and the nearest base that
+  // actually has a runway is used, which is what an unfamiliar planet wants.
+  "site": "Cape Canaveral",
+
+  // The runway designator you want to land ON, 1 to 36. This names an END:
+  // 33 and 15 are the two ends of one strip and they face opposite ways.
+  //
+  // Set it to 0, or to "auto", or leave it out, and the autopilot chooses - the
+  // longest strip at the site, and then which end and which side of the
+  // alignment cone from the energy it actually has. That is usually the better
+  // answer, and it is the one every flight before this file existed used.
+  //
+  // At Cape Canaveral, Orbiter knows two strips:
+  //   33 / 15   the Shuttle Landing Facility, 5131 m
+  //   31 / 13   the Skid Strip, 3055 m
+  "runway": "auto"
+}

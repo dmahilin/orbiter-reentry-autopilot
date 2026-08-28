@@ -39,6 +39,19 @@ add_custom_command(TARGET DeorbMFD POST_BUILD
   VERBATIM
 )
 
+# The landing site choice, installed as an EXAMPLE and never as the file itself.
+#
+# site.json is the user's, and copying over it on every build would delete the
+# choice they just made. So the example is refreshed and site.json is left
+# alone; with no site.json at all the autopilot behaves as it always has.
+add_custom_command(TARGET DeorbMFD POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          "${CMAKE_SOURCE_DIR}/config/site.example.json"
+          "${Orbiter_ROOT_DIR}/Config/DeorbMFD"
+  COMMENT "Installing the landing site example"
+  VERBATIM
+)
+
 # Scenarios ship with the module. Release principle three is a result within
 # five minutes of install, and that is not possible if the user has to build a
 # starting state themselves.

@@ -40,6 +40,27 @@ std::string configDirectory() {
   return g_root + "\\Config\\DeorbMFD";
 }
 
+bool loadSiteChoice(nav::SiteChoice &choice, std::string &error) {
+  choice = nav::SiteChoice{};
+  error.clear();
+
+  const std::string dir = configDirectory();
+  if (dir.empty()) {
+    error = "module path unknown";
+    return false;
+  }
+
+  const std::string path = dir + "\\site.json";
+  std::ifstream in(path);
+  if (!in) return false;   // absent, and that is the normal case
+
+  if (!nav::parseSiteChoice(in, choice, error)) {
+    error = path + ": " + error;
+    return false;
+  }
+  return true;
+}
+
 bool loadProfileForClass(const std::string &vesselClass, VehicleProfile &profile,
                          std::string &error) {
   const std::string dir = configDirectory();
