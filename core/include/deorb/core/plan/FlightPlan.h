@@ -1,0 +1,61 @@
+#pragma once
+
+#include <vector>
+
+#include "deorb/core/plan/Boundary.h"
+#include "deorb/core/plan/Constraints.h"
+
+namespace deorb {
+namespace plan {
+
+// The whole flight, decided once.
+//
+// A FlightPlan is a value. It is not a controller, it holds no gains, it does
+// not know what the vehicle is doing now, and nothing in it changes after it is
+// built. Phases read it; they do not write to it.
+//
+// The type deliberately mirrors HacGeometry, which is the precedent in this
+// project: a struct in its own header owned by neither the party that computes
+// it nor the party that flies it, created because two parties had to agree on
+// the same numbers and each had been deriving its own. That header carries a
+// 9591.6 m disagreement it was built to end. This is the same move at the scale
+// of the whole flight.
+struct FlightPlan {
+  // Which approach this plan is for. A plan without an approach is not a plan:
+  // the ground track, and therefore every rangeToGo in it, depends on which
+  // threshold and which side of the alignment cone are flown, and those differ
+  // by tens of kilometres.
+  int runwayEnd = -1;
+  int hacSide = 0;
+
+  // In flown order, so boundaries[i].rangeToGo decreases with i.
+  std::vector<BoundaryState> boundaries;
+
+  // True when the chain closes: every segment can be flown from the arrival
+  // state of the one before it, inside the corridor, with no concession spent.
+  //
+  // A plan that does not close is still returned rather than discarded, because
+  // the reason is the useful part. refusal names the constraint that stopped it
+  // and by how much, and blockedAt says where.
+  bool closed = false;
+  Margin refusal;
+  Milestone blockedAt = Milestone::Count;
+
+  // The boundary for a milestone, or nullptr when this plan does not contain
+  // it - a plan built from a state inside the atmosphere has no burn, and a
+  // plan that needs no S-turn does not invent one.
+  const BoundaryState *at(Milestone m) const;
+
+  // The segment containing a given range-to-go: the boundary the vehicle is
+  // flying TOWARDS. Returns nullptr past the end of the chain.
+  const BoundaryState *nextBoundary(double rangeToGo) const;
+
+  // Sanity, not physics: boundaries present, in order, and monotone in
+  // rangeToGo. A plan that fails this is malformed rather than infeasible, and
+  // the two must not be confused - one is a bug and the other is a runway that
+  // cannot be reached.
+  bool wellFormed() const;
+};
+
+}  // namespace plan
+}  // namespace deorb
