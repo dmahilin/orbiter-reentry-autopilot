@@ -30,7 +30,7 @@ const char *const kDefaultSite = "Cape Canaveral";
 // a batch run of a dozen dispersion cases is half a day, which is another way of
 // saying the harness does not exist. DEORB_TIMEWARP names the largest
 // acceleration an unattended run may use; unset, nothing here does anything and
-// a hand flown session is untouched.
+// nothing here does anything.
 //
 // The schedule is not one number, because the parts of the flight do not
 // tolerate the same acceleration. Orbiter integrates with a step that grows with
@@ -52,8 +52,17 @@ const char *const kDefaultSite = "Cape Canaveral";
 // CANDIDATE. Every entry above except the ten is a judgement, and a batch result
 // that differs from a real time run is evidence against this table, not against
 // the guidance.
-double batchTimeWarp(const VehicleState &state, const Command &command,
+double batchTimeWarp(bool headless, const VehicleState &state, const Command &command,
                      double heightAboveRunway, double burnCountdown, bool burnAhead) {
+  // Never in a session anybody is flying.
+  //
+  // The environment variable was supposed to be enough and was not. It was left
+  // set from an earlier batch run and took the time controls away from a hand
+  // flown Habana deorbit for the whole flight, while the comment above claimed
+  // a hand flown session was untouched. A variable says what somebody once
+  // intended; the render mode says whether there is a person in the room.
+  if (!headless) return 0.0;
+
   const char *requested = std::getenv("DEORB_TIMEWARP");
   if (!requested || requested[0] == '\0' || requested[0] == '0') return 0.0;
   const double ceiling = std::atof(requested);
@@ -532,7 +541,7 @@ void System::step(double simt, double simdt) {
     // frame would be a message storm through the whole plugin set.
     {
       const double want =
-          batchTimeWarp(ctx.state, ctx.command,
+          batchTimeWarp(headless_, ctx.state, ctx.command,
                         ctx.state.altitude - ctx.autopilot.target().elevation,
                         ctx.autopilot.burnCountdown(),
                         ctx.autopilot.phase() == Phase::DeorbitCoast);

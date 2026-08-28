@@ -79,7 +79,11 @@ class ReentryModule : public oapi::Module {
   explicit ReentryModule(HINSTANCE hDLL) : oapi::Module(hDLL) {}
 
   void clbkSimulationStart(RenderMode mode) override {
-    (void)mode;
+    // RENDER_NONE is Orbiter's console mode - ModuleAPI.h:105-108 - which is how
+    // the batch harness runs and the only way there is nobody at the controls.
+    // Nothing that acts on the SIMULATION rather than on the vehicle may run
+    // outside it.
+    deorb::adapter::System::instance().setHeadless(mode == RENDER_NONE);
     announceTestFacilities();
     deorb::adapter::System::instance().attachFocusVessel();
   }

@@ -116,6 +116,19 @@ class System {
   // the MFD first.
   void attachFocusVessel();
 
+  // Whether anybody is watching. RENDER_NONE is Orbiter's console mode, which is
+  // how the batch harness runs and the only way a session has no pilot in it.
+  //
+  // The one facility that acts on the simulation rather than on the vehicle -
+  // the batch time warp - is gated on this and not only on its environment
+  // variable. A variable can be left set in a shell from a previous run, and was:
+  // it took the time controls away from a hand-flown Habana deorbit for the
+  // whole flight, and the comment above the facility claimed at the time that a
+  // hand flown session was untouched. An interactive session must be incapable
+  // of reaching that code, not merely unlikely to.
+  void setHeadless(bool headless) { headless_ = headless; }
+  bool headless() const { return headless_; }
+
   // Choosing where to land, from the MFD.
   //
   // The steps are separate on purpose. cycleSite moves between bases and
@@ -136,6 +149,9 @@ class System {
   void clear();
 
  private:
+  // Nobody at the controls. Set from clbkSimulationStart's render mode.
+  bool headless_ = false;
+
   System() = default;
 
   // Refreshes planet and target data when the reference body changes.
