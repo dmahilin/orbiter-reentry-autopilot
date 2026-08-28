@@ -36,6 +36,10 @@ std::string configDirectory();
 // user who wrote a choice down is entitled to know it was not understood.
 bool loadSiteChoice(nav::SiteChoice &choice, std::string &error);
 
+// Writes it back to the same place. Used by the MFD, so a choice made with a
+// button is still there next session.
+bool saveSiteChoice(const nav::SiteChoice &choice, std::string &error);
+
 bool loadProfileForClass(const std::string &vesselClass, VehicleProfile &profile,
                          std::string &error);
 

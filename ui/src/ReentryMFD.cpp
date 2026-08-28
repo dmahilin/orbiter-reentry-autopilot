@@ -56,25 +56,68 @@ char *ReentryMFD::ButtonLabel(int bt) {
   // mean there is no button at all - so a null in the middle of the list told
   // Orbiter the list ended there and took PLN down with it. Reported from the
   // cockpit within the hour: the button labels had gone.
-  static char *label[3] = {const_cast<char *>("ENG"), const_cast<char *>(""),
-                           const_cast<char *>("PLN")};
-  return bt < 3 ? label[bt] : nullptr;
+  //
+  // The middle button now has something behind it: SIT opens the site page,
+  // where the pilot chooses where to land. The paragraph above stays because
+  // its point stands - an advertised control that does nothing is the
+  // instrument lying about the machine - and it is now satisfied rather than
+  // worked around.
+  static char *flying[3] = {const_cast<char *>("ENG"), const_cast<char *>("SIT"),
+                            const_cast<char *>("PLN")};
+
+  // The site page has its own controls. Cycling and committing are separate:
+  // a pilot looking at eleven bases has not chosen ten of them, so nothing is
+  // written until SAV is pressed.
+  static char *site[5] = {const_cast<char *>("SIT"), const_cast<char *>("RWY"),
+                          const_cast<char *>("SAV"), const_cast<char *>("AUT"),
+                          const_cast<char *>("BCK")};
+
+  if (page_ == Page::Site) return bt < 5 ? site[bt] : nullptr;
+  return bt < 3 ? flying[bt] : nullptr;
 }
 
 int ReentryMFD::ButtonMenu(const MFDBUTTONMENU **menu) const {
-  static const MFDBUTTONMENU mnu[3] = {
+  static const MFDBUTTONMENU flying[3] = {
       {"Engage/disengage", nullptr, 'E'},
-      {" ", nullptr, 0},
+      {"Landing site", "select", 'S'},
       {"Plan view", "on/off", 'P'},
   };
-  if (menu) *menu = mnu;
+  static const MFDBUTTONMENU site[5] = {
+      {"Next site", nullptr, 'S'},
+      {"Next runway", "end", 'R'},
+      {"Save choice", "to file", 'V'},
+      {"Automatic", "let it choose", 'A'},
+      {"Back", nullptr, 'B'},
+  };
+  if (page_ == Page::Site) {
+    if (menu) *menu = site;
+    return 5;
+  }
+  if (menu) *menu = flying;
   return 3;
 }
 
 bool ReentryMFD::ConsumeButton(int bt, int event) {
   if (!(event & PANEL_MOUSE_LBDOWN)) return false;
+
+  if (page_ == Page::Site) {
+    switch (bt) {
+      case 0: return siteAction(SiteAction::NextSite);
+      case 1: return siteAction(SiteAction::NextRunway);
+      case 2: return siteAction(SiteAction::Save);
+      case 3: return siteAction(SiteAction::Automatic);
+      case 4: return siteAction(SiteAction::Back);
+      default: return false;
+    }
+  }
+
   if (bt == 0) {
     toggleEngage();
+    return true;
+  }
+  if (bt == 1) {
+    page_ = Page::Site;
+    InvalidateDisplay();
     return true;
   }
   if (bt == 2) {
@@ -86,8 +129,24 @@ bool ReentryMFD::ConsumeButton(int bt, int event) {
 }
 
 bool ReentryMFD::ConsumeKeyBuffered(DWORD key) {
+  if (page_ == Page::Site) {
+    switch (key) {
+      case OAPI_KEY_S: return siteAction(SiteAction::NextSite);
+      case OAPI_KEY_R: return siteAction(SiteAction::NextRunway);
+      case OAPI_KEY_V: return siteAction(SiteAction::Save);
+      case OAPI_KEY_A: return siteAction(SiteAction::Automatic);
+      case OAPI_KEY_B: return siteAction(SiteAction::Back);
+      default: break;
+    }
+  }
+
   if (key == OAPI_KEY_E) {
     toggleEngage();
+    return true;
+  }
+  if (key == OAPI_KEY_S) {
+    page_ = Page::Site;
+    InvalidateDisplay();
     return true;
   }
   if (key == OAPI_KEY_P) {
@@ -96,6 +155,45 @@ bool ReentryMFD::ConsumeKeyBuffered(DWORD key) {
     return true;
   }
   return false;
+}
+
+bool ReentryMFD::siteAction(SiteAction action) {
+  deorb::adapter::System &system = deorb::adapter::System::instance();
+  deorb::adapter::VesselContext &ctx = system.context(pV);
+
+  switch (action) {
+    case SiteAction::NextSite:
+      system.cycleSite(ctx, +1);
+      break;
+    case SiteAction::NextRunway:
+      system.cycleRunway(ctx, +1);
+      break;
+    case SiteAction::Save: {
+      std::string error;
+      saved_ = system.saveChoice(ctx, error);
+      message_ = saved_ ? "saved to site.json" : error;
+      break;
+    }
+    case SiteAction::Automatic:
+      system.clearChoice(ctx);
+      saved_ = true;
+      message_ = "automatic - the autopilot chooses";
+      break;
+    case SiteAction::Back:
+      page_ = Page::Status;
+      break;
+  }
+
+  // Anything that changes the selection makes a saved message stale, and a
+  // stale confirmation is worse than none: it says the file matches the display
+  // when it no longer does.
+  if (action == SiteAction::NextSite || action == SiteAction::NextRunway) {
+    saved_ = false;
+    message_.clear();
+  }
+
+  InvalidateDisplay();
+  return true;
 }
 
 void ReentryMFD::toggleEngage() {
@@ -108,6 +206,96 @@ void ReentryMFD::toggleEngage() {
     deorb::adapter::engageAutopilot(ctx);
   }
   InvalidateDisplay();
+}
+
+// Where to land, and what the alternatives are.
+//
+// Shows the whole planet's landable bases in one list rather than a name to
+// scroll blindly through, because the decision a pilot is making is a
+// comparison: this field is nearer, that one has a longer strip. Distance and
+// length are the two numbers that decide it, so they are on every row.
+//
+// The runways of the SELECTED site are listed under it with both ends, because
+// 33 and 15 are two different approaches to one strip and choosing between them
+// is half the decision.
+void ReentryMFD::drawSitePage(oapi::Sketchpad *skp) {
+  deorb::adapter::VesselContext &ctx = deorb::adapter::System::instance().context(pV);
+  char text[96];
+  int line = 2;
+
+  if (ctx.sites.empty()) {
+    skp->SetTextColor(0x0000FF);
+    const char *none = ctx.siteError.empty() ? "no landable base on this planet"
+                                             : ctx.siteError.c_str();
+    skp->Text(charWidth_, line * lineHeight_, none, static_cast<int>(strlen(none)));
+    return;
+  }
+
+  skp->SetTextColor(0x00FFFF);
+  const char *heading = "LANDING SITE";
+  skp->Text(charWidth_, line * lineHeight_, heading, static_cast<int>(strlen(heading)));
+  ++line;
+  skp->SetTextColor(0x00FF00);
+
+  // The bases, nearest first, with the chosen one marked. Bounded so a planet
+  // with fifty bases cannot run off the bottom of a 256 pixel display.
+  const int rows = 6;
+  int first = ctx.siteIndex - rows / 2;
+  if (first < 0) first = 0;
+  if (first + rows > static_cast<int>(ctx.sites.size())) {
+    first = static_cast<int>(ctx.sites.size()) - rows;
+  }
+  if (first < 0) first = 0;
+
+  for (int i = first; i < static_cast<int>(ctx.sites.size()) && i < first + rows; ++i) {
+    const deorb::adapter::LandingSite &site = ctx.sites[i];
+    double longest = 0.0;
+    for (const deorb::nav::Runway &r : site.runways) longest = std::max(longest, r.length);
+    std::snprintf(text, sizeof(text), "%c %-16.16s %5.0f km %5.0f m",
+                  i == ctx.siteIndex ? '>' : ' ', site.name.c_str(), site.range / 1000.0,
+                  longest);
+    if (i == ctx.siteIndex) skp->SetTextColor(0xFFFFFF);
+    skp->Text(charWidth_, line * lineHeight_, text, static_cast<int>(strlen(text)));
+    if (i == ctx.siteIndex) skp->SetTextColor(0x00FF00);
+    ++line;
+  }
+
+  ++line;
+  skp->SetTextColor(0x00FFFF);
+  const char *rwyHeading = "RUNWAY";
+  skp->Text(charWidth_, line * lineHeight_, rwyHeading, static_cast<int>(strlen(rwyHeading)));
+  ++line;
+  skp->SetTextColor(0x00FF00);
+
+  const deorb::adapter::LandingSite &chosen = ctx.sites[ctx.siteIndex];
+  for (std::size_t r = 0; r < chosen.runways.size(); ++r) {
+    for (int end = 0; end < 2; ++end) {
+      const bool here = static_cast<int>(r) == ctx.runwayIndex && end == ctx.runwayEnd;
+      const deorb::Target t = chosen.runways[r].target(end);
+      std::snprintf(text, sizeof(text), "%c %02d   %5.0f m   %5.1f deg",
+                    here ? '>' : ' ', chosen.runways[r].designator(end),
+                    chosen.runways[r].length, t.heading * 57.29577951308232);
+      if (here) skp->SetTextColor(0xFFFFFF);
+      skp->Text(charWidth_, line * lineHeight_, text, static_cast<int>(strlen(text)));
+      if (here) skp->SetTextColor(0x00FF00);
+      ++line;
+    }
+  }
+
+  ++line;
+  // What the autopilot will actually do with this, which is not the same
+  // question as what is highlighted: an unpinned choice leaves the selection
+  // free to change its mind about the end from the energy it has.
+  const char *state = ctx.runwayPinned ? "pinned - the autopilot keeps this end"
+                                       : "automatic - it chooses end and side";
+  skp->Text(charWidth_, line * lineHeight_, state, static_cast<int>(strlen(state)));
+  ++line;
+
+  if (!message_.empty()) {
+    skp->SetTextColor(saved_ ? 0x00FF00 : 0x0000FF);
+    skp->Text(charWidth_, line * lineHeight_, message_.c_str(),
+              static_cast<int>(message_.size()));
+  }
 }
 
 void ReentryMFD::writeLine(oapi::Sketchpad *skp, int line, const char *label,
@@ -768,6 +956,11 @@ bool ReentryMFD::Update(oapi::Sketchpad *skp) {
                       static_cast<float>(ctx.state.dragAccel)});
     if (trace_.size() > kMaxTracePoints) trace_.pop_front();
     lastTraceTime_ = ctx.state.time;
+  }
+
+  if (page_ == Page::Site) {
+    drawSitePage(skp);
+    return true;
   }
 
   if (page_ == Page::Plan) {

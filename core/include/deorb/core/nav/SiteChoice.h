@@ -63,6 +63,15 @@ struct SiteChoice {
 // at their defaults, which means "decide for me".
 bool parseSiteChoice(std::istream &in, SiteChoice &choice, std::string &error);
 
+// Writes the choice back, in the same relaxed JSON the reader accepts and with
+// the comments a human needs to understand it later.
+//
+// The MFD writes this file, which is why it exists: a choice made with a button
+// and lost at the next session is not a setting, it is a gesture. What is
+// written is the CHOICE and never the runway data - the coordinates stay
+// Orbiter's, exactly as when the file is written by hand.
+bool writeSiteChoice(std::ostream &out, const SiteChoice &choice);
+
 }  // namespace nav
 }  // namespace deorb
 

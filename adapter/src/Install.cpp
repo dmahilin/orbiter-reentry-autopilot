@@ -61,6 +61,27 @@ bool loadSiteChoice(nav::SiteChoice &choice, std::string &error) {
   return true;
 }
 
+bool saveSiteChoice(const nav::SiteChoice &choice, std::string &error) {
+  error.clear();
+  const std::string dir = configDirectory();
+  if (dir.empty()) {
+    error = "module path unknown";
+    return false;
+  }
+
+  const std::string path = dir + "\\site.json";
+  std::ofstream out(path);
+  if (!out) {
+    error = "cannot write " + path;
+    return false;
+  }
+  if (!nav::writeSiteChoice(out, choice)) {
+    error = "failed while writing " + path;
+    return false;
+  }
+  return true;
+}
+
 bool loadProfileForClass(const std::string &vesselClass, VehicleProfile &profile,
                          std::string &error) {
   const std::string dir = configDirectory();

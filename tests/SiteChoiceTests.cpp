@@ -126,3 +126,29 @@ TEST(BracesInsideStringsAndNestingDoNotConfuseTheReader) {
   CHECK(error.empty());
   CHECK(choice.runway == 27);
 }
+
+// What the MFD writes, the reader must read back. A choice made with a button
+// and lost at the next session is not a setting, it is a gesture.
+TEST(AWrittenChoiceReadsBackAsItself) {
+  const SiteChoice cases[] = {
+      SiteChoice{"Cape Canaveral", 33, true},
+      SiteChoice{"Cape Canaveral", 0, true},
+      SiteChoice{"", 0, true},
+      SiteChoice{"Habana", 9, true},
+      // A name with the characters that would break a naive writer.
+      SiteChoice{"a \"quoted\" name", 27, true},
+  };
+
+  for (const SiteChoice &wanted : cases) {
+    std::ostringstream out;
+    CHECK(writeSiteChoice(out, wanted));
+
+    SiteChoice back;
+    std::string error;
+    std::istringstream in(out.str());
+    CHECK(parseSiteChoice(in, back, error));
+    CHECK(error.empty());
+    CHECK(back.site == wanted.site);
+    CHECK(back.runway == wanted.runway);
+  }
+}

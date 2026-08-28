@@ -2,6 +2,7 @@
 
 #include <cctype>
 #include <istream>
+#include <ostream>
 #include <sstream>
 #include <string>
 
@@ -244,6 +245,51 @@ bool parseSiteChoice(std::istream &in, SiteChoice &choice, std::string &error) {
 
   choice.loaded = true;
   return true;
+}
+
+bool writeSiteChoice(std::ostream &out, const SiteChoice &choice) {
+  if (!out) return false;
+
+  // Written with the comments a human needs, because this file is edited by
+  // hand as often as it is written by the MFD, and a bare pair of fields with
+  // no explanation is exactly the kind of configuration nobody dares change.
+  out << "{\n"
+      << "  // Where to land. Written by the MFD; edit it by hand if you\n"
+      << "  // prefer - the reader takes // and # comments and does not mind\n"
+      << "  // a trailing comma.\n"
+      << "  //\n"
+      << "  // This names a CHOICE and never runway data. Every coordinate,\n"
+      << "  // heading, length and elevation still comes from Orbiter's own\n"
+      << "  // base configuration, so scenery add-ons keep working and a\n"
+      << "  // runway this file has never heard of works the moment Orbiter\n"
+      << "  // knows about it.\n"
+      << "\n";
+
+  if (choice.site.empty()) {
+    out << "  // Empty: the nearest base that actually has a runway.\n"
+        << "  \"site\": \"\",\n";
+  } else {
+    out << "  // Matched as a substring of the name Orbiter gives the base.\n"
+        << "  \"site\": \"";
+    for (char c : choice.site) {
+      if (c == '"' || c == '\\') out << '\\';
+      out << c;
+    }
+    out << "\",\n";
+  }
+
+  out << "\n";
+  if (choice.runway == 0) {
+    out << "  // The autopilot chooses: the longest strip, then which end and\n"
+        << "  // which side of the alignment cone from the energy it has.\n"
+        << "  \"runway\": \"auto\"\n";
+  } else {
+    out << "  // The designator names the END to land on. 33 and 15 are the\n"
+        << "  // two ends of one strip and they face opposite ways.\n"
+        << "  \"runway\": " << choice.runway << "\n";
+  }
+  out << "}\n";
+  return static_cast<bool>(out);
 }
 
 }  // namespace nav

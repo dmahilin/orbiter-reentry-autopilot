@@ -10,6 +10,7 @@
 #include <windows.h>
 
 #include <deque>
+#include <string>
 
 #include "Orbitersdk.h"
 
@@ -44,17 +45,34 @@ class ReentryMFD : public MFD2 {
   // going", and that one is a picture or it is nothing: an MFD is 256 pixels
   // across and a shrunken plan view is unreadable at exactly the moment the
   // alignment turn is worth looking at.
-  enum class Page { Status = 0, Plan = 1 };
+  //
+  // A third page for choosing where to land. It is a page and not a dialog
+  // because an MFD has no dialogs, and because choosing a runway is something a
+  // pilot does while looking at the plan view and the energy - not in a modal
+  // box that hides both.
+  enum class Page { Status = 0, Plan = 1, Site = 2 };
 
   void drawStatusBlock(oapi::Sketchpad *skp, int &line);
   void drawDragProfile(oapi::Sketchpad *skp, int top,
                        const deorb::guidance::IGuidance *g, double radius);
   void drawPlanView(oapi::Sketchpad *skp);
+  void drawSitePage(oapi::Sketchpad *skp);
   void writeLine(oapi::Sketchpad *skp, int line, const char *label, const char *value);
+
+  // What the site page's five buttons do. Named rather than numbered, because
+  // the same five actions are reachable from both the buttons and the keys and
+  // two switch statements over raw indices drift apart.
+  enum class SiteAction { NextSite, NextRunway, Save, Automatic, Back };
+  bool siteAction(SiteAction action);
 
   void toggleEngage();
 
   Page page_ = Page::Status;
+
+  // The last thing the site page did, and whether it worked. Cleared whenever
+  // the selection moves, so a confirmation cannot outlive the thing it confirms.
+  std::string message_;
+  bool saved_ = false;
 
   int lineHeight_ = 0;
   int charWidth_ = 0;

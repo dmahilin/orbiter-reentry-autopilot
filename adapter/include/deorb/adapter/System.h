@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "deorb/adapter/AeroCheck.h"
+#include "deorb/adapter/OrbiterAdapter.h"
 #include "deorb/adapter/Effectors.h"
 #include "deorb/adapter/RcsCheck.h"
 #include "deorb/adapter/FlightRecorder.h"
@@ -49,6 +50,15 @@ struct VesselContext {
   // alignment circles, the final approach, and the deorbit burn that has to put
   // the vehicle where the entry can reach it. Picking it after engaging would
   // mean recomputing all of that mid-flight for no operational reason.
+  // Every landable base on the planet, nearest first, and which one is chosen.
+  //
+  // The list is what makes a CHOICE possible: the autopilot only ever needed
+  // one site, but a pilot deciding where to go needs to see the alternatives
+  // and how far away they are. Built once per planet, not per frame - it reads
+  // and parses every base configuration file the planet has.
+  std::vector<LandingSite> sites;
+  int siteIndex = 0;
+
   std::vector<nav::Runway> runways;
   bool approachReported = false;  // the candidate log is written once
   int runwayIndex = 0;   // which runway at the base
@@ -102,6 +112,22 @@ class System {
   // the MFD first.
   void attachFocusVessel();
 
+  // Choosing where to land, from the MFD.
+  //
+  // The steps are separate on purpose. cycleSite moves between bases and
+  // cycleRunway between the ends of the runways one base has, because those are
+  // two different decisions: which airfield, and then which strip and which way
+  // down it. Both apply immediately, so the plan view redraws and the pilot can
+  // see the consequence before committing it.
+  //
+  // Nothing here writes a file. saveChoice does, and only when asked, because a
+  // pilot cycling through eleven bases to look at them has not chosen ten of
+  // them.
+  void cycleSite(VesselContext &ctx, int direction);
+  void cycleRunway(VesselContext &ctx, int direction);
+  bool saveChoice(VesselContext &ctx, std::string &error);
+  void clearChoice(VesselContext &ctx);
+
   void removeVessel(OBJHANDLE hVessel);
   void clear();
 
@@ -114,6 +140,7 @@ class System {
   // Hands the chosen runway end to the autopilot as its target. Called when the
   // site is first read and whenever the selection changes.
   void selectRequestedRunway(VesselContext &ctx);
+  void refreshSites(VesselContext &ctx);
   void applyRunway(VesselContext &ctx);
 
   std::map<VESSEL *, VesselContext> contexts_;

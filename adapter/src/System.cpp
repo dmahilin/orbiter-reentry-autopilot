@@ -138,6 +138,100 @@ VesselContext &System::context(VESSEL *vessel) {
   return ctx;
 }
 
+// Builds the list of landable bases and picks the one the choice asks for.
+//
+// The list is the whole planet's, ordered by distance. Which one is SELECTED is
+// then a separate question with a defined answer for every case: the site named
+// in site.json if it matches one, otherwise the shipped default if that matches,
+// otherwise the nearest. An unknown name degrades to something flyable rather
+// than to nothing, and the log says which happened.
+void System::refreshSites(VesselContext &ctx) {
+  double lon = 0.0, lat = 0.0, radius = 0.0;
+  if (!ctx.vessel || ctx.vessel->GetEquPos(lon, lat, radius) == nullptr) return;
+
+  std::string error;
+  if (!listLandingSites(ctx.referenceBody, lat, lon, ctx.sites, error)) {
+    ctx.siteError = error;
+    ctx.runways.clear();
+    return;
+  }
+  ctx.siteError.clear();
+
+  const std::string wanted =
+      ctx.siteChoice.site.empty() ? std::string(kDefaultSite) : ctx.siteChoice.site;
+
+  ctx.siteIndex = 0;
+  for (std::size_t i = 0; i < ctx.sites.size(); ++i) {
+    if (ctx.sites[i].name.find(wanted) != std::string::npos) {
+      ctx.siteIndex = static_cast<int>(i);
+      break;
+    }
+  }
+
+  ctx.runways = ctx.sites[ctx.siteIndex].runways;
+  ctx.targetName = ctx.sites[ctx.siteIndex].name;
+  ctx.runwayIndex = 0;
+  ctx.runwayEnd = 0;
+
+  oapiWriteLogV("DeorbMFD: %d landable base%s on this planet, nearest %s at %.0f km; "
+                "flying to %s",
+                static_cast<int>(ctx.sites.size()), ctx.sites.size() == 1 ? "" : "s",
+                ctx.sites.front().name.c_str(), ctx.sites.front().range / 1000.0,
+                ctx.targetName.c_str());
+}
+
+// Moves to another base. The runway resets, because a runway number belongs to
+// the field it is at and carrying it across would silently land the vehicle on
+// a strip nobody chose.
+void System::cycleSite(VesselContext &ctx, int direction) {
+  if (ctx.sites.empty() || direction == 0) return;
+  const int n = static_cast<int>(ctx.sites.size());
+  ctx.siteIndex = ((ctx.siteIndex + (direction > 0 ? 1 : -1)) % n + n) % n;
+
+  ctx.runways = ctx.sites[ctx.siteIndex].runways;
+  ctx.targetName = ctx.sites[ctx.siteIndex].name;
+  ctx.runwayIndex = 0;
+  ctx.runwayEnd = 0;
+  ctx.runwayPinned = true;   // a hand made choice is a choice
+  applyRunway(ctx);
+}
+
+// Moves through every END of every runway the current base has, which is what a
+// pilot is actually choosing between: 33 and 15 are two different approaches to
+// one strip and neither is a substitute for the other.
+void System::cycleRunway(VesselContext &ctx, int direction) {
+  if (ctx.runways.empty() || direction == 0) return;
+  const int ends = static_cast<int>(ctx.runways.size()) * 2;
+  int at = ctx.runwayIndex * 2 + (ctx.runwayEnd != 0 ? 1 : 0);
+  at = ((at + (direction > 0 ? 1 : -1)) % ends + ends) % ends;
+  ctx.runwayIndex = at / 2;
+  ctx.runwayEnd = at % 2;
+  ctx.runwayPinned = true;
+  applyRunway(ctx);
+}
+
+// Writes the current selection to site.json, so it survives the session.
+bool System::saveChoice(VesselContext &ctx, std::string &error) {
+  ctx.siteChoice.site = ctx.targetName;
+  ctx.siteChoice.runway =
+      ctx.runways.empty() ? 0 : ctx.runways[ctx.runwayIndex].designator(ctx.runwayEnd);
+  ctx.siteChoice.loaded = true;
+  return saveSiteChoice(ctx.siteChoice, error);
+}
+
+// Gives the choice back to the autopilot: no site, no runway, decide for me.
+// The file is written rather than deleted, so the state is explicit and a pilot
+// who looks at it later sees a statement instead of an absence.
+void System::clearChoice(VesselContext &ctx) {
+  ctx.siteChoice = nav::SiteChoice{};
+  ctx.siteChoice.loaded = true;
+  ctx.runwayPinned = false;
+  std::string error;
+  saveSiteChoice(ctx.siteChoice, error);
+  refreshSites(ctx);
+  applyRunway(ctx);
+}
+
 // Honours a runway designator from site.json, if there is one.
 //
 // A designator names an END - 33 and 15 are the two ends of one strip and they
@@ -216,21 +310,17 @@ void System::refreshEnvironment(VesselContext &ctx) {
   // whatever field happened to be closest at the moment of engaging: from an
   // entry interface over the Pacific that is a field on the west coast, not the
   // one the vehicle is aimed at.
-  double lon = 0.0, lat = 0.0, radius = 0.0;
-  if (ctx.vessel->GetEquPos(lon, lat, radius) != nullptr) {
-    // The user's site if they named one, otherwise the shipped default. Both
-    // are matched as substrings and both fall back to the nearest base with a
-    // runway, so an unknown name degrades to something flyable rather than to
-    // nothing.
-    const std::string wanted =
-        ctx.siteChoice.site.empty() ? std::string(kDefaultSite) : ctx.siteChoice.site;
-    if (adapter::findLandingSite(hRef, lat, lon, wanted, ctx.runways, ctx.targetName,
-                                 ctx.siteError)) {
-      selectRequestedRunway(ctx);
-      applyRunway(ctx);
-    } else {
-      oapiWriteLogV("DeorbMFD: landing site: %s", ctx.siteError.c_str());
-    }
+  // One path, not two. refreshSites builds the whole planet's list and selects
+  // the site the choice asks for; selectRequestedRunway honours a designator if
+  // there is one; applyRunway hands the result to the autopilot. Running
+  // findLandingSite alongside it, as this briefly did, meant two pieces of code
+  // deciding the same thing and only one of them being visible in the log.
+  refreshSites(ctx);
+  if (ctx.sites.empty()) {
+    oapiWriteLogV("DeorbMFD: landing site: %s", ctx.siteError.c_str());
+  } else {
+    selectRequestedRunway(ctx);
+    applyRunway(ctx);
   }
 
   ctx.lastError.clear();

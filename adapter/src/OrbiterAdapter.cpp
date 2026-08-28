@@ -356,6 +356,68 @@ std::string baseConfigPath(const std::string &planet, const std::string &baseNam
 
 }  // namespace
 
+bool listLandingSites(OBJHANDLE hPlanet, double lat, double lon,
+                      std::vector<LandingSite> &sites, std::string &error) {
+  sites.clear();
+  error.clear();
+  if (!hPlanet) {
+    error = "no planet";
+    return false;
+  }
+
+  const DWORD count = oapiGetBaseCount(hPlanet);
+  if (count == 0) {
+    error = "planet has no bases";
+    return false;
+  }
+
+  char planetName[128] = {0};
+  oapiGetObjectName(hPlanet, planetName, sizeof(planetName) - 1);
+  const double radius = oapiGetSize(hPlanet);
+
+  std::string firstError;
+  for (DWORD i = 0; i < count; ++i) {
+    OBJHANDLE hBase = oapiGetBaseByIndex(hPlanet, static_cast<int>(i));
+    if (!hBase) continue;
+
+    LandingSite site;
+    char buffer[128] = {0};
+    oapiGetObjectName(hBase, buffer, sizeof(buffer) - 1);
+    site.name = buffer;
+    oapiGetBaseEquPos(hBase, &site.lon, &site.lat);
+    site.range = nav::greatCircleRange(lat, lon, site.lat, site.lon, radius);
+
+    const std::string path = baseConfigPath(planetName, site.name);
+    std::ifstream in(path.c_str());
+    if (path.empty() || !in) {
+      if (firstError.empty()) firstError = "no configuration file for " + site.name;
+      continue;
+    }
+
+    const double elevation = oapiSurfaceElevation(hPlanet, site.lon, site.lat);
+    std::string parseError;
+    if (!nav::parseBaseRunways(in, site.lat, site.lon, radius, elevation, site.runways,
+                               parseError) ||
+        site.runways.empty()) {
+      // Not a landing site. Left out silently rather than reported, because a
+      // base with no runway is the normal case and not a fault.
+      if (firstError.empty()) firstError = site.name + ": " + parseError;
+      continue;
+    }
+
+    sites.push_back(std::move(site));
+  }
+
+  std::sort(sites.begin(), sites.end(),
+            [](const LandingSite &a, const LandingSite &b) { return a.range < b.range; });
+
+  if (sites.empty()) {
+    error = firstError.empty() ? "no base with a runway" : firstError;
+    return false;
+  }
+  return true;
+}
+
 bool findLandingSite(OBJHANDLE hPlanet, double lat, double lon, const std::string &preferred,
                      std::vector<nav::Runway> &runways, std::string &name,
                      std::string &error) {

@@ -72,6 +72,31 @@ MainEngine surveyMainEngine(const VESSEL *vessel);
 // scheduled attitude against. Nothing about it is configured here.
 double dumpMainPropellant(VESSEL *vessel, double maxEntryMass, double reserve);
 
+// A base that can actually be landed on, with the runways it has.
+//
+// "Can be landed on" means it has a RUNWAY. Orbiter has bases that do not -
+// Vandenberg is one, all pads and no strip - and a list that included them
+// would offer the pilot choices that end in a crater.
+struct LandingSite {
+  std::string name;
+  double lat = 0.0;   // [rad]
+  double lon = 0.0;   // [rad]
+  double range = 0.0; // great-circle from the vehicle when the list was made [m]
+  std::vector<nav::Runway> runways;
+};
+
+// Every landable base on the planet, nearest first.
+//
+// This exists so the MFD can offer a CHOICE. findLandingSite below answers
+// "which one now", which is what the autopilot needs; a pilot deciding where to
+// go needs to see the alternatives and how far away they are.
+//
+// It reads and parses every base configuration file on the planet, so it is not
+// something to call every frame. Orbiter's Earth has a couple of dozen bases and
+// the list changes only when the planet does.
+bool listLandingSites(OBJHANDLE hPlanet, double lat, double lon,
+                      std::vector<LandingSite> &sites, std::string &error);
+
 bool findLandingSite(OBJHANDLE hPlanet, double lat, double lon, const std::string &preferred,
                      std::vector<nav::Runway> &runways, std::string &name, std::string &error);
 
