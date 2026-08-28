@@ -56,9 +56,9 @@ How it gets there, traced from the CSV:
 | t | range km | cross km | scale | req scale | S-turn deg | energy |
 | --- | --- | --- | --- | --- | --- | --- |
 | 0.1 | 7921.1 | −0.0 | 1.363 | 1.363 | 0.00 | NOMINAL |
-| 100 | 7177.5 | −49.8 | 1.641 | 1.641 | 0.00 | NOMINAL |
-| 165 | 6695.4 | −139.7 | 1.798 | 1.798 | 0.00 | NOMINAL |
-| 200 | 6437.2 | −198.8 | 1.800 | 1.843 | 12.47 | HIGH |
+| 100 | 7177.5 | −49.8 | - | 1.641 | 0.00 | NOMINAL |
+| 165 | 6695.4 | −139.7 | - | 1.798 | 0.00 | NOMINAL |
+| 200 | 6437.2 | −198.8 | - | 1.843 | 12.47 | HIGH |
 | 714.7 | 3067.8 | **−1758.8** | 1.800 | — | 34.54 | HIGH |
 
 The range loop sets bank magnitude; the bank **sign** is held until the azimuth error exceeds the deadband, which is 15 deg above 6000 m/s (`DeltaGlider.cfg:547-550`). The vehicle therefore flies up to 15 degrees off the bearing to the target for as long as the range loop wants that bank direction. That drift consumes the entire remaining range authority in the first 165 seconds — required scale 1.363 → 1.798 — **before the S-turn has done anything at all**. The scale then saturates, the guidance declares HIGH, and the S-turn raises the deadband floor further, i.e. deliberately points the vehicle even further away. The target reaches 1758.8 km off the nose. 13 830 of 19 499 entry samples sit on the 1.800 rail; 13 825 of them carry a non-zero S-turn command.
@@ -89,15 +89,15 @@ One rule, applying to every commit. `deorb_tests` is **103 cases, 0 failed** at 
 
 ### Phase 0 — pin and instrument. No flight change.
 
-**Step 1 — re-pin the baseline.** *Independent. 15 minutes.* Run both commands, write the numbers into this file with the date. Nothing else in this plan is interpretable without it. **v1: yes** (it costs nothing and it is the ruler).
+**Step 1 — re-pin the baseline.** *Independent.* Run both commands, write the numbers into this file with the date. Nothing else in this plan is interpretable without it. **v1: yes** (it costs nothing and it is the ruler).
 
-**Step 2 — record what a state needs.** *Independent. Two hours.* Append `mass`, `lift`, `wingload`, `captured` to `adapter/src/FlightRecorder.cpp` (header at `:147-179`, row at `:266-331`) and the first three to `harness/src/EntrySim.cpp` (`:412-441`, `:554-590`). **Appended, never inserted** — the file's own rule at `:174-176`, and `sweep.py` reads the quiet line by position while `tools/score.py` reads the CSV by name.
+**Step 2 — record what a state needs.** *Independent.* Append `mass`, `lift`, `wingload`, `captured` to `adapter/src/FlightRecorder.cpp` (header at `:147-179`, row at `:266-331`) and the first three to `harness/src/EntrySim.cpp` (`:412-441`, `:554-590`). **Appended, never inserted** — the file's own rule at `:174-176`, and `sweep.py` reads the quiet line by position while `tools/score.py` reads the CSV by name.
 
 *Measurement.* `head -1` on a new recording contains `mass`. On the Habana peak-g sample, `wingload` must equal `load_g × mass × g₀ / 190` to three significant figures, cross-checked against `DeltaGlider.cpp:569`. Grid exactly 24.1 / 86.0.
 
 *Breaks.* Nothing. The quiet line is untouched at this step, so `sweep.py:106`'s 16-field check still passes. The 107 existing recordings gain nothing and remain replayable only under an assumed mass, which any later tool must state in its output. **v1: yes, prerequisite for steps 8, 9, 12.**
 
-**Step 3 — constraints as signed margins.** *Independent of step 2. Half a day.* New `core/include/deorb/core/plan/Constraints.h` + `core/src/plan/Constraints.cpp`: `struct Violation { const char *name; double value, limit, margin; }` and a `check()` returning **signed margins, never a bool**, for the seven at `flight-plan-principles.md:72-83`.
+**Step 3 — constraints as signed margins.** *Independent of step 2.* New `core/include/deorb/core/plan/Constraints.h` + `core/src/plan/Constraints.cpp`: `struct Violation { const char *name; double value, limit, margin; }` and a `check()` returning **signed margins, never a bool**, for the seven at `flight-plan-principles.md:72-83`.
 
 Two of them do not exist today. `maxWingLoad` is required at `VehicleProfile.cpp:223`, parsed at `:464`, asserted in two tests — and used by no computation anywhere in `core/ adapter/ harness/ ui/ sim3dof/`. `min_wing_load` is absent from the profile entirely; add the key, **read −10e3 from `C:/Orbiter2024/Orbitersdk/samples/DeltaGlider/DeltaGlider.h:135`, not from the spec table**, and make it optional defaulting to 0 = not stated so no other profile fails `validate()`. `min_dynamic_pressure = 3600` (`DeltaGlider.cfg:51`) reaches only `TaemTerminal::stallDynPressure` (`:1488`); the entry never sees it, and the grid worst case spends 564.4 s below the airspeed floor.
 
@@ -107,7 +107,7 @@ Two of them do not exist today. `maxWingLoad` is required at `VehicleProfile.cpp
 
 ### Phase 1 — the plan as a value, built backwards. No flight change.
 
-**Step 4 — the boundary and the plan, as types.** *Strictly after nothing; strictly before 5. Half a day.* `core/include/deorb/core/plan/Boundary.h`: `enum class Milestone` covering the eleven links of `flight-plan-principles.md:17-27` verbatim, and `struct BoundaryState { Milestone; double time, lat, lon, height, speed, heading, alongTrack, crossTrack, energyHeight, dynPressure, loadFactor, bank, aoa; double minArrivalEnergy, maxArrivalEnergy; const char *bandSetBy; bool stated; }`. `core/include/deorb/core/plan/FlightPlan.h`: an ordered vector, the runway plus `hacSide` plus `runwayEnd` identity, `closed`, and a refusal carrying a `Violation`.
+**Step 4 — the boundary and the plan, as types.** *Strictly before 5.* `core/include/deorb/core/plan/Boundary.h`: `enum class Milestone` covering the eleven links of `flight-plan-principles.md:17-27` verbatim, and `struct BoundaryState { Milestone; double time, lat, lon, height, speed, heading, alongTrack, crossTrack, energyHeight, dynPressure, loadFactor, bank, aoa; double minArrivalEnergy, maxArrivalEnergy; const char *bandSetBy; bool stated; }`. `core/include/deorb/core/plan/FlightPlan.h`: an ordered vector, the runway plus `hacSide` plus `runwayEnd` identity, `closed`, and a refusal carrying a `Violation`.
 
 The independent variable is **range-to-go along the flown ground track**, and only that. Time compounds and the entry is not time-parameterised. Velocity dies on final. Energy is monotone only until the flare. Range-to-go is monotone throughout, is what the terminal already regulates against, and is what `groundTrackRange` computes from any position.
 
@@ -117,7 +117,7 @@ The independent variable is **range-to-go along the flown ground track**, and on
 
 *Breaks.* Nothing includes it yet. **v1: yes.**
 
-**Step 5 — the terminal chain, backwards from wheel stop.** *Strictly after 4. Two days.* `core/src/plan/TerminalChain.cpp`. Rollout ← touchdown ← flare ← shallow ← steep ← glide-slope capture ← HAC turn ← acquire. Nearly all the arithmetic exists in `TaemTerminal::configure` — `turnBankLimit`, `hacRadius`, `finalDistance` at `:443`, the inner slope at `:445-475`, the flare at `:533-562` — and **`configure(profile, planet, error)` takes no `VehicleState`, no `NavSolution` and no `Target`: it is already a planner.** The work is re-hosting it to return boundaries rather than fill `geometry_`, plus the one genuinely new thing, the arrival-energy band per boundary and the constraint that sets each end. The refusal already generalises: `:572-578` errors when the flare will not close.
+**Step 5 — the terminal chain, backwards from wheel stop.** *Strictly after 4.* `core/src/plan/TerminalChain.cpp`. Rollout ← touchdown ← flare ← shallow ← steep ← glide-slope capture ← HAC turn ← acquire. Nearly all the arithmetic exists in `TaemTerminal::configure` — `turnBankLimit`, `hacRadius`, `finalDistance` at `:443`, the inner slope at `:445-475`, the flare at `:533-562` — and **`configure(profile, planet, error)` takes no `VehicleState`, no `NavSolution` and no `Target`: it is already a planner.** The work is re-hosting it to return boundaries rather than fill `geometry_`, plus the one genuinely new thing, the arrival-energy band per boundary and the constraint that sets each end. The refusal already generalises: `:572-578` errors when the flare will not close.
 
 This is where the real approach detour is computed, for all four approaches, from `groundTrackRange` — replacing the constant `kPi * (hacRadius + 0.5·pi·hacRadiusGain)` at `:959-960`. It does **not** change flight behaviour yet; `consumedRangeFrom` stays and is the cross-check.
 
@@ -125,7 +125,7 @@ This is where the real approach detour is computed, for all four approaches, fro
 
 *Breaks.* Nothing flown. **v1: yes.**
 
-**Step 6 — the entry chain, backwards to the entry interface, with the lateral offset stated.** *Strictly after 5. Two days.* `core/src/plan/EntryChain.cpp`. Run `rangeIntegral` (`DragProfile.cpp:458-478`) as a **sequence** instead of collapsing 200 steps to a scalar — `harness/src/ProfileReport.cpp` already prints exactly that table from outside `core/`. Emit boundaries at the terminal interface (from step 5), corridor entry, S-turn exit and entry, end of high-alpha braking, entry interface. Crossrange and heading at each come from the second loop at `:508-521`, which already integrates dψ = (L/D) sin(bank) dV / V with one reversal at the midpoint velocity and then returns only |cross|. **Keep the reversal velocities. They are the lateral schedule, and they already exist.**
+**Step 6 — the entry chain, backwards to the entry interface, with the lateral offset stated.** *Strictly after 5.* `core/src/plan/EntryChain.cpp`. Run `rangeIntegral` (`DragProfile.cpp:458-478`) as a **sequence** instead of collapsing 200 steps to a scalar — `harness/src/ProfileReport.cpp` already prints exactly that table from outside `core/`. Emit boundaries at the terminal interface (from step 5), corridor entry, S-turn exit and entry, end of high-alpha braking, entry interface. Crossrange and heading at each come from the second loop at `:508-521`, which already integrates dψ = (L/D) sin(bank) dV / V with one reversal at the midpoint velocity and then returns only |cross|. **Keep the reversal velocities. They are the lateral schedule, and they already exist.**
 
 Hypothetical evaluation uses the copy-then-probe pattern already in the tree (`DragProfileGuidance.cpp:560-570`, `ProfileReport.cpp:68-72`); `DragProfile` is copyable PODs. Mach and attitude must be supplied explicitly rather than inherited, because `machAt` and `aoaAt` follow the latched measured condition — `maxEntryMass` (`:213-285`) is already written state-free for that reason and its comment says so. The band comes from `dragCeiling` above (`:178-211`) and `equilibriumDrag` below (`:313-334`); note that `drag()` at `:373` takes a `min` against the ceiling and **no `max` against the floor**, so at scale 0.5 the reference already sits where `:318-321` calls it unflyable. The band makes that visible.
 
@@ -133,11 +133,11 @@ Hypothetical evaluation uses the copy-then-probe pattern already in the tree (`D
 
 *Breaks.* Nothing flown. **v1: yes.**
 
-**Step 7 — one entry point, taking a state anywhere in the chain.** *Strictly after 6. Half a day.* A **free function**, not a method: `plan::Plan plan(const PlanRequest &)` where `PlanRequest` carries state, target, runway, preferred end, planet, profile. Nothing in the signature says "on orbit" — that satisfies `flight-plan-principles.md:175-185` and `:200-202` by construction, and it is what lets two plans exist at once later without a second `Autopilot`, which is non-copyable (`Autopilot.h:32-33`). Matching a state into the chain is finding which segment contains its range-to-go.
+**Step 7 — one entry point, taking a state anywhere in the chain.** *Strictly after 6.* A **free function**, not a method: `plan::Plan plan(const PlanRequest &)` where `PlanRequest` carries state, target, runway, preferred end, planet, profile. Nothing in the signature says "on orbit" — that satisfies `flight-plan-principles.md:175-185` and `:200-202` by construction, and it is what lets two plans exist at once later without a second `Autopilot`, which is non-copyable (`Autopilot.h:32-33`). Matching a state into the chain is finding which segment contains its range-to-go.
 
 *Measurement.* `deorb_plan` called with the orbital state, with the entry-interface state, and with a state on the alignment turn must produce **the same boundary table from the shared segments**, to the metre. Grid exactly 24.1 / 86.0. **v1: yes.**
 
-**Step 8 — the planner runs alongside, and the disagreement is recorded.** *Strictly after 7. Half a day.* `Autopilot::engage` calls `plan()` once after both `configure()` calls and publishes `const plan::Plan &flightPlan() const`. **Nothing reads it to make a decision.** Both recorders gain `plan_id`, `boundary_idx`, `to_go_to_boundary`, `plan_dh`, `plan_dv`, `plan_dcross`, appended. `EntrySim` prints PLANNED against FLOWN at each flown boundary under `--boundaries 1`.
+**Step 8 — the planner runs alongside, and the disagreement is recorded.** *Strictly after 7.* `Autopilot::engage` calls `plan()` once after both `configure()` calls and publishes `const plan::Plan &flightPlan() const`. **Nothing reads it to make a decision.** Both recorders gain `plan_id`, `boundary_idx`, `to_go_to_boundary`, `plan_dh`, `plan_dv`, `plan_dcross`, appended. `EntrySim` prints PLANNED against FLOWN at each flown boundary under `--boundaries 1`.
 
 This is the single most valuable step in the plan and it is half a day: it makes the planner falsifiable before it is ever allowed to steer, which is precisely what the approach-during-entry work lacked.
 
@@ -147,7 +147,7 @@ This is the single most valuable step in the plan and it is half a day: it makes
 
 ### Phase 2 — hand the reference over. These move the grid.
 
-**Step 9 — the handover becomes a state, and the ruler and the approach choice move with it.** *Strictly after 8. Two to three days. The riskiest step in the plan.*
+**Step 9 — the handover becomes a state, and the ruler and the approach choice move with it.** *Strictly after 8. The riskiest step in the plan.*
 
 `IGuidance.h:101`: `setTerminalRange(double)` becomes `setHandoverState(const plan::BoundaryState &)`. `terminalInterfaceAltitude` (`:124`) survives for the display only. `ITerminal.h` gains `plan::BoundaryState handoverState() const`. `Autopilot.cpp:596-605` — the every-cycle refresh that inverts `referenceAltitude` — is deleted; the plan is not rebuilt in flight (`flight-plan-principles.md:51`). `DragProfileGuidance::handover` fires on the boundary state, **keeping the OR** at `:624`/`:638` so it cannot deadlock; the comment at `:630-634` still gives the reason. `TaemTerminal::reset` (`:806-914`) takes the boundary state as the reference it holds, so `leg_` (`:834-864`) and `hacSide_` (`:908`) stop being latched from whichever sample arrived. Fix the ordering fault while in there: `groundTrackRange` is called at `:853` reading `hacSide_` before `:908` assigns it, so a caller that never selects an approach uses the previous engagement's side.
 
@@ -157,7 +157,7 @@ The approach is named by the plan, so the entry's range measurement becomes the 
 
 *Breaks.* Both strategy interfaces, so `deorb_probe`, `EntrySim`, `FlightRecorder`, `ReentryMFD` and four test files move. All eight `TerminalTests` construct and reset a terminal and will fail to compile — the right failure mode, loud and immediate. **v1: yes. This is the step Habana needs.**
 
-**Step 10 — the lateral schedule.** *Strictly after 9. Two days.* The bank sign takes its reversal velocities from the plan's boundary crossTrack, with the azimuth deadband retained as the no-plan fallback (`DragProfileGuidance.cpp:125-152`). Whether an S-turn is flown at all and how large becomes a planned quantity (`:292-311`), per `flight-plan-principles.md:21`.
+**Step 10 — the lateral schedule.** *Strictly after 9.* The bank sign takes its reversal velocities from the plan's boundary crossTrack, with the azimuth deadband retained as the no-plan fallback (`DragProfileGuidance.cpp:125-152`). Whether an S-turn is flown at all and how large becomes a planned quantity (`:292-311`), per `flight-plan-principles.md:21`.
 
 **Write `tests/LateralTests.cpp` before touching the loop.** No test anywhere flies the entry lateral channel end to end — `TerminalTests.cpp` flies the terminal one only. That is a gate, not a note.
 
@@ -165,7 +165,7 @@ The approach is named by the plan, so the entry's range measurement becomes the 
 
 **v1: yes. This is the step the grid needs.**
 
-**Step 11 — no plan, no burn.** *Independent of 9 and 10; after 7. One day.* `DeorbitSolver.cpp:302-323` calls `plan()` on the candidate's **own** entry state and accepts only a plan that closes with no violation. `Sample::rejected` (`DeorbitSolver.h:122`) becomes a `Violation` — a name **and a signed margin**. `Autopilot.cpp:258-272` stops taking the window once at the orbital state. The refusal path already exists and already reaches the MFD (`ReentryMFD.cpp:362-367`) and the log; only its criterion changes.
+**Step 11 — no plan, no burn.** *Independent of 9 and 10; after 7.* `DeorbitSolver.cpp:302-323` calls `plan()` on the candidate's **own** entry state and accepts only a plan that closes with no violation. `Sample::rejected` (`DeorbitSolver.h:122`) becomes a `Violation` — a name **and a signed margin**. `Autopilot.cpp:258-272` stops taking the window once at the orbital state. The refusal path already exists and already reaches the MFD (`ReentryMFD.cpp:362-367`) and the log; only its criterion changes.
 
 *Measurement.* The probe command in section 2A. Today it publishes a window aiming **11 803 km** while the accepted solution arrives where the nominal is **13 910 km**. After: the aim point is computed at the arrival state and that 2107 km goes to zero by construction, or the candidate is refused with a named constraint and a signed margin. Then the end-to-end closure the project has never had: feed the probe's printed interface state to `EntrySim` and it must land.
 
@@ -173,39 +173,50 @@ The approach is named by the plan, so the entry's range measurement becomes the 
 
 ### Phase 3 — improvements. Not needed for v1 to fly.
 
-**Step 12 — the concession channel.** *After 8. Half a day.* `enum class Concession { Overshoot, Comfort, DesignMargin, ReserveDevice }` — `flight-plan-principles.md:110-116` with level 5 absent by construction — plus size, reason and time, appended to both recorders and shown in the MFD's existing red block. *Measurement:* the grid worst case touches down at **1402 m** against `touchdown_aim_point = 554.0` (`DeltaGlider.cfg:480`), so **848 m of concession 1 is being spent silently** and already charged by `sweep.py`'s `cost()`. The announced size must equal 848 m ± 1 m. That is a check the recorder is honest.
+**Step 12 — the concession channel.** *After 8.* `enum class Concession { Overshoot, Comfort, DesignMargin, ReserveDevice }` — `flight-plan-principles.md:110-116` with level 5 absent by construction — plus size, reason and time, appended to both recorders and shown in the MFD's existing red block. *Measurement:* the grid worst case touches down at **1402 m** against `touchdown_aim_point = 554.0` (`DeltaGlider.cfg:480`), so **848 m of concession 1 is being spent silently** and already charged by `sweep.py`'s `cost()`. The announced size must equal 848 m ± 1 m. That is a check the recorder is honest.
 
-**Step 13 — the chain on the MFD.** *After 8. One day.* `drawPlanView` returns "available in the terminal phase" whenever `d.hacRadius <= 0.0` (`ReentryMFD.cpp:663-669`), so it is blank for the entire entry by construction. The boundary table gives it content from engagement. Space is measured and tight: label at `charWidth_`, value at `charWidth_ * 13`, wrap at 26 characters. The page **reads** `flightPlan()` and computes nothing. *Measurement:* the stated entry-interface height equals what `deorb_plan` prints for the same state, or the MFD is a second implementation.
+**Step 13 — the chain on the MFD.** *After 8.* `drawPlanView` returns "available in the terminal phase" whenever `d.hacRadius <= 0.0` (`ReentryMFD.cpp:663-669`), so it is blank for the entire entry by construction. The boundary table gives it content from engagement. Space is measured and tight: label at `charWidth_`, value at `charWidth_ * 13`, wrap at 26 characters. The page **reads** `flightPlan()` and computes nothing. *Measurement:* the stated entry-interface height equals what `deorb_plan` prints for the same state, or the MFD is a second implementation.
 
-**Step 14 — `deorb_replay` over the corpus.** *After 12. One to two days.* 107 recordings, 1.10 GB, of which 49 are full deorbits; `tools/score.py` grades the last thirty metres of one. Worth doing — but after something flies differently, and scoped honestly: the pre-step-2 recordings have no mass and are replayable only under an assumed constant, which the tool must print.
+**Step 14 — `deorb_replay` over the corpus.** *After 12.* 107 recordings, 1.10 GB, of which 49 are full deorbits; `tools/score.py` grades the last thirty metres of one. Worth doing — but after something flies differently, and scoped honestly: the pre-step-2 recordings have no mass and are replayable only under an assumed constant, which the tool must print.
 
 **Step 15 — what makes one plan better than another.** *Not v1.* `flight-plan-principles.md:224` lists it as open and `:203-207` insists it is a human decision and explicitly not the harness cost function. Build `double planScore(const Plan &)` and the side-by-side display when replanning is built; leave the weights for the project owner. A score nobody has argued with is worse than no score.
 
 ## 6. Ordering, at a glance
 
-| | step | order | size |
+| | step | order | grid runs it needs |
 | --- | --- | --- | --- |
-| 1 | re-pin the baseline | first, before anything | 15 min |
-| 2 | mass, lift, wingload, captured in both recorders | independent | 2 h |
-| 3 | constraints as signed margins | independent | half a day |
-| 4 | `Boundary` and `FlightPlan` types | before 5 | half a day |
-| 5 | terminal chain backwards from wheel stop | after 4 | 2 days |
-| 6 | entry chain backwards, lateral offset stated | after 5 | 2 days |
-| 7 | `plan()` takes a state anywhere | after 6 | half a day |
-| 8 | planner runs alongside, PLANNED vs FLOWN | after 7 | half a day |
-| 9 | the handover becomes a state; ruler and choice move together | after 8 | 2–3 days |
-| 10 | the lateral schedule | after 9 | 2 days |
-| 11 | no plan, no burn | after 7, independent of 9 and 10 | 1 day |
-| 12 | concession channel | after 8 | half a day |
-| 13 | MFD chain page | after 8 | 1 day |
-| 14 | `deorb_replay` over the corpus | after 12 | 1–2 days |
-| 15 | plan-vs-plan score | not v1 | — |
+| 1 | re-pin the baseline | first, before anything | 1, and it IS the baseline |
+| 2 | mass, lift, wingload, captured in both recorders | independent | 1 |
+| 3 | constraints as signed margins | independent | 1 |
+| 4 | `Boundary` and `FlightPlan` types | before 5 | 0, core tests only |
+| 5 | terminal chain backwards from wheel stop | after 4 | 1 |
+| 6 | entry chain backwards, lateral offset stated | after 5 | 1 |
+| 7 | `plan()` takes a state anywhere | after 6 | 1 |
+| 8 | planner runs alongside, PLANNED vs FLOWN | after 7 | 1 |
+| 9 | the handover becomes a state; ruler and choice move together | after 8 | several - Habana first at 30 s, then the grid |
+| 10 | the lateral schedule | after 9 | several |
+| 11 | no plan, no burn | after 7, independent of 9 and 10 | 0 - the harness bypasses the solver |
+| 12 | concession channel | after 8 | 1 |
+| 13 | MFD chain page | after 8 | 0 |
+| 14 | `deorb_replay` over the corpus | after 12 | 0 |
+| 15 | plan-vs-plan score | not v1 | - |
 
 **Strictly sequential spine: 4 → 5 → 6 → 7 → 8 → 9 → 10.** **Independent: 1, 2, 3 (any order, all before 8), and 11 once 7 exists.** 12, 13, 14 hang off 8 in any order.
 
 **Everything through step 8 leaves the grid at exactly 24.1 / 86.0**, so if the project has to stop there, nothing is broken and the instrument exists. Steps 9 and 10 are the two that change flight behaviour, and each is one commit behind a stated numeric allowance and a same-day revert.
 
-**v1 — needed to fly from orbit to wheel stop: steps 1 through 11.** Roughly twelve to thirteen working days, of which 5, 6, 9 and 10 are two days or more each. **Improvements that can wait: 12, 13, 14. Out of v1: 15.** If time runs short the honest stopping point is **after step 10** — the flown behaviour is fixed and steps 11 to 14 are capability the release does not need to demonstrate a landing, though shipping without 11 means shipping the 2107 km burn-window error, so it should be the last thing dropped.
+**v1 — needed to fly from orbit to wheel stop: steps 1 through 11.**
+
+No effort estimate is given, and the ones that were here have been removed. They
+were invented - the plan carried figures like "two days" and "twelve to thirteen
+working days" with nothing behind them, which is the same fault as inventing a
+gain. What IS measured, from this repository's own history: 44 commits over four
+working sessions totalling about 28 hours, and 13 commits in the 6 hours of
+2026-08-28, which included two behaviour changes scored on the grid, one large
+experiment built and reverted, and two specifications. The cost that actually
+bounds a step is the verification: a grid run is about ten minutes, a single
+worst case about thirty seconds, a build about two minutes. The table above
+counts grid runs because that is a number, and days are not. **Improvements that can wait: 12, 13, 14. Out of v1: 15.** If time runs short the honest stopping point is **after step 10** — the flown behaviour is fixed and steps 11 to 14 are capability the release does not need to demonstrate a landing, though shipping without 11 means shipping the 2107 km burn-window error, so it should be the last thing dropped.
 
 ## 7. What I am not confident about
 
