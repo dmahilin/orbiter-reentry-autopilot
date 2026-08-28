@@ -132,6 +132,11 @@ struct VehicleProfile {
   // tighten the corridor and never open it.
   double minDynPressure = 0.0;  // [Pa]
 
+  // Lowest load factor the guidance may command, n = L/W. Zero is the wing
+  // unloaded; below zero the vehicle is pushing DOWN and the attitude needed is
+  // below anything this project has measured pitch authority at.
+  double minLoadFactor = 0.0;
+
   // The dynamic pressure at which the vehicle can still HOLD the entry angle of
   // attack, which is a different and much lower limit than the one above.
   //

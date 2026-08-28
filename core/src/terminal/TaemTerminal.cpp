@@ -1398,11 +1398,29 @@ double TaemTerminal::aoaForVerticalAccel(const VehicleState &state, double verti
 
   double lift = state.mass * (verticalAccel + g) / shape;
 
-  // Negative lift is never a terminal command. This is not the load factor
-  // statement below it and must not share its guard: with maxLoadFactor unset,
-  // an unbounded negative lift drops aoaForLift onto the bottom of the table,
-  // which for this vehicle is minus ten degrees.
-  lift = std::max(lift, 0.0);
+  // Lift floor, from the profile's minimum load factor.
+  //
+  // This used to be a flat zero - negative lift was never a terminal command -
+  // and that was right while nothing bounded it: with maxLoadFactor unset an
+  // unbounded negative lift drops aoaForLift onto the bottom of the table,
+  // which for this vehicle is minus ten degrees. The floor is what makes it
+  // safe, not the sign.
+  //
+  // Opened to n = -1 on 2026-08-28 at the project owner's decision, so that
+  // there is something to concede when the vehicle is high on energy at the
+  // flare and everything else is spent. With min_load_factor at zero the
+  // behaviour is exactly what it was.
+  //
+  // Two things a reader should know before using it. It is a CONCESSION and the
+  // planned trajectory must never require it; and the attitude it asks for is
+  // outside the measured envelope - n = -1 at 15 kPa needs about minus eight
+  // degrees of angle of attack, and this project's pitch authority curve is
+  // measured from plus two and a half upwards. Nothing is known about holding
+  // the vehicle there.
+  const double g0Lift = planet_.meanRadius > 0.0
+                            ? planet_.mu / (planet_.meanRadius * planet_.meanRadius)
+                            : 9.81;
+  lift = std::max(lift, vehicle_.minLoadFactor * state.mass * g0Lift);
 
   // Never ask for more than the design load factor, whatever the geometry says.
   // Applied last so it wins over everything else, which is the priority
@@ -2701,7 +2719,10 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   // less got no clamp at all and, had the gate been keyed to a flag set here, no
   // anti-windup either.
   const double upwardBound = allowance_;
-  const double downwardBound = -g0;
+  // (n - 1) g, the same conversion as the upward bound. At n = 0, the wing
+  // unloaded, this is -g and the vehicle is in free fall; below that it is
+  // pushing down and the profile has to have said so.
+  const double downwardBound = (std::min(vehicle_.minLoadFactor, 0.0) - 1.0) * g0;
   const double boundedAccel = std::clamp(verticalAccel, downwardBound, upwardBound);
   const bool onZeroLift = boundedAccel <= downwardBound + 1e-9;
   verticalAccel = boundedAccel;
