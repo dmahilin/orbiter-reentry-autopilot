@@ -2,19 +2,42 @@
 
 Intended for `c:\Development\Orbiter2024\DeorbMFD\doc\rework-plan.md`. Target of the rework is `doc/flight-plan-principles.md`, agreed 2026-08-28. Everything below was measured on this tree today.
 
-## 1. The baseline, re-pinned today
+## 1. The baseline, pinned 2026-08-28
 
-The brief's 25.4 / 143.8 is stale and so are the readers' 24.1 / 84.5. Measured now, on tip `76eb8f7`:
+Measured on tip `1bd60b8`, after the load factor floor was returned to zero. The
+figures the plan was drafted against - 25.4 / 143.8 from the brief and 86.0 from
+the drafting run - are both superseded.
 
 | command | result |
 | --- | --- |
-| `python tools/score_one.py build/vs2026/harness/Release/deorb_entrysim.exe config/vehicles/DeltaGlider.cfg` | **36 cases, 0 failures, mean 24.1, worst 86.0**; worst case 8200 km / cross +400 / fpa −1.0 / 13100 kg, miss 159.0 km, cross −174.7 km, 2.08 g, rms 0.78, travel 1151 deg |
+| `python tools/score_one.py build/vs2026/harness/Release/deorb_entrysim.exe config/vehicles/DeltaGlider.cfg` | **36 cases, 0 failures, mean 24.1, worst 84.5** |
+| worst case | 8200 km, cross +400 km, fpa -1.0 deg, 13100 kg; miss 159.0 km, cross -174.7 km, 2.07 g, rms 0.78, travel 1151 deg |
 | `build/vs2026/tests/Release/deorb_tests.exe` | **103 test cases, 0 failed** |
-| worst case run twice with `--quiet 1` | `1,2768.5,159.0,-174.7,7.06,2.08,19788,0.783,1,1151,1,1402.0,-196.9,123.6,-0.00,7.08` **byte-identical both times** |
+| worst case run twice with `--quiet 1` | `1,2766.8,159.0,-174.7,7.06,2.07,19769,0.783,1,1151,1,1435.9,-188.7,123.1,-0.00,7.06` byte-identical both times |
 
-The grid is deterministic. Every acceptance gate below for a step that is supposed to change nothing is therefore stated as **exact equality**, not "within noise". A grid run takes about ten minutes; a single worst-case run takes about thirty seconds.
+Where the 84.5 comes from, so that a movement in it can be read rather than
+guessed. Every term is a penalty and the weights are chosen in `sweep.py`:
 
-**First act of the work: re-run both commands and write the numbers into this file.** Anything compared against a ruler that has already moved twice is not a measurement.
+| term | points | measured |
+| --- | --- | --- |
+| touchdown off the centreline | 37.7 | 189 m, one point per 5 m |
+| crossrange at the terminal interface | 17.5 | 175 km, one point per 10 km |
+| range error at the terminal interface | 15.9 | 159 km, one point per 10 km |
+| touchdown along the runway | 4.4 | 1436 m against an aim point of 554 m, one point per 200 m |
+| heading at touchdown | 3.5 | 7.1 deg, one point per 2 deg |
+| total bank travel | 2.9 | 1151 deg, one point per 400 deg |
+| touchdown speed | 1.8 | 123 m/s against a design 150 m/s, one point per 15 m/s |
+| profile tracking error | 0.8 | dimensionless rms |
+| sink rate and load factor | 0.0 | 0.00 m/s and 2.07 g, both inside their limits |
+
+Two thirds of the worst case is lateral: 37.7 points for landing 189 m off the
+centreline and 17.5 for arriving 175 km sideways. That is the same defect
+section 2C describes, priced.
+
+The grid is deterministic - the same run twice is byte-identical - so every
+acceptance gate below for a step that is meant to change nothing is stated as
+**exact equality**, not "within noise". A grid run takes about ten minutes, a
+single worst case about thirty seconds, a build about two minutes.
 
 ## 2. What is actually wrong — three defects, each measured
 
