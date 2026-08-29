@@ -1527,6 +1527,33 @@ double TaemTerminal::aoaForVerticalAccel(const VehicleState &state, double verti
   return vehicle_.aero.aoaForLift(mach, cl);
 }
 
+double TaemTerminal::boundToLoadFactor(const VehicleState &state, double aoa) const {
+  // The largest attitude whose TOTAL aerodynamic load fits the design limit.
+  //
+  // Total, not lift: the load factor a vehicle is rated to is the whole
+  // aerodynamic force over its weight, and drag is part of it. Walked down
+  // rather than inverted, because the drag coefficient is a table whose inverse
+  // is not single valued while the load is monotone in the attitude below the
+  // stall.
+  if (vehicle_.maxLoadFactor <= 0.0 || state.mass <= 0.0 || vehicle_.referenceArea <= 0.0) {
+    return aoa;
+  }
+  const double g0 = planet_.meanRadius > 0.0
+                        ? planet_.mu / (planet_.meanRadius * planet_.meanRadius)
+                        : 9.81;
+  const double limit = vehicle_.maxLoadFactor * state.mass * g0;
+  const double q = std::max(state.dynPressure, 1.0);
+
+  double out = aoa;
+  for (int i = 0; i < 24; ++i) {
+    const double cl = vehicle_.aero.lift(state.mach, out);
+    const double cd = vehicle_.aero.drag(state.mach, out);
+    if (q * vehicle_.referenceArea * std::sqrt(cl * cl + cd * cd) <= limit) break;
+    out *= 0.9;
+  }
+  return out;
+}
+
 double TaemTerminal::stallDynPressure(const VehicleState &state, double bank) const {
   // The inequality this whole protection is built on:
   //
@@ -3401,6 +3428,24 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
       const double pitchAllowance = vehicle_.maxLandingPitch - state.fpa;
       command.aoa = std::min(command.aoa, std::max(pitchAllowance, 0.0));
     }
+
+    // And the load factor, last of all and over every branch above it.
+    //
+    // aoaForVerticalAccel bounds what IT computes, and its own comment says the
+    // bound is applied last so it wins over everything else - but that is only
+    // true of the commands that pass through it. Three branches assign the
+    // attitude directly and none of them can be reached from inside it: the
+    // BACKSIDE floor at :3392, the recovery floor at :3303, and the zero at
+    // :3142.
+    //
+    // Measured 2026-08-29 on the grid worst case: the peak of 3.87 g against a
+    // limit of 3.0 was flown with the limiter reading BACKSIDE and the attitude
+    // at exactly bestGlideAoa, which that floor had assigned directly. No bound
+    // inside aoaForVerticalAccel could see it.
+    //
+    // A limit that some commands respect is not a limit. This is the one place
+    // every branch has already passed through, so it goes here.
+    command.aoa = boundToLoadFactor(state, command.aoa);
 
     // Below a few metres, stop flying and hold the attitude.
     //

@@ -241,6 +241,8 @@ class TaemTerminal : public ITerminal {
   // Lowest dynamic pressure the guidance may fly at, in the given bank. Built
   // from the vehicle's own lift peak, its reference area and its current mass,
   // so the only thing in it that is not derived is the margin.
+  // The largest attitude whose total aerodynamic load fits the design limit.
+  double boundToLoadFactor(const VehicleState &state, double aoa) const;
   double stallDynPressure(const VehicleState &state, double bank) const;
 
   // Bank the airspeed floor reserves authority for, so that sitting on the
