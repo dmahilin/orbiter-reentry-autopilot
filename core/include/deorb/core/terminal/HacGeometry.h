@@ -45,6 +45,16 @@ struct HacGeometry {
   double flareStart = 0.0;     // range the arc begins at [m]
   double flareEnd = 0.0;       // range it rejoins the shallow line at [m]
 
+  // The dynamic pressure the outer slope is flown at.
+  //
+  // Here rather than only inside TaemTerminal because it is what splits the
+  // reference energy between height and speed, and a boundary that states an
+  // energy without stating that split says nothing about how fast the vehicle
+  // will be going. Every terminal boundary reported the same 180 m/s until this
+  // moved out, because the split was being taken as a fixed velocity head - true
+  // on the final straight and plainly false at the corridor entry.
+  double referenceDynPressure = 0.0;  // [Pa]
+
   bool valid() const { return radius > 0.0 && finalDistance > 0.0; }
 };
 

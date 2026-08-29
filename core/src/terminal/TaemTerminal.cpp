@@ -1498,6 +1498,7 @@ HacGeometry TaemTerminal::hacGeometry() const {
   hac.approachSpeed = geometry_.approachSpeed;
   hac.steepAim = geometry_.steepAim;
   hac.touchdownAim = geometry_.touchdownAim;
+  hac.referenceDynPressure = geometry_.referenceDynPressure;
   hac.flareEntry = geometry_.flareEntry;
   hac.flareStart = geometry_.flareStart;
   hac.flareEnd = geometry_.flareEnd;

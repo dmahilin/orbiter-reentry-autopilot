@@ -19,25 +19,56 @@ double referenceEnergyAt(const terminal::HacGeometry &hac, double planetRadius, 
          hac.approachSpeed * hac.approachSpeed / (2.0 * g0);
 }
 
-BoundaryState place(Milestone m, const terminal::HacGeometry &hac, double planetRadius,
-                    double mu, double range) {
+double referenceDensity(const PlanetModel &planet, double height) {
+  return planet.density(height);
+}
+
+BoundaryState place(Milestone m, const terminal::HacGeometry &hac, const PlanetModel &planet,
+                    double range) {
+  const double planetRadius = planet.meanRadius;
+  const double mu = planet.mu;
   BoundaryState b;
   b.milestone = m;
   b.rangeToGo = range;
   b.height = terminal::glideSlopeAltitude(hac, range);
   b.energyHeight = referenceEnergyAt(hac, planetRadius, mu, range);
 
-  // The speed the reference energy leaves once the height is taken out of it.
+  // The height and the speed the reference energy actually splits into.
   //
-  // Every terminal boundary carried a speed of zero until 2026-08-29, which is
-  // not a small omission: a boundary states where the vehicle will be AND what
-  // it will have, and half of the energy at every one of these is speed. A
-  // handover that names a position and not an energy is the defect this whole
-  // rework exists to remove, and leaving the field at nought reproduced it
-  // inside the replacement.
+  // Not the glide slope height with a fixed velocity head taken off it. That
+  // assumption gave every terminal boundary the same 180 m/s - true on the
+  // final straight, and plainly false at the corridor entry, where the vehicle
+  // arrives far faster. A boundary that states an energy without stating how it
+  // divides says nothing about how fast the vehicle will be going, which is
+  // half of what a handover has to name.
+  //
+  // The split is one equation in one unknown: on the reference the vehicle
+  // flies at the reference dynamic pressure, so height and speed are not free.
+  //
+  //     h + q_ref / (rho(h) g) = E_ref(r)
+  //
+  // The left side rises monotonically in h - height directly, and the velocity
+  // head too, because thinner air needs more speed for the same pressure - so a
+  // bisection cannot miss and needs no derivative. Lifted out of TaemTerminal,
+  // where it has been since 2026-08-26, so the plan and the flown reference are
+  // the same arithmetic rather than two implementations of it.
   const double g0 = planetRadius > 0.0 ? mu / (planetRadius * planetRadius) : 9.81;
-  const double head = b.energyHeight - b.height;
-  b.speed = head > 0.0 ? std::sqrt(2.0 * g0 * head) : 0.0;
+  if (hac.referenceDynPressure > 0.0 && g0 > 0.0) {
+    double low = 0.0;
+    double high = b.energyHeight > 1.0 ? b.energyHeight : 1.0;
+    for (int i = 0; i < 60; ++i) {
+      const double mid = 0.5 * (low + high);
+      const double rho = referenceDensity(planet, mid);
+      const double total = rho > 0.0 ? mid + hac.referenceDynPressure / (rho * g0) : mid;
+      if (total > b.energyHeight) high = mid; else low = mid;
+    }
+    b.height = 0.5 * (low + high);
+    const double rho = referenceDensity(planet, b.height);
+    b.speed = rho > 0.0 ? std::sqrt(2.0 * hac.referenceDynPressure / rho) : hac.approachSpeed;
+  } else {
+    const double head = b.energyHeight - b.height;
+    b.speed = head > 0.0 ? std::sqrt(2.0 * g0 * head) : 0.0;
+  }
 
   b.stated = true;
   return b;
@@ -109,13 +140,13 @@ TerminalChain buildTerminalChain(const terminal::HacGeometry &hac, const PlanetM
   // the path rejoins the shallow line and flareStart is where it leaves the
   // steep one, so the transition is a stretch of the reference rather than a
   // mode the guidance has to notice.
-  chain.boundaries.push_back(place(Milestone::SlopeTransition, hac, radius, mu, hac.flareEnd));
-  chain.boundaries.push_back(place(Milestone::SlopeCapture, hac, radius, mu, hac.flareStart));
+  chain.boundaries.push_back(place(Milestone::SlopeTransition, hac, planet, hac.flareEnd));
+  chain.boundaries.push_back(place(Milestone::SlopeCapture, hac, planet, hac.flareStart));
 
   // Where the final straight begins, which is the tangency point of the
   // alignment turn. Everything before this is the turn; everything after is a
   // straight line to the threshold.
-  chain.boundaries.push_back(place(Milestone::CorridorEntry, hac, radius, mu, hac.finalDistance));
+  chain.boundaries.push_back(place(Milestone::CorridorEntry, hac, planet, hac.finalDistance));
 
   chain.closed = true;
   return chain;
