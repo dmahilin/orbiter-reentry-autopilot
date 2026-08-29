@@ -106,6 +106,12 @@ class IGuidance {
   // aerodynamics.
   virtual Footprint footprint(const VehicleState &state) const = 0;
 
+  // The reference profile this strategy flies, for a planner to copy and probe
+  // at states the vehicle is not in. Null for a strategy that has no drag
+  // profile - the plan then has no entry segment, which is a shorter plan and
+  // not a broken one.
+  virtual const DragProfile *dragProfile() const { return nullptr; }
+
   // Altitude at which this strategy expects to start working, so the burn knows
   // where to aim. Derived from the vehicle and the atmosphere rather than
   // stated: it is the height at which the vehicle first produces the drag the

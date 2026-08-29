@@ -452,7 +452,22 @@ int main(int argc, char **argv) {
                    // against - DeltaGlider.cpp:571 fails it outside
                    // WINGLOAD_MIN..MAX - and nothing in this project has
                    // ever computed it.
-                   "mass,lift,wing_load\n");
+                   "mass,lift,wing_load,"
+                   // PLANNED against FLOWN.
+                   //
+                   // The plan is computed once at engagement and read by
+                   // nothing. These four columns are the whole deliverable
+                   // of that: plan_to_go is the range the plan says is left
+                   // to the next boundary, and plan_dh, plan_dv and
+                   // plan_dcross are how far the vehicle is from what the
+                   // plan said it would be at this range.
+                   //
+                   // Large disagreements here are the point rather than a
+                   // failure. They are the evidence that the two later
+                   // steps - the handover as a state, and the lateral
+                   // schedule - have to move, and they are measurable
+                   // before either is attempted.
+                   "plan_to_go,plan_dh,plan_dv,plan_dcross\n");
     }
   }
 
@@ -564,6 +579,12 @@ int main(int argc, char **argv) {
       const deorb::terminal::Diagnostics &td = terminalView->diagnostics();
       const double dRef = gd.reference;
       const double rngErr = gd.rangeError;
+      // The boundary the plan says the vehicle is flying towards. Null before
+      // engagement and on a plan that did not close, which is why every use of
+      // it is guarded rather than defaulted: a plan that does not exist must
+      // not read as a plan that agrees.
+      const deorb::plan::BoundaryState *planTarget =
+          autopilot.flightPlan().nextBoundary(solution.rangeToGo);
       std::fprintf(csv,
                    "%.2f,%.6f,%.6f,%.1f,%.2f,%.3f,%.3f,%.4f,%.2f,%.2f,%.3f,%.2f,%.2f,"
                    "%.2f,%.1f,%.3f,%.4f,%.0f,%.0f,%.0f,%.0f,%.0f,%s,%s,%s,"
@@ -577,7 +598,8 @@ int main(int argc, char **argv) {
                    "%s,%.0f,%.3f,%.3f,%.2f,%.3f,%.1f,"
                    "%.2f,%.2f,%.1f,%.1f,%.3f,%.1f,%.1f,%.1f,"
                    "%.0f,%.0f,%.0f,%.0f,"
-                   "%.0f,%.0f,%.1f\n",
+                   "%.0f,%.0f,%.1f,"
+                   "%.0f,%.0f,%.1f,%.0f\n",
                    state.time, state.lat / kDeg, state.lon / kDeg,
                    heightAboveRunway, state.groundSpeed, state.mach, state.fpa / kDeg,
                    state.dragAccel, command.bank / kDeg, command.aoa / kDeg,
@@ -605,7 +627,11 @@ int main(int argc, char **argv) {
                    state.mass,
                    state.dynPressure * vehicle.referenceArea *
                        vehicle.aero.lift(state.mach, state.aoa),
-                   state.dynPressure * vehicle.aero.lift(state.mach, state.aoa));
+                   state.dynPressure * vehicle.aero.lift(state.mach, state.aoa),
+                   planTarget ? planTarget->rangeToGo : 0.0,
+                   planTarget ? heightAboveRunway - planTarget->height : 0.0,
+                   planTarget ? state.groundSpeed - planTarget->speed : 0.0,
+                   planTarget ? solution.crossrange - planTarget->crossTrack : 0.0);
     }
 
     previousAltitude = state.altitude;

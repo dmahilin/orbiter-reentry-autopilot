@@ -51,9 +51,10 @@ FlightPlan buildFlightPlan(const PlanRequest &request) {
   // asked for from inside the terminal area is a shorter plan, not a broken
   // one, and the boundaries it shares with a longer one must be identical.
   if (request.state.groundSpeed > vEnd) {
-    const EntryChain entry = buildEntryChain(request.reference, request.vehicle,
-                                             request.state.groundSpeed, radius, terminalRange,
-                                             request.crossrangeTarget);
+    const EntryChain entry = buildEntryChain(
+        request.reference, request.vehicle, request.state.mass, request.vehicle.entryAoa,
+        request.state.mach, request.state.groundSpeed, radius, terminalRange,
+        request.crossrangeTarget);
     if (!entry.closed) {
       out.refusal = entry.refusal;
       out.blockedAt = Milestone::EntryInterface;

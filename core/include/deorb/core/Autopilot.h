@@ -19,6 +19,7 @@
 #include "deorb/core/nav/Nav.h"
 #include "deorb/core/nav/Runway.h"
 #include "deorb/core/nav/Wind.h"
+#include "deorb/core/plan/Planner.h"
 #include "deorb/core/terminal/ApproachSelector.h"
 #include "deorb/core/terminal/ITerminal.h"
 
@@ -119,6 +120,16 @@ class Autopilot {
   // then or not at all.
   const std::vector<std::string> &approachReport() const { return approachReport_; }
 
+  // The whole flight as planned at engagement, from wherever the vehicle was to
+  // wheel stop.
+  //
+  // NOTHING READS THIS TO MAKE A DECISION. It is computed, published and
+  // recorded so that the planner can be checked against flights before it is
+  // ever allowed to steer - which is exactly what the approach-during-entry
+  // attempt of 2026-08-28 lacked, and why it cost four grid runs to discover
+  // that its premise was wrong.
+  const plan::FlightPlan &flightPlan() const { return flightPlan_; }
+
  private:
   PlanetModel planet_;
   Target target_;
@@ -175,6 +186,8 @@ class Autopilot {
   // runway or by engaging again. The choice is a commitment, not a preference
   // held under review.
   bool approachLocked_ = false;
+
+  plan::FlightPlan flightPlan_;
 
   // No wind model yet. Stated as an object rather than as a zero so that the
   // day a real one arrives it is one assignment and not a rewrite of the

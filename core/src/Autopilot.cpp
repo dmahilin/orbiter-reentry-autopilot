@@ -225,6 +225,41 @@ bool Autopilot::engage(const VehicleState &state) {
 
   nav_ = nav::solve(state, target_, planet_);
 
+  // The whole flight, planned once, read by nothing.
+  //
+  // This is the step that makes the planner falsifiable before it is allowed to
+  // steer. It runs at engagement, it is recorded beside what the vehicle then
+  // actually does, and every disagreement between the two is evidence. The
+  // approach-during-entry attempt earlier today had no such stage and cost four
+  // grid runs to establish that its premise was wrong.
+  //
+  // The approach here is PROVISIONAL. The commitment is still made at the
+  // handover by selectApproach; this asks the selector for its current opinion
+  // purely so the plan has a ground track to be measured along, and takes no
+  // lock. When step 9 moves the commitment, this call and that one become one.
+  flightPlan_ = plan::FlightPlan{};
+  if (haveRunway_ && guidance_->dragProfile() != nullptr) {
+    const terminal::HacGeometry hac = terminal_->hacGeometry();
+    if (hac.valid()) {
+      selector_.configure(profile_, planet_, hac);
+      std::vector<terminal::ApproachOption> options;
+      const terminal::ApproachOption provisional =
+          selector_.select(runway_, state, wind_, &options, preferredEnd_);
+      if (provisional.target.valid) {
+        plan::PlanRequest request;
+        request.state = state;
+        request.planet = planet_;
+        request.vehicle = profile_;
+        request.hac = hac;
+        request.reference = *guidance_->dragProfile();
+        request.runway = runway_;
+        request.runwayEnd = provisional.runwayEnd;
+        request.hacSide = provisional.hacSide;
+        flightPlan_ = plan::buildFlightPlan(request);
+      }
+    }
+  }
+
   // The burn, if there is a budget for one. Without it the vehicle is taken to
   // be already on its entry trajectory, which is the case the entry-only
   // scenario sets up and the case the harness exercises.

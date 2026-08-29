@@ -15,10 +15,16 @@ constexpr int kSteps = 200;
 
 }  // namespace
 
-EntryChain buildEntryChain(const guidance::DragProfile &reference, const VehicleProfile &vehicle,
-                           double speed, double radius, double terminalRange,
-                           double crossrangeTarget) {
+EntryChain buildEntryChain(guidance::DragProfile reference, const VehicleProfile &vehicle,
+                           double mass, double entryAoa, double mach, double speed, double radius,
+                           double terminalRange, double crossrangeTarget) {
   EntryChain chain;
+
+  // Set the condition explicitly. Inheriting it is the defect described in the
+  // header, and it is silent: the chain still produces a smooth, plausible
+  // trajectory, just one belonging to a different vehicle state.
+  reference.setFlightCondition(mass, entryAoa, mach > 0.0 ? mach : 20.0,
+                               speed > 1.0 ? speed : 1.0);
 
   const double vEnd = vehicle.guidance.taemVelocity;
   if (speed <= vEnd || radius <= 0.0) {

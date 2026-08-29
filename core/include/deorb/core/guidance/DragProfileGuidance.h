@@ -58,6 +58,7 @@ class DragProfileGuidance : public IGuidance {
 
   // Exposed for the MFD and the harness: the reference the vehicle is chasing.
   const DragProfile &referenceProfile() const { return reference_; }
+  const DragProfile *dragProfile() const override { return &reference_; }
 
   // The last range solution, including the scale that was asked for before
   // clamping. Profile scale is drag-profile vocabulary and has no place in

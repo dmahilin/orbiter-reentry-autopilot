@@ -55,9 +55,19 @@ struct EntryChain {
 // crossrangeTarget is the lateral offset the plan has to work off before the
 // terminal interface, signed. It sets when the bank reverses. Passing zero
 // gives the symmetric single-reversal schedule footprint already assumes.
-EntryChain buildEntryChain(const guidance::DragProfile &reference, const VehicleProfile &vehicle,
-                           double speed, double radius, double terminalRange,
-                           double crossrangeTarget);
+//
+// The profile is taken BY VALUE and its flight condition is set here, not
+// inherited.
+//
+// machAt and aoaAt follow whatever condition was last latched into the profile,
+// so a chain that inherits it evaluates the drag at the vehicle's present Mach
+// all the way down the sweep. Measured on the grid worst case before this was
+// fixed: the plan reported an entry range of 1894 km where the reference's own
+// footprint says 10682, a factor of 5.6. DragProfile::footprint already avoids
+// this by copying and re-setting, and this is the same move.
+EntryChain buildEntryChain(guidance::DragProfile reference, const VehicleProfile &vehicle,
+                           double mass, double entryAoa, double mach, double speed, double radius,
+                           double terminalRange, double crossrangeTarget);
 
 }  // namespace plan
 }  // namespace deorb

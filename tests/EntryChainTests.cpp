@@ -68,7 +68,7 @@ TEST(TheChainReproducesTheReferenceRange) {
   const VehicleProfile v = vehicle();
   const double radius = kRadius + 93000.0;
 
-  const EntryChain c = buildEntryChain(p, v, 7550.0, radius, 0.0, 0.0);
+  const EntryChain c = buildEntryChain(p, v, 13100.0, v.entryAoa, 20.0, 7550.0, radius, 0.0, 0.0);
   CHECK(c.closed);
   CHECK(c.samples.size() == 201);
 
@@ -89,8 +89,8 @@ TEST(TheTerminalConsumptionIsCarriedInEveryRange) {
   const VehicleProfile v = vehicle();
   const double radius = kRadius + 93000.0;
 
-  const EntryChain plain = buildEntryChain(p, v, 7550.0, radius, 0.0, 0.0);
-  const EntryChain withTerminal = buildEntryChain(p, v, 7550.0, radius, 16100.0, 0.0);
+  const EntryChain plain = buildEntryChain(p, v, 13100.0, v.entryAoa, 20.0, 7550.0, radius, 0.0, 0.0);
+  const EntryChain withTerminal = buildEntryChain(p, v, 13100.0, v.entryAoa, 20.0, 7550.0, radius, 16100.0, 0.0);
 
   CHECK(std::fabs((withTerminal.samples.front().rangeToGo -
                    plain.samples.front().rangeToGo) - 16100.0) < 1e-6);
@@ -110,7 +110,7 @@ TEST(TheChainReproducesTheReachableCrossrange) {
   const VehicleProfile v = vehicle();
   const double radius = kRadius + 93000.0;
 
-  const EntryChain c = buildEntryChain(p, v, 7550.0, radius, 0.0, 1.0);
+  const EntryChain c = buildEntryChain(p, v, 13100.0, v.entryAoa, 20.0, 7550.0, radius, 0.0, 1.0);
   CHECK(c.reversalSpeeds.size() == 1);
   CHECK(std::fabs(c.reversalSpeeds[0] - 0.5 * (7550.0 + 700.0)) < 1.0);
 
@@ -143,8 +143,8 @@ TEST(TheTwoSidesAreMirrorImages) {
   const VehicleProfile v = vehicle();
   const double radius = kRadius + 93000.0;
 
-  const EntryChain right = buildEntryChain(p, v, 7550.0, radius, 0.0, 1.0);
-  const EntryChain left = buildEntryChain(p, v, 7550.0, radius, 0.0, -1.0);
+  const EntryChain right = buildEntryChain(p, v, 13100.0, v.entryAoa, 20.0, 7550.0, radius, 0.0, 1.0);
+  const EntryChain left = buildEntryChain(p, v, 13100.0, v.entryAoa, 20.0, 7550.0, radius, 0.0, -1.0);
 
   CHECK(right.samples.back().crossTrack * left.samples.back().crossTrack < 0.0);
   CHECK(std::fabs(right.samples.back().crossTrack + left.samples.back().crossTrack) < 1.0);
@@ -153,7 +153,7 @@ TEST(TheTwoSidesAreMirrorImages) {
 TEST(AnInterfaceBelowTheTerminalVelocityRefusesAndNamesIt) {
   const guidance::DragProfile p = profile();
   const VehicleProfile v = vehicle();
-  const EntryChain c = buildEntryChain(p, v, 600.0, kRadius + 93000.0, 0.0, 0.0);
+  const EntryChain c = buildEntryChain(p, v, 13100.0, v.entryAoa, 20.0, 600.0, kRadius + 93000.0, 0.0, 0.0);
   CHECK(!c.closed);
   CHECK(c.refusal.stated);
   CHECK(c.refusal.violated());
@@ -166,7 +166,7 @@ TEST(AnInterfaceBelowTheTerminalVelocityRefusesAndNamesIt) {
 TEST(TheEntryBoundariesAreOrdered) {
   const guidance::DragProfile p = profile();
   const VehicleProfile v = vehicle();
-  const EntryChain c = buildEntryChain(p, v, 7550.0, kRadius + 93000.0, 16100.0, 0.0);
+  const EntryChain c = buildEntryChain(p, v, 13100.0, v.entryAoa, 20.0, 7550.0, kRadius + 93000.0, 16100.0, 0.0);
   CHECK(c.boundaries.size() >= 2);
 
   double previous = 1e30;
