@@ -3365,10 +3365,40 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     // bound on the present angle can only react; a bound that charges the
     // arrest anticipates, and anticipating is the whole of what "start pulling
     // earlier" means.
+    // What the vehicle can ACTUALLY pull here, which is not the design
+    // allowance.
+    //
+    // allowance_ is (n-1) g from the profile: a statement about what the
+    // structure and the crew are rated for. It is an upper bound on what may be
+    // asked, not a promise that it can be delivered. At low dynamic pressure the
+    // wing cannot produce it at all - the most it can give is q S CLmax over the
+    // mass, less the one g that holds the vehicle up - and the capture bound
+    // below is only honest if it uses the smaller of the two.
+    //
+    // The wider caution, which the project owner stated on 2026-08-29 and which
+    // applies to every steady-state formula in this file: only a few segments of
+    // this flight are in equilibrium and most of it is a transient. A constant
+    // substituted for a quantity that varies is a assumption, and here it was
+    // the difference between a bound that can be met and one that cannot.
+    //
+    // The instantaneous value is used rather than a predicted one, and that is
+    // the conservative direction: dynamic pressure RISES on a descent, so a
+    // bound computed now is tighter than the one the vehicle will actually be
+    // able to fly. Erring toward starting the pull-out early is the whole point
+    // of the bound.
+    double pullAvailable = allowance_;
+    if (state.mass > 0.0 && vehicle_.referenceArea > 0.0) {
+      const double clPeak = vehicle_.aero.maxLift(state.mach);
+      const double g = nav::gravity(planet_, state.radius);
+      const double liftLimited =
+          state.dynPressure * vehicle_.referenceArea * clPeak / state.mass - g;
+      pullAvailable = std::min(allowance_, std::max(liftLimited, 0.0));
+    }
+
     double captureLimit = steepestAllowed;
     const double heightToGive = heightAboveRunway - href;
-    if (!onFinal && heightToGive > 0.0 && allowance_ > 0.0) {
-      captureLimit = hdotRef - std::sqrt(2.0 * allowance_ * heightToGive);
+    if (!onFinal && heightToGive > 0.0 && pullAvailable > 0.0) {
+      captureLimit = hdotRef - std::sqrt(2.0 * pullAvailable * heightToGive);
 
       // The other side of it, which an upper bound alone does not give.
       //
@@ -3393,7 +3423,7 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
       const double timeLeft = speed > 1.0 ? rangeToTransition / speed : 0.0;
       if (timeLeft > 1.0) {
         const double neededExcess = heightToGive / timeLeft;
-        const double allowedExcess = std::sqrt(2.0 * allowance_ * heightToGive);
+        const double allowedExcess = std::sqrt(2.0 * pullAvailable * heightToGive);
         if (neededExcess > allowedExcess) {
           terminal_.limiter = "NO CAPTURE";
         } else {

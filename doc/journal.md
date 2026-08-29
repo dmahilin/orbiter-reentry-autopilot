@@ -216,3 +216,85 @@ Still open at the end of the day: the terminal boundaries carry no speed;
 touchdown and wheel stop are one metre apart; and the braking boundary carries
 2888 km of crossrange because nothing asks for a target and the schedule
 defaults to the full reach.
+
+## 2026-08-29, later - the approach, and three refutations of my own reasoning
+
+The plan tool, `deorb_plan`, was built so the plan could be read before it
+steers, and its first reading raised a factor-of-five alarm that turned out to
+be a misread column: `plan_to_go` is the range to the NEXT boundary, and at the
+first sample that is the end of the braking. The plan's entry interface sits at
+10709 km, which is the reference's own nominal of 10682 plus the 14.1 km the
+terminal chain consumes. Planner and reference had agreed all along.
+
+The energy split was lifted out of `TaemTerminal` so a boundary can state a
+speed rather than the same 180 m/s at every one. Corridor entry 4333 m and
+183.8 m/s, slope capture 1201 m and 156.6, shallow 503 m and 151.3.
+
+Then the approach itself, which took three attempts and three corrections.
+
+**The final straight.** The project owner proposed reaching the glide slope
+significantly earlier, perhaps twenty kilometres out. Lengthening the straight
+from 14098 m to 17098 m took the grid from 24.1 / 84.5 to 90.1 / 2334.4 and was
+reverted. The trace says why: the vehicle is 7588 m ABOVE the reference at
+25.97 km while descending at exactly the reference angle, then dives to -61.0
+degrees and overshoots 2729 m below. A longer straight gives that dive more room
+rather than removing its cause. The margin moved into the profile as
+`final_straight_margin` on the way, which is where it belonged anyway.
+
+**Matching an angle is not being on a trajectory.** I had called the vehicle "on
+the glide slope at 25 km" when it was on the right SLOPE and 7.5 km above the
+LINE. The project owner corrected it: being on a trajectory is zero deviation
+normal to it, and moving along it is that plus the velocity vector tangent.
+
+**The vertical bandwidth.** The lateral channel derives its bandwidth from a
+requirement - the offset gone by the flare - and holds the centreline to metres.
+The vertical channel derives its from `sqrt(allowance / sizingError)`, which is a
+statement about force: how hard to pull, and nothing about when to start.
+Porting the lateral derivation across flew the trajectory much better - interface
+miss 159.0 to 66.3 km, crossrange 174.7 to 24.1 - and broke the load factor,
+3.96 g against 3.0. Refused three times, on three different diagnoses.
+
+The first diagnosis was that the clamp guarded the wrong quantity, and that was
+true: `aoaForVerticalAccel` bounded the LIFT at n m g while the limit is stated
+on the total aerodynamic load, drag included. Fixed.
+
+The second was that three branches assign the attitude directly and bypass that
+function entirely - the BACKSIDE floor, the recovery floor, and the flare's zero.
+The bound now sits at the one point every branch has passed through.
+**That alone took the grid from 24.0 to 20.3**, the best mean of the project:
+enforcing a limit is usually a cost, and here it was a fifteen per cent gain,
+because the branches ignoring it were commanding attitudes the vehicle could not
+hold. At 43516 Pa the BACKSIDE floor asked for five degrees against a measured
+pitch authority near 16546 Pa at that attitude, and the vehicle flew 0.95.
+
+The third diagnosis was mine and it was wrong. I claimed the load limit and
+flight were incompatible at 43516 Pa. The project owner corrected it
+immediately: a load factor is CHOSEN, not suffered. At high dynamic pressure a
+small attitude gives a large load - three g at about 1.2 degrees, level flight at
+0.4 - so the vehicle flies there perfectly well and simply cannot pull hard.
+
+**What was actually missing.** Not bandwidth. A bound that starts the pull-out
+early: the excess sink over the reference has to be arrestable in the height
+remaining, `(hdot - hdot_ref)^2 <= 2 a dh`. Same correction as the S-turn exit,
+in the other axis - bound the manoeuvre by where it will end. And the project
+owner's second point, that an asymptote may converge and still arrive late, gives
+the other side: the descent also has a floor, the height remaining over the time
+remaining. The two are compatible exactly when `dh <= 2 a R^2 / V^2`, which at
+the Habana numbers is 74.6 km against 7588 m needed - the requirement was never
+against physics.
+
+**And a caution that applies to all of it.** The project owner: only a few
+segments of this flight are in equilibrium and most of it is a transient, so
+steady-state formulas must be used carefully. The capture bound had `a` as the
+design allowance, a constant, where it should be what the vehicle can actually
+pull at the current dynamic pressure - `q S CLmax / m - g`, whichever is smaller.
+Corrected. The instantaneous value is used deliberately: dynamic pressure rises
+on a descent, so a bound computed now is tighter than the one that will be
+available, and erring toward pulling early is the point.
+
+Both bounds are inert on the grid: on all 36 cases the steepest approach is
+-19.6 degrees and TOO STEEP never appears. Correct by construction, unproven
+until a case that needs them exists - which means Habana in Orbiter.
+
+Grid at the end of the day: 36 cases, 0 failures, mean **20.3**, worst 84.5,
+130 tests.
