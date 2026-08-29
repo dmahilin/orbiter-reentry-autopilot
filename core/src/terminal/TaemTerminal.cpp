@@ -114,7 +114,8 @@ constexpr double kSettlingTimeConstants = 6.0;
 // Added to the rollout geometry to make the final straight long enough to
 // settle on rather than merely long enough to roll out on. Asked for by the
 // project owner, 2026-08-27.
-constexpr double kFinalStraightMargin = 2000.0;  // [m]
+// Moved to the vehicle profile on 2026-08-29 as final_straight_margin: what a
+// vehicle needs belongs in its profile, not in the code.
 
 // The attitude error at which the flare asks for everything the pitch axis has.
 //
@@ -440,7 +441,7 @@ bool TaemTerminal::configure(const VehicleProfile &profile, const PlanetModel &p
   // 4403 m on the twenty degree slope, and every reference that is a function
   // of finalDistance - the settling bandwidth, the reference dynamic pressure,
   // the alignment range - follows it without being touched.
-  geometry_.finalDistance = 2.0 * geometry_.hacRadius + kFinalStraightMargin;
+  geometry_.finalDistance = 2.0 * geometry_.hacRadius + profile.finalStraightMargin;
 
   // Inner glide slope, from the energy the shallow segment actually has.
   //

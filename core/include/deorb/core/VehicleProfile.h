@@ -159,6 +159,14 @@ struct VehicleProfile {
   // nought. Making it required would fail every existing profile.
   double minWingLoad = 0.0;     // key: min_wing_load [N/m^2], negative
 
+  // How much straight the approach gets beyond the geometric minimum.
+  //
+  // The final straight is two turn radii - what rolling wings level out of the
+  // alignment turn costs - plus this. It was a constant in TaemTerminal until
+  // 2026-08-29, which is against this project's own rule that what a vehicle
+  // needs belongs in its profile rather than in the code.
+  double finalStraightMargin = 2000.0;  // key: final_straight_margin [m]
+
   // Design limit on total aerodynamic acceleration, in surface gravities.
   // This is not the structural limit above it: it is how hard the vehicle is
   // allowed to be flown, and it binds long before anything breaks. It matters
