@@ -298,3 +298,76 @@ until a case that needs them exists - which means Habana in Orbiter.
 
 Grid at the end of the day: 36 cases, 0 failures, mean **20.3**, worst 84.5,
 130 tests.
+
+## 2026-08-29, evening - the flight that landed, and the constant that decided it
+
+The first fully automatic flight from orbit to wheel stop at Habana. It was
+produced by removing one term, and the term was then put back.
+
+The discussion started from the project owner's reading of a failed approach:
+the cone was chosen wrong, the vehicle had too much energy for a straight-in
+approach, and the transition to the terminal phase happened in the wrong place
+geographically. All three were right, and the measurements are these.
+
+**The approach.** From the actual handover position the four candidates cost
+3342 m, 3245 m, 55790 m and 51818 m of detour around the cone. The selector took
+the cheapest - 3342 m, straight in - while carrying the largest energy surplus of
+the flight. Its cost function counts range positively, so shorter is better; when
+energy is in surplus, shorter is worse.
+
+**The handover.** It is computed by asking the entry's drag profile what altitude
+it will have at 700 m/s - 34703 m on that flight, and the vehicle arrived at
+31897, a good prediction - and then inverting the LANDING GLIDE SLOPE to turn
+that altitude into a range. On arrival the terminal phase grades the vehicle
+against `referenceSplitAltitude`, which at that range says 18661 m. One range
+maps to 34703 m on the curve that chose it and 18661 m on the curve that judges
+it. **The 29.5 km energy surplus was created by the definition of the boundary,
+not by the flight.**
+
+**The constant.** `consumedRangeFrom` subtracts pi times the mean spiral radius,
+21046 m, to convert the terminal ground track into the straight line the entry
+measures. The idea is right and the number is not. The chosen approach needed
+3342 m, so 17.7 km too much came off and the handover fired at 76.3 km where
+94.0 was available.
+
+And 76.3 km was not survivable. Landing from there needed an average
+lift-to-drag of 1.35; this glider's worst, at zero attitude with full brake, is
+1.33. **The approach was lost by two per cent before the terminal phase ever
+received it.** Best glide, for the record, is 6.86 at 3.0 degrees - and the same
+lift coefficient of 0.206 is reached twice, at 3 and at 51 degrees, because the
+wing's coefficient rises to 1.0 at twenty and falls again.
+
+**The experiment.** Removing the subtraction entirely was predicted, before
+flying, to move the handover to about 97.3 km and to raise the required
+lift-to-drag to 1.47 - worse-sounding and better, because 1.47 against a floor
+of 1.33 is ten per cent of margin where 1.35 was one and a half.
+
+Flown, it came out at 98.0 km and 1.71, and it landed:
+
+    handover                   76.3 km -> 98.0 km
+    height error there        +13236 m -> +10241 m
+    lift-to-drag needed           1.35 -> 1.71   (floor 1.33)
+    steepest dive              -61.1 deg -> -24.0 deg
+    overshoot below the path   -2776 m -> -408 m
+    peak load factor             4.38 g -> 2.80 g
+    touchdown                did not land -> +572 m, 1 m off centre, 1.04 m/s
+
+The aim point is 554 m, so the touchdown missed it by eighteen metres. And the
+S-turn ran for the first time on this site - 440 samples, bank to 48 degrees,
+crossrange out to 29.9 km and back - because at 98 km there was finally room for
+it. On the two earlier Habana flights it never fired at all.
+
+**And it was reverted**, because on the dispersion grid the same change costs
+everything: mean 20.3 to 114.6. Those cases arrive near the energy they need and
+twenty-one kilometres of extra range is as harmful to them as its absence was
+here. Zero is a constant too. The real detour is already computed by
+`plan::approachDetour` and reading it is step 9.
+
+Also today: the load factor bound was applied to every branch of the attitude
+command rather than only those passing through `aoaForVerticalAccel`, which took
+the grid from 24.0 to 20.3 - the best mean of the project, and a gain from
+enforcing a limit rather than a cost. The descent gained two bounds it did not
+have, an arrest condition and an arrival deadline, both inert on the grid and
+unproven until a case needs them. And a claim of mine that the load limit and
+flight were incompatible at 43 kPa was wrong and was corrected by the project
+owner: a load factor is chosen, not suffered.

@@ -1022,6 +1022,57 @@ double TaemTerminal::consumedRangeFrom(double interfaceAltitude) const {
 
   // The spiral is a detour: it adds path without bringing the vehicle closer.
   // The run in and the final straight do both, so only the spiral comes off.
+  // A constant, and it is WRONG in a way that has now been flown both ways.
+  //
+  // The subtraction converts the terminal phase's ground TRACK into the
+  // straight line the entry measures, and the idea is right. The number is not:
+  // the real detour depends entirely on which approach is flown. Measured from
+  // the handover position of the Habana flight of 2026-08-29, the four
+  // candidates are 3342 m, 3245 m, 55790 m and 51818 m - a spread of sixteen to
+  // one, and a constant standing in for that is not an approximation of it.
+  //
+  // On that flight the chosen approach needed 3342 m and 21046 m was taken off,
+  // so the handover fired 17.7 km CLOSER to the runway than the geometry
+  // allowed: 76.3 km where 94.0 was available. That was not survivable. Landing
+  // from 76.3 km needed an average lift-to-drag of 1.35 and this glider's worst
+  // is 1.33, so the approach was lost two per cent before the terminal phase
+  // ever received it.
+  //
+  // Removing the subtraction entirely was flown on 2026-08-29 and it landed the
+  // vehicle, for the first time from orbit to wheel stop at that site:
+  //
+  //                            constant        removed
+  //   handover                   76.3 km        98.0 km
+  //   height error at handover  +13236 m       +10241 m
+  //   lift-to-drag needed          1.35           1.71   (floor 1.33)
+  //   steepest dive               -61.1 deg      -24.0 deg
+  //   overshoot below the path   -2776 m         -408 m
+  //   peak load factor             4.38 g         2.80 g
+  //   touchdown                  did not land    +572 m, 1 m off centre
+  //
+  // And it cost the dispersion grid its whole margin: mean 20.3 to 114.6. Those
+  // cases arrive near the energy they need, and twenty-one kilometres of extra
+  // range is as harmful to them as its absence was to Habana. Zero is a
+  // constant too.
+  //
+  // So it stays as it was until the real detour is routed in, which is step 9.
+  // plan::approachDetour already computes it and nothing reads it yet.
+  //
+  // It used to take off pi times the mean radius - 21046 m on the Habana
+  // geometry - to convert the terminal phase's ground TRACK into the straight
+  // line the entry measures. The idea is right and the number is not: the real
+  // detour depends entirely on which approach is flown. Measured from the
+  // handover position of the flight of 2026-08-29, the four candidates come out
+  // at 3342 m, 3245 m, 55790 m and 51818 m. A constant standing in for a
+  // quantity that spans sixteenfold is not an approximation of it.
+  //
+  // On that flight the chosen approach needed 3342 m and 21046 m was taken off,
+  // so the handover fired 17.7 km CLOSER to the runway than the geometry
+  // allowed: at 76.3 km where 94.0 km was available. And 76.3 km was not
+  // survivable. Landing from there needed an average lift-to-drag of 1.35 and
+  // this glider's worst is 1.33 - two per cent short, so the approach was
+  // already lost when the terminal phase received it.
+  //
   const double meanRadius = geometry_.hacRadius + 0.5 * kPi * geometry_.hacRadiusGain;
   const double spiral = kPi * meanRadius;
   return std::max(groundTrack - spiral, geometry_.flareStart);

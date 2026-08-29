@@ -45,6 +45,11 @@ struct Options {
   double crossKm = 0.0;
   int end = 0;
   int side = -1;
+  // Place the vehicle explicitly rather than on the chosen end's own axis.
+  // Without this every approach is evaluated from a different position - its
+  // own straight-in - and the four come out identical, which compares nothing.
+  double latDeg = 1e9;
+  double lonDeg = 1e9;
 };
 
 bool parse(int argc, char **argv, Options &out) {
@@ -67,6 +72,8 @@ bool parse(int argc, char **argv, Options &out) {
     else if (key == "--cross") out.crossKm = v;
     else if (key == "--end") out.end = static_cast<int>(v);
     else if (key == "--side") out.side = v >= 0 ? 1 : -1;
+    else if (key == "--lat") out.latDeg = v;
+    else if (key == "--lon") out.lonDeg = v;
     else if (key == "--base") out.basePath = val;
     else if (key == "--baselat") out.baseLatDeg = v;
     else if (key == "--baselon") out.baseLonDeg = v;
@@ -147,8 +154,13 @@ int main(int argc, char **argv) {
   state.mach = opt.speed / planet.speedOfSoundSL;
   state.aoa = vehicle.entryAoa;
   state.heading = target.heading;
-  deorb::nav::destination(target.lat, target.lon, target.heading + kPi, opt.rangeKm * 1000.0,
-                          planet.meanRadius, state.lat, state.lon);
+  if (opt.latDeg < 1e8 && opt.lonDeg < 1e8) {
+    state.lat = opt.latDeg * kDeg;
+    state.lon = opt.lonDeg * kDeg;
+  } else {
+    deorb::nav::destination(target.lat, target.lon, target.heading + kPi, opt.rangeKm * 1000.0,
+                            planet.meanRadius, state.lat, state.lon);
+  }
 
   deorb::plan::PlanRequest request;
   request.state = state;
