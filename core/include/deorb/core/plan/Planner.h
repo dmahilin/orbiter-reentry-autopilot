@@ -47,6 +47,10 @@ struct PlanRequest {
   int runwayEnd = -1;
   int hacSide = 0;
 
+  // Mean deceleration on the runway, which places wheel stop. Measured at
+  // 9.40 m/s2 on the Habana landing of 2026-08-28.
+  double rolloutDecel = 9.40;
+
   // Lateral offset the plan should deliver at the terminal interface, signed.
   double crossrangeTarget = 0.0;
 };

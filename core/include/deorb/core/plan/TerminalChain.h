@@ -30,7 +30,13 @@ struct TerminalChain {
 // It takes no VehicleState. That is not an accident of this function: the
 // terminal area's own configure() takes none either, so it has always been a
 // planner that happened to be stored inside a controller.
-TerminalChain buildTerminalChain(const terminal::HacGeometry &hac, const PlanetModel &planet);
+//
+// decel is the mean deceleration on the runway, which sets where wheel stop is.
+// Measured on the Habana landing of 2026-08-28: 129 m/s to a stop in 890 m, a
+// mean of 9.40 m/s2. Zero puts wheel stop one metre past touchdown, which keeps
+// the chain ordered and describes nothing.
+TerminalChain buildTerminalChain(const terminal::HacGeometry &hac, const PlanetModel &planet,
+                                 double decel);
 
 // How much longer the ground track around the alignment cone is than the
 // straight line to the threshold, for one approach.

@@ -24,7 +24,7 @@ FlightPlan buildFlightPlan(const PlanRequest &request) {
 
   // Backwards: the terminal chain first, because everything before it is sized
   // by what it needs on arrival.
-  const TerminalChain terminal = buildTerminalChain(request.hac, request.planet);
+  const TerminalChain terminal = buildTerminalChain(request.hac, request.planet, request.rolloutDecel);
   if (!terminal.closed) {
     out.refusal = terminal.refusal;
     out.blockedAt = Milestone::WheelStop;
@@ -51,6 +51,10 @@ FlightPlan buildFlightPlan(const PlanRequest &request) {
   // asked for from inside the terminal area is a shorter plan, not a broken
   // one, and the boundaries it shares with a longer one must be identical.
   if (request.state.groundSpeed > vEnd) {
+    // The lateral offset the entry has to deliver. Zero asks for none, which is
+    // what a plan aiming straight down the extended centreline wants; the
+    // schedule cannot yet deliver an arbitrary magnitude, so what it produces is
+    // the full reach on the side asked for. Step 10 makes it schedulable.
     const EntryChain entry = buildEntryChain(
         request.reference, request.vehicle, request.state.mass, request.vehicle.entryAoa,
         request.state.mach, request.state.groundSpeed, radius, terminalRange,

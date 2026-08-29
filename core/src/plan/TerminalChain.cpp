@@ -26,6 +26,19 @@ BoundaryState place(Milestone m, const terminal::HacGeometry &hac, double planet
   b.rangeToGo = range;
   b.height = terminal::glideSlopeAltitude(hac, range);
   b.energyHeight = referenceEnergyAt(hac, planetRadius, mu, range);
+
+  // The speed the reference energy leaves once the height is taken out of it.
+  //
+  // Every terminal boundary carried a speed of zero until 2026-08-29, which is
+  // not a small omission: a boundary states where the vehicle will be AND what
+  // it will have, and half of the energy at every one of these is speed. A
+  // handover that names a position and not an energy is the defect this whole
+  // rework exists to remove, and leaving the field at nought reproduced it
+  // inside the replacement.
+  const double g0 = planetRadius > 0.0 ? mu / (planetRadius * planetRadius) : 9.81;
+  const double head = b.energyHeight - b.height;
+  b.speed = head > 0.0 ? std::sqrt(2.0 * g0 * head) : 0.0;
+
   b.stated = true;
   return b;
 }
@@ -46,7 +59,8 @@ double approachDetour(const nav::Runway &runway, int end, int hacSide,
   return path - straight;
 }
 
-TerminalChain buildTerminalChain(const terminal::HacGeometry &hac, const PlanetModel &planet) {
+TerminalChain buildTerminalChain(const terminal::HacGeometry &hac, const PlanetModel &planet,
+                                double decel) {
   TerminalChain chain;
   if (!hac.valid()) {
     chain.refusal.name = "alignment geometry";
@@ -67,9 +81,20 @@ TerminalChain buildTerminalChain(const terminal::HacGeometry &hac, const PlanetM
   // and wheel stop are therefore at negative range, and that is not a quirk to
   // be tidied away - mixing datums is the class of defect this whole rework
   // exists to remove, so the chain adopts the one that is already there.
+  // Wheel stop is a real distance past touchdown, not a metre.
+  //
+  // It was a metre until 2026-08-29, chosen only to keep the chain strictly
+  // decreasing, and a boundary placed to satisfy an ordering check rather than
+  // to describe the vehicle is not a boundary. The rollout distance follows
+  // from the touchdown speed and what the brakes and the drag deliver, both of
+  // which the profile states: v^2 / 2a. Measured against it on the Habana
+  // landing of 2026-08-28 - 129 m/s to a stop in 890 m, a mean of 9.40 m/s2.
+  const double touchdownSpeed = hac.approachSpeed;
+  const double rollout = decel > 0.0 ? touchdownSpeed * touchdownSpeed / (2.0 * decel) : 1.0;
+
   BoundaryState stop;
   stop.milestone = Milestone::WheelStop;
-  stop.rangeToGo = -(hac.touchdownAim + 1.0);
+  stop.rangeToGo = -(hac.touchdownAim + rollout);
   stop.stated = true;
   chain.boundaries.push_back(stop);
 

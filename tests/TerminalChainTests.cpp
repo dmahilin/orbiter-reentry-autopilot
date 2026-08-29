@@ -71,7 +71,7 @@ nav::Runway eastWestRunway() {
 // decreasing in range-to-go, because that is what everything downstream
 // assumes when it asks which segment it is in.
 TEST(TheTerminalChainIsOrderedAndDecreasing) {
-  const TerminalChain c = buildTerminalChain(habanaGeometry(), earth());
+  const TerminalChain c = buildTerminalChain(habanaGeometry(), earth(), 9.40);
   CHECK(c.closed);
   CHECK(c.boundaries.size() >= 5);
 
@@ -92,7 +92,7 @@ TEST(TheTerminalChainIsOrderedAndDecreasing) {
 
 TEST(AnInvalidGeometryRefusesAndSaysSo) {
   terminal::HacGeometry broken;  // all zero
-  const TerminalChain c = buildTerminalChain(broken, earth());
+  const TerminalChain c = buildTerminalChain(broken, earth(), 9.40);
   CHECK(!c.closed);
   CHECK(c.refusal.stated);
   CHECK(c.refusal.violated());
