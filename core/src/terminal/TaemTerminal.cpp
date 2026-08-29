@@ -758,10 +758,22 @@ bool TaemTerminal::configure(const VehicleProfile &profile, const PlanetModel &p
   // degrees, so five is commanded and 0.95 is flown - and 0.95 degrees at that
   // pressure is already 3.87 g.
   //
-  // So the earlier pull is affordable only after three things, and none of them
-  // is a gain: the BACKSIDE floor has to respect the load limit, the vehicle
-  // has to stop arriving at 43 kPa where it cannot hold an attitude, and the
-  // 7588 m has to go. Steps 16 and 17 in doc/rework-plan.md carry the numbers.
+  // Tried a third time after the load limit was made to apply to every branch,
+  // which fixed the BACKSIDE bypass and improved the grid on its own from 24.0
+  // to 20.3. The earlier pull still broke the limit - 23.0 mean, 143.1 worst,
+  // peak 3.63 g - and worse than that, it also made the mean worse than leaving
+  // it alone.
+  //
+  // The third attempt is what settled the question, because it showed the limit
+  // cannot be met there by any command. At 43516 Pa the total aerodynamic load
+  // passes three g at about ONE degree of angle of attack, which is why five
+  // commanded and 0.95 flown still produced 3.87. To stay inside the limit the
+  // vehicle would have to fly at nearly zero lift, which is not flying.
+  //
+  // Dynamic pressure and the load limit are simply incompatible at that point,
+  // whatever the guidance does. So the vehicle must not be at that point, and
+  // no amount of work on this loop can put that right. Steps 16 and 17 in
+  // doc/rework-plan.md carry the numbers; the fix is step 9.
   verticalFrequency_ = std::sqrt(allowance / sizingAltitudeError_);
   // The same derivation at the scale of the final straight.
   finalFrequency_ = std::sqrt(allowance / std::max(0.125 * geometry_.flareEntry, 1.0));
@@ -3324,7 +3336,74 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     // Expressed as a sink rate, because that is what the channel is tracking,
     // and converted back through the same second-order law so it composes with
     // everything else rather than fighting it.
-    const double steepest = -speed * std::tan(geometry_.outerGlideSlope);
+    const double steepestAllowed = -speed * std::tan(geometry_.outerGlideSlope);
+    //
+    // And a second bound beside it, which is the one that stops the overshoot.
+    //
+    // The slope bound is a fixed ANGLE and knows nothing about the height still
+    // to be given away. A vehicle high on the approach may legitimately descend
+    // steeply while it has height to spare, and must have stopped descending
+    // steeply by the time it has none - and the first bound cannot express the
+    // difference, so it either forbids the dive or permits it all the way onto
+    // the reference. It permits it: on the Habana approach of 2026-08-28 the
+    // vehicle dived to -61.0 degrees and crossed the reference still doing
+    // 226 m/s of sink, then overshot 2729 m below it.
+    //
+    // What is missing is the arrival condition. To reach the reference with the
+    // reference's own sink rate rather than crashing through it, the EXCESS
+    // sink over that reference has to be arrestable in the height remaining:
+    //
+    //     (hdot - hdot_ref)^2  <=  2 a dh
+    //
+    // with a the vertical acceleration the load factor allows. Hold to that and
+    // the pull-out always fits inside the limit, which is the point: the load
+    // factor stops being something the loop runs into and becomes the thing
+    // that sets how fast it may descend.
+    //
+    // Same correction as the S-turn exit of 2026-08-28, in the other axis:
+    // bound the manoeuvre by where it will END rather than by where it is. A
+    // bound on the present angle can only react; a bound that charges the
+    // arrest anticipates, and anticipating is the whole of what "start pulling
+    // earlier" means.
+    double captureLimit = steepestAllowed;
+    const double heightToGive = heightAboveRunway - href;
+    if (!onFinal && heightToGive > 0.0 && allowance_ > 0.0) {
+      captureLimit = hdotRef - std::sqrt(2.0 * allowance_ * heightToGive);
+
+      // The other side of it, which an upper bound alone does not give.
+      //
+      // Descending no faster than the arrest allows guarantees no overshoot and
+      // guarantees nothing about ARRIVING. An asymptote can converge and still
+      // reach the flare with height left over, which is a different way to miss
+      // the approach. So the descent also has a floor: to lose this much height
+      // by the transition to the shallow slope, the mean excess sink over the
+      // reference cannot be less than the height divided by the time left.
+      //
+      // The two bounds are compatible exactly when
+      //
+      //     dh  <=  2 a R^2 / V^2
+      //
+      // and when they are not, the state is one from which the approach cannot
+      // be flown inside the load limit. That is a fact about the arrival rather
+      // than about this loop, and it belongs in a refusal the planner makes
+      // before the flight - not in a clamp here that would quietly pick one
+      // bound over the other. For now it is announced, so a flight that reaches
+      // such a state says so.
+      const double rangeToTransition = std::max(referenceRange - geometry_.flareStart, 1.0);
+      const double timeLeft = speed > 1.0 ? rangeToTransition / speed : 0.0;
+      if (timeLeft > 1.0) {
+        const double neededExcess = heightToGive / timeLeft;
+        const double allowedExcess = std::sqrt(2.0 * allowance_ * heightToGive);
+        if (neededExcess > allowedExcess) {
+          terminal_.limiter = "NO CAPTURE";
+        } else {
+          // Descend at least fast enough to arrive, which is what stops the
+          // asymptote from running out of approach.
+          captureLimit = std::min(captureLimit, hdotRef - neededExcess);
+        }
+      }
+    }
+    const double steepest = std::max(steepestAllowed, captureLimit);
     if (!onFinal && hdot < steepest) {
       const double recover = verticalCommand(0.0, steepest - hdot, wnUse, sizeUse);
       command.aoa = std::max(command.aoa, aoaForVerticalAccel(state, recover, command.bank));
