@@ -1,0 +1,192 @@
+// One planner, called from anywhere.
+//
+// The property under test is agreement: a plan made high and fast and a plan
+// made low and slow must say the same thing about every boundary they share. If
+// they do not, the planner is a function of when it was asked rather than of
+// what it was asked about, and none of the steps above it are worth building.
+
+#include <cmath>
+#include <string>
+
+#include "TestFramework.h"
+#include "deorb/core/nav/Nav.h"
+#include "deorb/core/plan/Planner.h"
+
+using namespace deorb;
+using namespace deorb::plan;
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kDeg = kPi / 180.0;
+constexpr double kRadius = 6371000.0;
+
+PlanetModel earth() {
+  PlanetModel p;
+  p.meanRadius = kRadius;
+  p.mu = 3.986004418e14;
+  p.rotationRate = 7.292115e-5;
+  p.surfaceDensity = 1.225;
+  p.scaleHeight = 8500.0;
+  p.speedOfSoundSL = 340.0;
+  return p;
+}
+
+VehicleProfile vehicle() {
+  VehicleProfile v;
+  v.referenceArea = 90.0;
+  v.maxBankAngle = 90.0 * kDeg;
+  v.entryAoa = 40.0 * kDeg;
+  v.maxLoadFactor = 3.0;
+  v.maxDynPressure = 300000.0;
+  v.guidance.taemVelocity = 700.0;
+  v.guidance.minProfileScale = 0.5;
+  v.guidance.maxProfileScale = 1.8;
+  v.guidance.crossrangeMargin = 0.7;
+  std::string error;
+  v.aero.set({0.5, 25.0}, {0.0, 20.0 * kDeg, 40.0 * kDeg},
+             {0.05, 0.05, 1.0, 1.0, 0.45, 0.45},
+             {0.02, 0.02, 0.35, 0.35, 0.9, 0.9}, error);
+  return v;
+}
+
+terminal::HacGeometry geometry() {
+  terminal::HacGeometry h;
+  h.radius = 6049.2;
+  h.radiusGain = 0.0684 * 6049.2;
+  h.finalDistance = 16100.0;
+  h.outerGlideSlope = 20.0 * kDeg;
+  h.innerGlideSlope = 1.5 * kDeg;
+  h.approachSpeed = 150.0;
+  h.steepAim = 2000.0;
+  h.touchdownAim = 554.0;
+  h.flareEntry = 500.0;
+  h.flareStart = 3000.0;
+  h.flareEnd = 900.0;
+  return h;
+}
+
+nav::Runway eastWestRunway() {
+  nav::Runway rw;
+  rw.valid = true;
+  rw.elevation = 0.0;
+  rw.length = 4434.0;
+  rw.width = 50.0;
+  const double half = 0.5 * rw.length;
+  nav::destination(0.0, 0.0, 1.5 * kPi, half, kRadius, rw.end[0].lat, rw.end[0].lon);
+  nav::destination(0.0, 0.0, 0.5 * kPi, half, kRadius, rw.end[1].lat, rw.end[1].lon);
+  return rw;
+}
+
+// A request at a given speed and altitude, placed the given distance west of
+// the field so that the ground track is the same shape at every distance.
+PlanRequest request(double speed, double altitude, double distance) {
+  PlanRequest r;
+  r.planet = earth();
+  r.vehicle = vehicle();
+  r.hac = geometry();
+  r.runway = eastWestRunway();
+  r.runwayEnd = 0;
+  r.hacSide = -1;
+
+  r.state.mass = 13100.0;
+  r.state.groundSpeed = speed;
+  r.state.altitude = altitude;
+  r.state.radius = kRadius + altitude;
+  r.state.mach = speed / 300.0;
+  r.state.aoa = vehicle().entryAoa;
+  nav::destination(0.0, 0.0, 1.5 * kPi, distance, kRadius, r.state.lat, r.state.lon);
+
+  const VehicleProfile v = vehicle();
+  r.reference.configure(v.guidance, earth(), v);
+  r.reference.setFlightCondition(r.state.mass, v.entryAoa, 20.0, speed);
+  return r;
+}
+
+const BoundaryState *find(const FlightPlan &p, Milestone m) { return p.at(m); }
+
+}  // namespace
+
+TEST(APlanWithoutAnApproachIsRefusedAndSaysWhy) {
+  PlanRequest r = request(7550.0, 93000.0, 8200000.0);
+  r.runwayEnd = -1;
+  const FlightPlan p = buildFlightPlan(r);
+  CHECK(!p.closed);
+  CHECK(p.refusal.stated);
+  CHECK(std::string(p.refusal.name) == "approach not named");
+}
+
+TEST(APlanFromTheEntryInterfaceRunsToWheelStopAndIsOrdered) {
+  const FlightPlan p = buildFlightPlan(request(7550.0, 93000.0, 8200000.0));
+  CHECK(p.closed);
+  CHECK(p.wellFormed());
+  CHECK(p.boundaries.front().milestone == Milestone::EntryInterface);
+  CHECK(p.boundaries.back().milestone == Milestone::WheelStop);
+  CHECK(find(p, Milestone::CorridorEntry) != nullptr);
+  CHECK(find(p, Milestone::Touchdown) != nullptr);
+
+  double previous = 1e30;
+  for (const BoundaryState &b : p.boundaries) {
+    CHECK(b.rangeToGo < previous);
+    previous = b.rangeToGo;
+  }
+}
+
+// The gate. Asked from inside the terminal area the plan is shorter, and every
+// boundary it still contains must be identical to the long plan's, to the
+// metre. A planner whose answer depends on when it was asked is not a planner.
+TEST(TheSharedBoundariesAgreeWhereverThePlanWasAskedFor) {
+  const FlightPlan high = buildFlightPlan(request(7550.0, 93000.0, 8200000.0));
+  const FlightPlan low = buildFlightPlan(request(400.0, 12000.0, 40000.0));
+  CHECK(high.closed);
+  CHECK(low.closed);
+
+  // The low plan has no entry segment at all, because there is no entry left
+  // to fly - absent rather than zeroed.
+  CHECK(find(high, Milestone::EntryInterface) != nullptr);
+  CHECK(find(low, Milestone::EntryInterface) == nullptr);
+
+  const Milestone shared[] = {Milestone::SlopeCapture, Milestone::SlopeTransition,
+                              Milestone::Touchdown, Milestone::WheelStop};
+  for (Milestone m : shared) {
+    const BoundaryState *a = find(high, m);
+    const BoundaryState *b = find(low, m);
+    CHECK(a && b);
+    CHECK(std::fabs(a->rangeToGo - b->rangeToGo) < 1.0);
+    CHECK(std::fabs(a->height - b->height) < 1.0);
+    CHECK(std::fabs(a->energyHeight - b->energyHeight) < 1.0);
+  }
+}
+
+// Which approach is flown changes every range in the plan, which is why a plan
+// carries its approach and why one made without naming it is refused.
+TEST(TheApproachChangesTheWholeRuler) {
+  PlanRequest near = request(7550.0, 93000.0, 8200000.0);
+  PlanRequest far = near;
+  far.hacSide = 1;
+
+  const FlightPlan a = buildFlightPlan(near);
+  const FlightPlan b = buildFlightPlan(far);
+  CHECK(a.closed && b.closed);
+
+  const double rangeA = a.boundaries.front().rangeToGo;
+  const double rangeB = b.boundaries.front().rangeToGo;
+  CHECK(std::fabs(rangeA - rangeB) > 20000.0);
+
+  CHECK(a.hacSide == -1);
+  CHECK(b.hacSide == 1);
+}
+
+// The lateral schedule survives into the plan. It is the piece the flown
+// guidance has never had: today the reversals come from an azimuth deadband
+// that knows nothing about where the plan wants the vehicle to be.
+TEST(ThePlanCarriesItsReversalSchedule) {
+  const FlightPlan p = buildFlightPlan(request(7550.0, 93000.0, 8200000.0));
+  CHECK(p.reversalSpeeds.size() == 1);
+  CHECK(p.reversalSpeeds[0] > 700.0);
+  CHECK(p.reversalSpeeds[0] < 7550.0);
+
+  // And a plan with no entry left has no reversals to schedule.
+  const FlightPlan low = buildFlightPlan(request(400.0, 12000.0, 40000.0));
+  CHECK(low.reversalSpeeds.empty());
+}

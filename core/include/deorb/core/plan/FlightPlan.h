@@ -31,6 +31,13 @@ struct FlightPlan {
   // In flown order, so boundaries[i].rangeToGo decreases with i.
   std::vector<BoundaryState> boundaries;
 
+  // Where the plan intends to reverse the bank, by velocity. These are the
+  // lateral schedule. Today the flown guidance decides its reversals from an
+  // azimuth deadband that knows nothing about them, and the entry spends its
+  // whole range authority drifting sideways before the S-turn has done
+  // anything - which is the defect this field exists to make fixable.
+  std::vector<double> reversalSpeeds;
+
   // True when the chain closes: every segment can be flown from the arrival
   // state of the one before it, inside the corridor, with no concession spent.
   //

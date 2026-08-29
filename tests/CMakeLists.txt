@@ -16,6 +16,7 @@ add_executable(deorb_tests
   FlightPlanTests.cpp
   TerminalChainTests.cpp
   EntryChainTests.cpp
+  PlannerTests.cpp
 )
 
 target_include_directories(deorb_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
