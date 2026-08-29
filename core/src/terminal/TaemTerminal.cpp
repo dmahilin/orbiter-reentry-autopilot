@@ -738,13 +738,30 @@ bool TaemTerminal::configure(const VehicleProfile &profile, const PlanetModel &p
   // of the concession order, which is the level called never, so the better
   // trajectory does not buy it.
   //
-  // Two things that measurement established and neither reading nor argument
-  // had. The requirement cannot be afforded at three g on this geometry, so it
-  // is the requirement that has to move or the arrival that does. And the clamp
-  // does not protect the limit: allowance_ bounds the vertical PATH
-  // acceleration, (n-1) g, while the limit is stated on the total aerodynamic
-  // load, which includes drag. They are different quantities, and the loop can
-  // sit inside one while breaking the other.
+  // Tried twice, and the second attempt found where the load factor actually
+  // comes from.
+  //
+  // The first refusal was blamed on the clamp bounding the wrong quantity, and
+  // that was true and is fixed - aoaForVerticalAccel now bounds the total
+  // aerodynamic load rather than the lift alone. It cost nothing, 24.1 to 24.0,
+  // because at this bandwidth the loop never approaches the limit.
+  //
+  // With the clamp honest the bandwidth was raised again and STILL broke the
+  // limit: 26.6 mean, 189.3 worst, peak 3.87 g. The peak is not the vertical
+  // loop's at all. At that sample the limiter reads BACKSIDE, the commanded
+  // attitude is exactly bestGlideAoa, and that branch sets command.aoa directly
+  // without passing through aoaForVerticalAccel, so no bound in this function
+  // can reach it.
+  //
+  // And the vehicle cannot hold what it is told there anyway. Dynamic pressure
+  // is 43516 Pa against a measured pitch authority limit near 16546 Pa at five
+  // degrees, so five is commanded and 0.95 is flown - and 0.95 degrees at that
+  // pressure is already 3.87 g.
+  //
+  // So the earlier pull is affordable only after three things, and none of them
+  // is a gain: the BACKSIDE floor has to respect the load limit, the vehicle
+  // has to stop arriving at 43 kPa where it cannot hold an attitude, and the
+  // 7588 m has to go. Steps 16 and 17 in doc/rework-plan.md carry the numbers.
   verticalFrequency_ = std::sqrt(allowance / sizingAltitudeError_);
   // The same derivation at the scale of the final straight.
   finalFrequency_ = std::sqrt(allowance / std::max(0.125 * geometry_.flareEntry, 1.0));
@@ -1466,11 +1483,46 @@ double TaemTerminal::aoaForVerticalAccel(const VehicleState &state, double verti
   const double g0 = planet_.meanRadius > 0.0
                         ? planet_.mu / (planet_.meanRadius * planet_.meanRadius)
                         : 9.81;
-  if (vehicle_.maxLoadFactor > 0.0) {
-    lift = std::min(lift, vehicle_.maxLoadFactor * state.mass * g0);
+  const double dynamicPressure = std::max(state.dynPressure, 1.0);
+
+  // Bound the TOTAL aerodynamic load, not the lift alone.
+  //
+  // This clamped the lift at n m g, which is not the quantity the limit is
+  // stated on. The load factor a vehicle is rated to is the whole aerodynamic
+  // force over its weight, and drag is part of it - a large part at the
+  // attitudes a pull-out reaches. Measured 2026-08-29: with the lift clamped at
+  // three g the grid's worst case flew 3.96 g, and the two numbers are not in
+  // conflict because they are different quantities.
+  //
+  // That mattered for more than tidiness. It made the load factor useless as a
+  // gate: raising the vertical bandwidth so the loop takes the stick back
+  // earlier - which flies the trajectory far better, the interface range miss
+  // falling from 159.0 km to 66.3 - broke a limit the clamp was supposed to
+  // hold, so the improvement could not be kept. With the bound honest, the loop
+  // saturates against the real limit instead of stepping over it, and the
+  // earlier pull becomes affordable to try.
+  //
+  // Solved by walking the attitude down rather than by inverting the polar. The
+  // drag coefficient is a table and its inverse is not single valued; the
+  // required lift is monotone in the attitude below the stall, so backing off
+  // one step at a time from the attitude the lift alone asks for converges on
+  // the largest attitude that fits, and it does so in a handful of steps at the
+  // errors that reach here.
+  if (vehicle_.maxLoadFactor > 0.0 && state.mass > 0.0) {
+    const double limit = vehicle_.maxLoadFactor * state.mass * g0;
+    lift = std::min(lift, limit);
+
+    double aoa = vehicle_.aero.aoaForLift(mach, lift / (dynamicPressure * area));
+    for (int i = 0; i < 24; ++i) {
+      const double cl = vehicle_.aero.lift(mach, aoa);
+      const double cd = vehicle_.aero.drag(mach, aoa);
+      const double total = dynamicPressure * area * std::sqrt(cl * cl + cd * cd);
+      if (total <= limit) break;
+      aoa *= 0.9;
+    }
+    return aoa;
   }
 
-  const double dynamicPressure = std::max(state.dynPressure, 1.0);
   const double cl = lift / (dynamicPressure * area);
   return vehicle_.aero.aoaForLift(mach, cl);
 }
