@@ -1,0 +1,63 @@
+#pragma once
+
+#include <vector>
+
+#include "deorb/core/Types.h"
+#include "deorb/core/VehicleProfile.h"
+#include "deorb/core/guidance/DragProfile.h"
+#include "deorb/core/plan/Boundary.h"
+#include "deorb/core/plan/Constraints.h"
+
+namespace deorb {
+namespace plan {
+
+// One sample of the entry reference, as a function of velocity.
+//
+// The entry guidance already computes every one of these numbers and then adds
+// them up. rangeIntegral collapses two hundred steps into one scalar and
+// footprint's second loop integrates the heading and the lateral offset and
+// returns only the magnitude of the last one. Nothing here is new arithmetic;
+// what is new is keeping the sequence instead of the sum.
+struct EntrySample {
+  double speed = 0.0;       // [m/s]
+  double height = 0.0;      // above the runway, from the reference profile [m]
+  double rangeToGo = 0.0;   // still to fly at this speed [m]
+  double drag = 0.0;        // reference drag acceleration [m/s^2]
+  double heading = 0.0;     // relative to the initial heading [rad]
+  double crossTrack = 0.0;  // signed offset from the initial great circle [m]
+  double bankSign = 0.0;    // which way the plan banks here, +1 or -1
+};
+
+// The entry segment of the plan.
+struct EntryChain {
+  std::vector<EntrySample> samples;   // decreasing in speed, so increasing in time
+  std::vector<BoundaryState> boundaries;
+
+  // Where the plan reverses the bank. These are the lateral schedule, and the
+  // whole reason for keeping the sequence: today they are computed inside
+  // footprint, used to produce one crossrange number, and thrown away, while
+  // the flown guidance decides its reversals from an azimuth deadband that
+  // knows nothing about them.
+  std::vector<double> reversalSpeeds;
+
+  bool closed = false;
+  Margin refusal;
+};
+
+// Builds the entry reference from an interface state down to the terminal
+// interface, at a given profile scale.
+//
+// terminalRange is what the terminal chain says it consumes for the chosen
+// approach - the ground track around that cone, not a constant - so the entry's
+// own range target is the chosen approach's, which is the thing the flown code
+// cannot currently do.
+//
+// crossrangeTarget is the lateral offset the plan has to work off before the
+// terminal interface, signed. It sets when the bank reverses. Passing zero
+// gives the symmetric single-reversal schedule footprint already assumes.
+EntryChain buildEntryChain(const guidance::DragProfile &reference, const VehicleProfile &vehicle,
+                           double speed, double radius, double terminalRange,
+                           double crossrangeTarget);
+
+}  // namespace plan
+}  // namespace deorb
