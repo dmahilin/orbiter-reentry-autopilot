@@ -471,6 +471,12 @@ int main(int argc, char **argv) {
     }
   }
 
+  if (!opt.quiet) {
+    for (const std::string &line : autopilot.approachReport()) {
+      std::printf("  %s\n", line.c_str());
+    }
+  }
+
   Score score;
   double previousBank = 0.0;
   double previousAltitude = model.state().altitude;

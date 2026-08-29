@@ -256,6 +256,39 @@ bool Autopilot::engage(const VehicleState &state) {
         request.runwayEnd = provisional.runwayEnd;
         request.hacSide = provisional.hacSide;
         flightPlan_ = plan::buildFlightPlan(request);
+
+        // What the planner was actually handed, and what the same profile says
+        // about itself. Two lines, because the plan reports an entry range a
+        // third of the shortest the profile claims it can fly, and the two
+        // candidate explanations - wrong inputs, or a wrong integral - are told
+        // apart by exactly this.
+        {
+          guidance::DragProfile probe = *guidance_->dragProfile();
+          probe.setFlightCondition(state.mass, profile_.entryAoa,
+                                   state.mach > 0.0 ? state.mach : 20.0,
+                                   state.groundSpeed);
+          const guidance::Footprint fp = probe.footprint(state.groundSpeed, state.radius);
+          char line[256];
+          std::snprintf(line, sizeof(line),
+                        "plan inputs: mass %.0f kg, aoa %.1f deg, mach %.2f, speed %.0f m/s, "
+                        "radius %.0f m, scale %.3f",
+                        state.mass, profile_.entryAoa * 180.0 / 3.14159265358979323846,
+                        state.mach, state.groundSpeed, state.radius, probe.scale());
+          approachReport_.emplace_back(line);
+          std::snprintf(line, sizeof(line),
+                        "plan footprint: short %.0f km, nominal %.0f km, long %.0f km",
+                        fp.minRange / 1000.0, fp.nominalRange / 1000.0, fp.maxRange / 1000.0);
+          approachReport_.emplace_back(line);
+
+          for (const plan::BoundaryState &b : flightPlan_.boundaries) {
+            std::snprintf(line, sizeof(line),
+                          "  %-12s range %9.1f km  height %8.0f m  speed %6.0f m/s  "
+                          "cross %8.1f km",
+                          plan::milestoneName(b.milestone), b.rangeToGo / 1000.0, b.height,
+                          b.speed, b.crossTrack / 1000.0);
+            approachReport_.emplace_back(line);
+          }
+        }
       }
     }
   }
