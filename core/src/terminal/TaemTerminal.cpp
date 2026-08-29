@@ -1073,8 +1073,15 @@ double TaemTerminal::consumedRangeFrom(double interfaceAltitude) const {
   // this glider's worst is 1.33 - two per cent short, so the approach was
   // already lost when the terminal phase received it.
   //
+  // The real detour when somebody has computed it, the old constant otherwise.
+  //
+  // Everything above is why: the constant is wrong for every approach, and on
+  // the Habana flight of 2026-08-29 it was wrong by 17.7 km in the direction
+  // that made the approach unflyable. plan::approachDetour computes the true
+  // figure from the runway, the approach and the position, and the autopilot
+  // now passes it in every cycle of the entry.
   const double meanRadius = geometry_.hacRadius + 0.5 * kPi * geometry_.hacRadiusGain;
-  const double spiral = kPi * meanRadius;
+  const double spiral = approachDetour_ >= 0.0 ? approachDetour_ : kPi * meanRadius;
   return std::max(groundTrack - spiral, geometry_.flareStart);
 }
 

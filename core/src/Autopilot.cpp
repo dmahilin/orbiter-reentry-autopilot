@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include "deorb/core/plan/TerminalChain.h"
+
 namespace deorb {
 
 namespace {
@@ -666,6 +668,35 @@ Command Autopilot::update(const VehicleState &state, double dt) {
       // every cycle because the reference is rescaled every cycle, and a
       // terminal range worked out once at engagement describes a trajectory the
       // vehicle stopped flying seconds later.
+      // The ruler and the approach were made to move together here, and the
+      // grid refused it. Third attempt at this class of change, third refusal,
+      // and this one is not yet explained.
+      //
+      //   constant half circle, 21046 m        mean  20.3  worst   84.5
+      //   nothing subtracted                   mean 114.6  worst  128.4
+      //   the real detour of the chosen cone   mean 166.9  worst 2090.4
+      //
+      // The last is outside the range of the other two, which the arithmetic
+      // does not allow on its own: the real detour is about 3300 m for a
+      // straight-in approach at every distance from 80 km to 8200, so it should
+      // sit between subtracting nothing and subtracting 21 km. It does not.
+      //
+      // What it does do is deliver the vehicle to the interface far better -
+      // the range miss falls from 159.0 km to 43.4 and the crossrange from
+      // -174.7 to -22.5 - and then land it 18613 m along and 9926 m off the
+      // centreline. So the terminal phase cannot fly what it is now handed,
+      // which is a different fault from the one being fixed and has to be found
+      // before this is tried a fourth time.
+      //
+      // The suspicion, unverified: the grid cases carry 400 km of crossrange, so
+      // their approaches are not straight-in and their detours are not the
+      // 3300 m measured on axis. That is one command to check and it has not
+      // been run.
+      //
+      // On the Habana flight the mechanism is not in doubt: 21046 m taken off
+      // where 3342 m was due put the handover at 76.3 km where 94.0 was
+      // available, and 76.3 km needed a lift-to-drag of 1.35 against a floor of
+      // 1.33. See consumedRangeFrom.
       const double interfaceAltitude = guidance_->terminalInterfaceAltitude(state);
       if (interfaceAltitude > 0.0) {
         terminalInterfaceAltitude_ = interfaceAltitude;

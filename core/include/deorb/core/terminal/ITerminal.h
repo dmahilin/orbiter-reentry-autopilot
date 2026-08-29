@@ -160,6 +160,16 @@ class ITerminal {
   // made outside and handed in. Ignored by strategies that do not align.
   virtual void setApproachSide(int side) { (void)side; }
 
+  // How much longer the ground track around the chosen cone is than the
+  // straight line to the threshold.
+  //
+  // The terminal phase needs it to say how much range it consumes, and it
+  // cannot compute it: the detour depends on the runway, the approach and where
+  // the vehicle is, and this strategy is given none of them. Negative means not
+  // known, and the terminal falls back to the constant half circle it used
+  // before - which is wrong for every approach, by up to sixteen to one.
+  virtual void setApproachDetour(double detour) { (void)detour; }
+
   // The terminal phase's own references, queried at an arbitrary range and
   // therefore answerable BEFORE the terminal phase starts.
   //
