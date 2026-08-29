@@ -241,6 +241,62 @@ bounds a step is the verification: a grid run is about ten minutes, a single
 worst case about thirty seconds, a build about two minutes. The table above
 counts grid runs because that is a number, and days are not. **Improvements that can wait: 12, 13, 14. Out of v1: 15.** If time runs short the honest stopping point is **after step 10** — the flown behaviour is fixed and steps 11 to 14 are capability the release does not need to demonstrate a landing, though shipping without 11 means shipping the 2107 km burn-window error, so it should be the last thing dropped.
 
+## 5b. The vertical channel, added 2026-08-29
+
+Found while answering a question about the approach, and it is the defect that
+produces the 60-degree dive on every flight.
+
+**Step 16 - the vertical bandwidth comes from a requirement, not from an error
+size.** *After 5, independent of 9 and 10.*
+
+The lateral channel derives its bandwidth from a REQUIREMENT: the offset must be
+gone by the flare, so the time available is the settling distance over the
+approach speed and the frequency is `kSettlingTimeConstants / time`
+(`TaemTerminal.cpp:652-657`). No gain appears anywhere; there is a requirement
+and there is geometry. It works, and the flown approach tracks the centreline to
+a few metres.
+
+The vertical channel has the SAME second-order form - `wn^2 e + 2 zeta wn edot`
+at `:1364-1378` - and derives `wn` from `sizingAltitudeError_`, the error that
+consumes the load factor allowance. That is a statement about FORCE. It says how
+hard to pull and nothing about when to start.
+
+Change it to the lateral pattern, with the requirement the project owner stated:
+the height error must be gone by the transition to the shallow slope. Time
+available is the range from here to that transition over the speed; the
+frequency follows. The loop then tightens as the range closes and acquires lead
+by construction.
+
+*And the load factor is the gate on it.* A bandwidth derived from a settling
+requirement can ask for more than 3 g. When it does, the requirement is not
+achievable from that state and the PLANNER must say so before the flight rather
+than the controller discovering it at 15 km - which is the "no plan, no burn"
+rule applied to the vertical channel. `wn^2 * error <= allowance_` is the test,
+and it is a boundary condition on the plan, not a clamp in the loop.
+
+*Measurement.* On the Habana approach the flight path angle reaches **-61.0 deg
+at 15.04 km** and the vehicle overshoots to **2729 m BELOW** the reference at
+12.64 km before recovering. Both numbers should fall. The marker is the peak
+angle: it should approach the reference 20 degrees. One thirty-second run shows
+it long before any grid score.
+
+**Step 17 - the TOO STEEP bound charges the pull-out.** *After 16.*
+
+Throughout that dive the limiter reads TOO STEEP, so the altitude loop is not
+governing at all: a bound is, and it permits -2.46 m/s2 of descent held constant
+for tens of seconds with no reference to the height that will be needed to
+arrest the resulting sink. A saturated second-order law behaves like a relay and
+overshoots, which is exactly what the 2729 m is.
+
+The bound has to charge the arrest, in the same form as the S-turn exit fixed on
+2026-08-28: permit the descent from which the vehicle can still return to the
+reference, `hdot^2 / 2a` against the height remaining, rather than the descent
+that looks acceptable at this instant.
+
+*Still unknown:* where -2.46 m/s2 comes from. A value held constant for tens of
+seconds is almost certainly saturation against a bound nobody set deliberately,
+and it should be identified before either step is written.
+
 ## 7. What I am not confident about
 
 **Whether step 9 moves the grid at all, or moves it toward the revert.** The ruler change and the approach choice are one commit by necessity, and the last time the choice moved into the entry the grid went 23.3 → 582.8. My argument that this time is different is that the entry will be measuring the same ground track the approach is flown along, and against a boundary state rather than an inverted glide slope. That is a hypothesis. **The measurement that settles it:** step 9's grid run compared against 582.8 / 1028.3 / 243.1, with the Habana handover error checked first because it is thirty seconds of `EntrySim` and the grid is ten minutes.

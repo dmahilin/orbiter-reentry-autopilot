@@ -709,6 +709,42 @@ bool TaemTerminal::configure(const VehicleProfile &profile, const PlanetModel &p
   allowance_ = allowance;
   sizingAltitudeError_ =
       std::max(referenceAltitude(geometry_.finalDistance) - geometry_.flareEntry, 1.0);
+
+  // The bandwidth is sized on FORCE, and the alternative was tried and refused.
+  //
+  // sqrt(allowance / sizingAltitudeError_) is the frequency at which the sizing
+  // error consumes the whole load factor allowance. It says how hard to pull and
+  // nothing about when to start, and the flown consequence is a controller that
+  // pushes down until the error changes sign and only then pulls: on the Habana
+  // approach of 2026-08-28 it dived to -61.0 degrees at 15.04 km and overshot to
+  // 2729 m below the reference at 12.64 km.
+  //
+  // The lateral channel on the same approach holds the centreline to a few
+  // metres, and it is derived the other way - from the requirement that the
+  // offset be gone by the flare, so the frequency is the settling constants over
+  // the time the straight lasts. That derivation was ported here on 2026-08-29
+  // with the requirement the project owner stated: the height error gone by the
+  // transition to the shallow slope. On this geometry it gives 0.109 rad/s
+  // against 0.071.
+  //
+  // It flew better and it broke the load factor, so it is not here.
+  //
+  //   grid, force sized       mean 24.1  worst  84.5  peak 2.07 g
+  //   grid, requirement sized mean 27.6  worst 207.2  peak 3.96 g
+  //
+  // The trajectory improved a great deal - the interface range miss fell from
+  // 159.0 km to 66.3 and the crossrange from 174.7 km to 24.1 - and 192 of the
+  // 207.2 is the penalty for exceeding three g. A structural limit is level six
+  // of the concession order, which is the level called never, so the better
+  // trajectory does not buy it.
+  //
+  // Two things that measurement established and neither reading nor argument
+  // had. The requirement cannot be afforded at three g on this geometry, so it
+  // is the requirement that has to move or the arrival that does. And the clamp
+  // does not protect the limit: allowance_ bounds the vertical PATH
+  // acceleration, (n-1) g, while the limit is stated on the total aerodynamic
+  // load, which includes drag. They are different quantities, and the loop can
+  // sit inside one while breaking the other.
   verticalFrequency_ = std::sqrt(allowance / sizingAltitudeError_);
   // The same derivation at the scale of the final straight.
   finalFrequency_ = std::sqrt(allowance / std::max(0.125 * geometry_.flareEntry, 1.0));
