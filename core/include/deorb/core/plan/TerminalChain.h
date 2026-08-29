@@ -1,0 +1,50 @@
+#pragma once
+
+#include <vector>
+
+#include "deorb/core/Types.h"
+#include "deorb/core/nav/Runway.h"
+#include "deorb/core/plan/Boundary.h"
+#include "deorb/core/plan/Constraints.h"
+#include "deorb/core/terminal/HacGeometry.h"
+
+namespace deorb {
+namespace plan {
+
+// The terminal segment of the plan, in flown order.
+struct TerminalChain {
+  std::vector<BoundaryState> boundaries;
+  bool closed = false;
+  Margin refusal;
+};
+
+// Builds it backwards from wheel stop.
+//
+// Backwards because wheel stop is the only end of the flight whose state is
+// known without reference to anything else - stopped, on the runway - and every
+// other boundary is then whatever the segment after it requires on arrival.
+// Forwards, each segment would have to guess what the next one wanted, which is
+// precisely how the present code arrived at a handover the two phases disagree
+// about by 33.9 km.
+//
+// It takes no VehicleState. That is not an accident of this function: the
+// terminal area's own configure() takes none either, so it has always been a
+// planner that happened to be stored inside a controller.
+TerminalChain buildTerminalChain(const terminal::HacGeometry &hac, const PlanetModel &planet);
+
+// How much longer the ground track around the alignment cone is than the
+// straight line to the threshold, for one approach.
+//
+// This is the quantity TaemTerminal::consumedRangeFrom stands a constant in
+// for. It subtracts pi times the mean spiral radius - 21046 m on the Habana
+// geometry - for all four approaches alike, and the four real values at that
+// flight's handover were 52 m, 0 m, 50955 m and 49243 m. A single number
+// standing in for a quantity that spans 51 km at one instant is not an
+// approximation of it, it is a different quantity, and which value it takes is
+// exactly the approach choice.
+double approachDetour(const nav::Runway &runway, int end, int hacSide,
+                      const terminal::HacGeometry &hac, double lat, double lon,
+                      double planetRadius, double &turnAngle);
+
+}  // namespace plan
+}  // namespace deorb

@@ -22,6 +22,7 @@ add_library(deorb_core STATIC
   include/deorb/core/plan/Boundary.h
   include/deorb/core/plan/Constraints.h
   include/deorb/core/plan/FlightPlan.h
+  include/deorb/core/plan/TerminalChain.h
   include/deorb/core/terminal/ApproachSelector.h
   include/deorb/core/terminal/HacGeometry.h
   include/deorb/core/terminal/ITerminal.h
@@ -32,6 +33,7 @@ add_library(deorb_core STATIC
   src/Types.cpp
   src/plan/Constraints.cpp
   src/plan/FlightPlan.cpp
+  src/plan/TerminalChain.cpp
   src/VehicleProfile.cpp
   src/deorbit/DeorbitSolver.cpp
   src/guidance/DragProfile.cpp
