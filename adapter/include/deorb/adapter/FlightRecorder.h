@@ -53,13 +53,16 @@ class FlightRecorder {
   // One row. Does nothing when not recording, so the caller does not have to
   // ask first.
   void sample(const VESSEL *vessel, const Autopilot &autopilot, const VehicleState &state,
-              const Command &command, const EffectorState &effectors, double simt);
+              const Command &command, const EffectorState &effectors, double simt,
+              double simdt);
 
   const std::string &path() const { return path_; }
 
  private:
   std::FILE *file_ = nullptr;
   std::string path_;
+  double wallStart_ = 0.0;
+  bool stateWentBad_ = false;  // latched when the state stops being finite  // wall clock when the file was opened [s]
   double lastSample_ = -1.0;
 };
 

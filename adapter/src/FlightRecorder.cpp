@@ -10,6 +10,7 @@
 #include "Orbitersdk.h"
 #include "deorb/adapter/Install.h"
 #include "deorb/core/guidance/DragProfileGuidance.h"
+#include "deorb/core/plan/FlightPlan.h"
 #include "deorb/core/terminal/TaemTerminal.h"
 
 namespace deorb {
@@ -56,6 +57,21 @@ constexpr double kRadToDeg = 57.29577951308232;
 // time instead keeps the file readable and comparable with the harness, which
 // steps at half a second.
 constexpr double kSampleInterval = 0.1;  // [s]
+
+// Wall clock since the recording began.
+//
+// Recorded because the alternative is inference, and the inference was wrong.
+// Whether a batch run really receives the time acceleration it asks for is a
+// question about the ratio of simulated to real time, and nothing else answers
+// it: the step in the log could as easily be an intra-frame subsample as a
+// frame interval, and reading a rate out of it assumes which one it is. One
+// column removes the assumption.
+double wallClockSeconds() {
+  LARGE_INTEGER f, t;
+  if (!QueryPerformanceFrequency(&f) || !QueryPerformanceCounter(&t)) return 0.0;
+  return f.QuadPart > 0 ? static_cast<double>(t.QuadPart) / static_cast<double>(f.QuadPart)
+                        : 0.0;
+}
 
 }  // namespace
 
@@ -129,6 +145,7 @@ void FlightRecorder::start(const std::string &vesselName) {
   }
 
   file_ = std::fopen(path_.c_str(), "w");
+  wallStart_ = wallClockSeconds();
   if (!file_) {
     oapiWriteLogV("DeorbMFD: flight recorder could not open %s", path_.c_str());
     return;
@@ -198,7 +215,7 @@ void FlightRecorder::start(const std::string &vesselName) {
                // above, the energy split before that. The two differ by
                // tens of kilometres at long range, so a sample that does
                // not say which was in force cannot be read.
-               "mass,lift,wing_load,captured\n");
+               "mass,lift,wing_load,captured,simdt,wall,plan_to_go,plan_dh,plan_dv,plan_dcross,ang_rate\n");
   oapiWriteLogV("DeorbMFD: flight recorder writing %s", path_.c_str());
 }
 
@@ -211,13 +228,37 @@ void FlightRecorder::stop() {
 
 void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                             const VehicleState &state, const Command &command,
-                            const EffectorState &effectors, double simt) {
+                            const EffectorState &effectors, double simt,
+                            double simdt) {
   if (!file_ || !vessel) return;
   if (lastSample_ >= 0.0 && simt - lastSample_ < kSampleInterval) return;
   lastSample_ = simt;
 
+  // Stop the moment the state stops being a number.
+  //
+  // Orbiter returns a non-finite state after some ground contacts - measured
+  // 2026-08-29, a vehicle that struck terrain 1522 km from the runway at 66 m/s
+  // with h_agl at -56 m, and every field went -nan(ind) on the next frame while
+  // range_km jumped to 20015. The recorder went on writing those rows for
+  // another 461 samples.
+  //
+  // A NaN in a recording is worse than a missing recording, because every
+  // reader downstream either crashes on it or silently propagates it into a
+  // conclusion. Stopping here keeps the file readable up to the last sample
+  // that meant anything, which is also the last sample worth reading.
+  if (!std::isfinite(state.altitude) || !std::isfinite(state.groundSpeed) ||
+      !std::isfinite(state.lat) || !std::isfinite(state.lon)) {
+    if (!stateWentBad_) {
+      stateWentBad_ = true;
+      oapiWriteLogV("DeorbMFD: vehicle state is not finite at t=%.2f, recording stopped", simt);
+      std::fflush(file_);
+    }
+    return;
+  }
+
   VESSEL *v = const_cast<VESSEL *>(vessel);
   const nav::NavSolution &nav = autopilot.navSolution();
+  const plan::BoundaryState *planTarget = autopilot.flightPlan().nextBoundary(nav.rangeToGo);
 
   // Guidance and terminal diagnostics, taken through the concrete strategies
   // because the profile scale and the alignment geometry are vocabulary of the
@@ -294,7 +335,7 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                "%.0f,%.0f,%.0f,%.2f,"
                "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,"
                "%.3f,%d,%d,%d,%d,%.4f,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,"
-               "%.4f,%.0f,%.0f,%.1f,%d\n",
+               "%.4f,%.0f,%.0f,%.1f,%d,%.5f,%.3f,%.1f,%.1f,%.1f,%.1f,%.5f\n",
                simt, state.lat * kRadToDeg, state.lon * kRadToDeg, state.altitude,
                // The datum, and the height that is actually regulated.
                //
@@ -325,7 +366,30 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                state.dynPressure, load, dRef, rngErr, hacR, hacTrim, eErr, qMin, limiter,
                deorb::phaseName(autopilot.phase()), leg,
                eState, rngMargin, scale, reqScale, sTurn * kRadToDeg,
-               command.bank * kRadToDeg, state.bank * kRadToDeg,
+               // Negated, so that bank_cmd and bank_act are the same quantity
+               // and their difference is the tracking error a reader will take
+               // it for.
+               //
+               // They were not. command.bank is published by the guidance in its
+               // own convention and takes no part in flying the vehicle - the
+               // attitude is built from command.attitudeNose and
+               // command.attitudeUp a few lines into Effectors::holdAttitude -
+               // while state.bank is Orbiter's own GetBank(). Nothing forced the
+               // two to agree and they did not.
+               //
+               // Measured on the rendered entry of 2026-08-29, 11059 samples
+               // above 20 km with more than five degrees commanded: the
+               // correlation between the two columns is -0.9979, it is +0.9979
+               // against the negated column, and the signs disagree in 100 per
+               // cent of samples. The loop itself is closed and healthy -
+               // bank_err has mean and median +0.00 - so this was never a flight
+               // defect, only a recording that could not be read.
+               //
+               // One thing the negation does NOT explain and which stays open:
+               // the mean magnitudes are 47.4 commanded against 52.5 held, so
+               // the vehicle sits about ten per cent past its command. That is
+               // either lag or overshoot and it wants its own measurement.
+               -command.bank * kRadToDeg, state.bank * kRadToDeg,
                command.aoa * kRadToDeg, v->GetAOA() * kRadToDeg,
                effectors.yawError * kRadToDeg, effectors.pointingError * kRadToDeg,
                noseAgainstVelocity(v) * kRadToDeg,
@@ -357,7 +421,24 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                    : 0.0,
                autopilot.terminalStrategy()
                    ? (autopilot.terminalStrategy()->diagnostics().captured ? 1 : 0)
-                   : 0);
+                   : 0,
+               simdt, wallClockSeconds() - wallStart_,
+               // The boundary the plan says the vehicle is flying towards, and
+               // the gap to it in each of the three quantities a boundary
+               // states. Null before engagement and on a plan that did not
+               // close, so every use is guarded rather than defaulted: a plan
+               // that does not exist must not read as a plan that agrees.
+               //
+               // The same four definitions the harness recorder uses, so the
+               // two files stay comparable by column NAME. That mattered less
+               // while both existed and matters more now that the 3-DOF harness
+               // is withdrawn and these are the only recordings there will be.
+               planTarget ? planTarget->rangeToGo : 0.0,
+               planTarget ? state.altitude - autopilot.target().elevation - planTarget->height
+                          : 0.0,
+               planTarget ? state.groundSpeed - planTarget->speed : 0.0,
+               planTarget ? nav.crossrange - planTarget->crossTrack : 0.0,
+               effectors.angularRate * kRadToDeg);
 }
 
 }  // namespace adapter

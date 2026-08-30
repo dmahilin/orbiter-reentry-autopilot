@@ -79,6 +79,14 @@ struct EffectorState {
   double pitchAvail = 0.0;       // what the axis can produce [rad/s^2]
   double pitchIntegral = 0.0;    // the integrator's state
   double pitchRate = 0.0;        // measured body rate [rad/s]
+  // The magnitude of the whole angular velocity, not one axis of it.
+  //
+  // Added because pointingError turned out to be unusable as a "is the vehicle
+  // slewing" signal: it is the total attitude error including bank, so a glide
+  // held steadily at fifty degrees of bank reports fifty degrees of pointing
+  // error for ever. Measured on the terminal-area scenario of 2026-08-29, its
+  // median was 49.5 degrees in steady flight.
+  double angularRate = 0.0;      // [rad/s]
   double pitchAeroShare = 0.0;   // aerodynamic moment as a fraction of the total
 
   double aileron = 0.0;   // level actually written, -1..+1

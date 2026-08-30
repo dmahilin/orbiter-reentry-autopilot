@@ -699,6 +699,7 @@ void Effectors::holdAttitude(VESSEL *vessel, const VehicleProfile &profile,
   state_.pitchAvail = pitchAccel;
   state_.pitchIntegral = pitchIntegral_.value;
   state_.pitchRate = avel.x;
+  state_.angularRate = std::sqrt(avel.x * avel.x + avel.y * avel.y + avel.z * avel.z);
   state_.pitchAeroShare = (aeroPitch + profile.rcsPitchTorque) > 0.0
                               ? aeroPitch / (aeroPitch + profile.rcsPitchTorque)
                               : 0.0;
