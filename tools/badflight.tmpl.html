@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Planned against flown - an approach lost at handover</title>
+<style>
+  :root{
+    --bg:#0d1014; --panel:#141920; --edge:#1e2630; --ink:#e2e8f0; --dim:#8896a8;
+    --plan:#f0f4f8; --acq:#4d9de0; --sturn:#ff5c47; --hac:#f2c14e; --roll:#7ed957;
+    --ref:#68788c; --brake:#3f7d55;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{background:var(--bg);color:var(--ink);
+       font:14px/1.55 "Segoe UI",system-ui,-apple-system,sans-serif}
+  header{padding:26px 30px 8px;border-bottom:1px solid var(--edge)}
+  h1{margin:0;font-size:21px;font-weight:600;letter-spacing:.2px}
+  header p{margin:8px 0 0;color:var(--dim);max-width:88ch}
+  .num{font-variant-numeric:tabular-nums}
+  .strip{display:flex;gap:30px;flex-wrap:wrap;padding:14px 30px;border-bottom:1px solid var(--edge)}
+  .strip div{min-width:120px}
+  .strip b{display:block;font-size:19px;font-weight:600;font-variant-numeric:tabular-nums}
+  .strip span{font-size:11.5px;color:var(--dim);text-transform:uppercase;letter-spacing:.4px}
+  .wrap{display:grid;grid-template-columns:1fr 1fr;gap:18px;padding:20px 30px 34px}
+  .panel{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:15px 17px 12px;min-width:0}
+  .panel h2{margin:0;font-size:12px;font-weight:600;letter-spacing:.5px;text-transform:uppercase;color:var(--dim)}
+  .panel .sub{margin:5px 0 12px;font-size:12.5px;color:var(--dim)}
+  canvas{width:100%;display:block}
+  .wide{grid-column:1/-1}
+  .key{display:flex;gap:18px;flex-wrap:wrap;font-size:12px;color:var(--dim);margin-top:10px}
+  .key i{display:inline-block;width:20px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+  .key i.dash{background:repeating-linear-gradient(90deg,var(--plan) 0 5px,transparent 5px 9px)}
+  .scroll{overflow-x:auto}
+  table{border-collapse:collapse;font-size:12.5px;width:100%;min-width:560px}
+  th,td{text-align:right;padding:5px 9px;border-bottom:1px solid var(--edge);font-variant-numeric:tabular-nums}
+  th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){text-align:left}
+  th{color:var(--dim);font-weight:600}
+  .sturn{color:var(--sturn)} .acq{color:var(--acq)} .hac{color:var(--hac)} .roll{color:var(--roll)}
+  @media(max-width:900px){.wrap{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Planned against flown &mdash; an approach lost at handover</h1>
+  <p>The pale dashed line is the path the terminal phase was supposed to fly from the moment it
+     took over: straight to the alignment cone, around it, down the final straight. The coloured
+     line is what happened. The vehicle never reached the runway. It touched down 14.1 km short of
+     the threshold and 9.9 km off the centreline, after an S-turn was commanded eleven kilometres
+     out and turned it away from an approach it was already tracking.</p>
+  <p>Read the two reference curves in the vertical panel together, because their disagreement is
+     the fault. The dashed line is the landing glide slope extended back &mdash; the geometric plan.
+     The grey line is what the guidance actually graded itself against, which splits the same energy
+     between height and speed at the reference dynamic pressure. At handover they are 11.1 km apart,
+     so the vehicle was told it had 11.5 km of surplus while sitting 0.4 km above its own plan.</p>
+</header>
+<div class="strip" id="strip"></div>
+<div class="wrap">
+  <div class="panel wide">
+    <h2>Horizontal plane, close on the alignment cone</h2>
+    <p class="sub">The last forty kilometres. The ring is the alignment cone, the dashed line the
+       planned path onto it, the red circles the five moments an S-turn was commanded. The amber
+       circle is where the cone turn was commanded and the amber arc is what it committed to.</p>
+    <canvas id="zoom" height="660"></canvas>
+    <div class="key">
+      <span><i class="dash"></i>planned</span>
+      <span><i style="background:var(--acq)"></i>acquire</span>
+      <span><i style="background:var(--sturn)"></i>S-turn</span>
+      <span><i style="background:var(--hac)"></i>HAC turn</span>
+      <span><i style="background:var(--roll)"></i>final</span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Horizontal plane, the whole terminal phase</h2>
+    <p class="sub">Runway frame. Threshold at the origin, runway along the positive x axis.</p>
+    <canvas id="plan" height="540"></canvas>
+    <div class="key">
+      <span><i class="dash"></i>planned</span>
+      <span><i style="background:var(--acq)"></i>acquire</span>
+      <span><i style="background:var(--sturn)"></i>S-turn</span>
+      <span><i style="background:var(--hac)"></i>HAC turn</span>
+      <span><i style="background:var(--roll)"></i>final</span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Vertical plane</h2>
+    <p class="sub">Height against range to the runway. Two references, 11.1 km apart at handover.</p>
+    <canvas id="vert" height="540"></canvas>
+    <div class="key">
+      <span><i class="dash"></i>glide slope extended, the geometric plan</span>
+      <span><i style="background:var(--ref)"></i>energy split, what the guidance graded against</span>
+    </div>
+  </div>
+
+  <div class="panel wide">
+    <h2>The surplus the guidance believed it had, and the brake it had left</h2>
+    <p class="sub">Zero is the reference. The brake sat on its stop for most of the phase, so the
+       surplus had nothing cheap left to spend it on.</p>
+    <canvas id="ener" height="300"></canvas>
+  </div>
+
+  <div class="panel wide">
+    <h2>Descent from 100 km</h2>
+    <p class="sub">Altitude against distance still to fly along the trajectory.</p>
+    <canvas id="prof" height="290"></canvas>
+  </div>
+
+  <div class="panel wide">
+    <h2>Every leg change, in order</h2>
+    <p class="sub">Range is to the runway datum; along and lateral are in the runway frame.</p>
+    <div class="scroll"><div id="tbl"></div></div>
+  </div>
+</div>
+<script>
+const D = __DATA__;
+const LEGC = {"ACQUIRE":"#4d9de0","S-TURN":"#ff5c47","HAC TURN":"#f2c14e",
+              "ROLLOUT":"#7ed957","PREFINAL":"#7ed957"};
+
+function ctx(cv){
+  const r = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.height;
+  cv.width = w * r; cv.height = h * r; cv.style.height = h + "px";
+  const g = cv.getContext("2d"); g.scale(r, r);
+  return {g: g, w: w, h: h};
+}
+function frame(w, h){ return {l: 60, r: w - 16, t: 16, b: h - 34}; }
+function grid(g, b, xa, xb, ya, yb, xl, yl, xf, yf){
+  g.font = "11px system-ui"; g.lineWidth = 1;
+  for (let i = 0; i <= 5; i++){
+    const y = b.t + (b.b - b.t) * i / 5;
+    g.strokeStyle = "#1e2630"; g.beginPath(); g.moveTo(b.l, y); g.lineTo(b.r, y); g.stroke();
+    g.fillStyle = "#8896a8"; g.textAlign = "right"; g.textBaseline = "middle";
+    g.fillText((yf || (v => v.toFixed(0)))(ya + (yb - ya) * i / 5), b.l - 7, y);
+  }
+  for (let i = 0; i <= 5; i++){
+    const x = b.l + (b.r - b.l) * i / 5;
+    g.strokeStyle = "#1e2630"; g.beginPath(); g.moveTo(x, b.t); g.lineTo(x, b.b); g.stroke();
+    g.fillStyle = "#8896a8"; g.textAlign = "center"; g.textBaseline = "top";
+    g.fillText((xf || (v => v.toFixed(0)))(xa + (xb - xa) * i / 5), x, b.b + 6);
+  }
+  g.fillStyle = "#8896a8"; g.textAlign = "center";
+  g.fillText(xl, (b.l + b.r) / 2, b.b + 19);
+  g.save(); g.translate(14, (b.t + b.b) / 2); g.rotate(-Math.PI / 2);
+  g.textBaseline = "top"; g.fillText(yl, 0, 0); g.restore();
+}
+function legpath(g, X, Y, legs, P){
+  let prev = null;
+  for (let i = 0; i < X.length; i++){
+    const p = P(X[i], Y[i]);
+    if (prev){
+      g.strokeStyle = LEGC[legs[i]] || "#4d9de0"; g.lineWidth = 2.1;
+      g.beginPath(); g.moveTo(prev[0], prev[1]); g.lineTo(p[0], p[1]); g.stroke();
+    }
+    prev = p;
+  }
+}
+
+// ---- summary strip -------------------------------------------------------
+(function(){
+  const H = D.handover, T = D.touchdown;
+  const cells = [
+    ["handover", H.r.toFixed(1) + " km", "range to the runway"],
+    ["told it was high by", "+" + (H.h - H.href).toFixed(0) + " m", "against the energy split"],
+    ["above its own plan by", "+" + (H.h - D.plan[0].h).toFixed(0) + " m", "against the glide slope"],
+    ["touchdown", (Math.abs(T.x) / 1000).toFixed(1) + " km short", "of the threshold"],
+    ["touchdown lateral", (Math.abs(T.y) / 1000).toFixed(1) + " km", "off the centreline"],
+    ["S-turn commanded", D.marks.filter(m => m.leg === "S-TURN").length + "x", "times in the phase"]
+  ];
+  document.getElementById("strip").innerHTML = cells.map(c =>
+    "<div><span>" + c[0] + "</span><b>" + c[1] + "</b><span>" + c[2] + "</span></div>").join("");
+})();
+
+// ---- horizontal plane ----------------------------------------------------
+function drawPlan(id, zoomKm){
+  const cv = document.getElementById(id);
+  if (!cv) return;
+  const C = ctx(cv), g = C.g, b = frame(C.w, C.h);
+  const X = D.term.x, Y = D.term.y, PL = D.plan;
+
+  // Which samples the window is built from: everything, or only the last
+  // stretch when this canvas is the close view.
+  let idx = [];
+  for (let i = 0; i < X.length; i++){
+    if (!zoomKm || D.term.rng[i] <= zoomKm) idx.push(i);
+  }
+  let xs = idx.map(i => X[i]), ys = idx.map(i => Y[i]);
+  // The cone always fits, whichever view this is.
+  const ccx = -D.hac.final, ccy = D.hac.side * D.hac.r;
+  xs = xs.concat([ccx - D.hac.r, ccx + D.hac.r, 2500, D.touchdown.x]);
+  ys = ys.concat([ccy - D.hac.r, ccy + D.hac.r, 0, D.touchdown.y]);
+  if (!zoomKm){ xs = xs.concat(PL.map(p => p.x)); ys = ys.concat(PL.map(p => p.y)); }
+
+  let x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
+  let y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+  const pad = Math.max(x1 - x0, y1 - y0) * 0.06;
+  x0 -= pad; x1 += pad; y0 -= pad; y1 += pad;
+  // Isotropic, so the cone stays a circle and a turn radius can be read off.
+  const s = Math.min((b.r - b.l) / (x1 - x0), (b.b - b.t) / (y1 - y0));
+  const ox = (b.l + b.r) / 2 - ((x0 + x1) / 2) * s;
+  const oy = (b.t + b.b) / 2 + ((y0 + y1) / 2) * s;
+  const P = (x, y) => [ox + x * s, oy - y * s];
+  const halfW = (b.r - b.l) / (2 * s), halfH = (b.b - b.t) / (2 * s);
+  const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+  grid(g, b, (mx - halfW) / 1000, (mx + halfW) / 1000, (my + halfH) / 1000, (my - halfH) / 1000,
+       "along the runway, km", "lateral, km",
+       v => v.toFixed(zoomKm ? 1 : 0), v => v.toFixed(zoomKm ? 1 : 0));
+
+  g.save();
+  g.beginPath(); g.rect(b.l, b.t, b.r - b.l, b.b - b.t); g.clip();
+
+  const c0 = P(ccx, ccy);
+  g.strokeStyle = "#3c4a5a"; g.lineWidth = 1.2; g.setLineDash([4, 5]);
+  g.beginPath(); g.arc(c0[0], c0[1], D.hac.r * s, 0, 2 * Math.PI); g.stroke();
+  g.setLineDash([]);
+  g.fillStyle = "#3c4a5a"; g.beginPath(); g.arc(c0[0], c0[1], 2.5, 0, 7); g.fill();
+
+  const ca = P(-120000, 0), cb = P(3000, 0);
+  g.strokeStyle = "#445364"; g.lineWidth = 1.2;
+  g.beginPath(); g.moveTo(ca[0], ca[1]); g.lineTo(cb[0], cb[1]); g.stroke();
+
+  g.strokeStyle = "#f0f4f8"; g.lineWidth = 1.9; g.setLineDash([7, 5]); g.beginPath();
+  PL.forEach((p, i) => { const q = P(p.x, p.y); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); });
+  g.stroke(); g.setLineDash([]);
+
+  legpath(g, X, Y, D.legs, P);
+
+  D.marks.filter(m => m.leg === "S-TURN").forEach(m => {
+    const q = P(m.x, m.y);
+    g.strokeStyle = "#ff5c47"; g.lineWidth = 1.6;
+    g.beginPath(); g.arc(q[0], q[1], 7, 0, 7); g.stroke();
+    if (zoomKm){
+      g.fillStyle = "#ff8f7f"; g.font = "11px system-ui";
+      g.textAlign = "left"; g.textBaseline = "bottom";
+      g.fillText(m.r.toFixed(1) + " km, +" + m.e.toFixed(0) + " m", q[0] + 10, q[1] - 4);
+    }
+  });
+  // The moment the cone turn was commanded, and the arc it committed to.
+  D.marks.filter(m => m.leg === "HAC TURN").forEach(m => {
+    const q = P(m.x, m.y);
+    const ccx2 = -D.hac.final, ccy2 = D.hac.side * D.hac.r;
+    const th = Math.atan2(m.y - ccy2, m.x - ccx2);
+    const rr = Math.atan2(-ccy2, 0.0);
+    let sweep = (D.hac.side > 0 ? rr - th : th - rr);
+    sweep = ((sweep % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    const c2 = P(ccx2, ccy2);
+    g.strokeStyle = "#f2c14e"; g.lineWidth = 3; g.globalAlpha = 0.5;
+    g.beginPath();
+    if (D.hac.side > 0) g.arc(c2[0], c2[1], D.hac.r * s, -th, -(th + sweep), true);
+    else                g.arc(c2[0], c2[1], D.hac.r * s, -th, -(th - sweep), false);
+    g.stroke(); g.globalAlpha = 1;
+    g.fillStyle = "#f2c14e"; g.beginPath(); g.arc(q[0], q[1], 7, 0, 7); g.fill();
+    if (zoomKm){
+      g.fillStyle = "#f7d98a"; g.font = "12px system-ui";
+      g.textAlign = "left"; g.textBaseline = "top";
+      g.fillText("cone turn commanded here", q[0] + 12, q[1] + 4);
+      g.fillText((sweep * 180 / Math.PI).toFixed(0) + " deg still to fly, "
+                 + m.h.toFixed(0) + " m of height left", q[0] + 12, q[1] + 19);
+    }
+  });
+  g.restore();
+
+  g.font = "11.5px system-ui"; g.textBaseline = "middle";
+  const th = P(0, 0);
+  g.fillStyle = "#e2e8f0"; g.beginPath(); g.arc(th[0], th[1], 4.5, 0, 7); g.fill();
+  g.textAlign = "left"; g.fillText("threshold", th[0] + 10, th[1] - 10);
+
+  const ro = P(-D.hac.final, 0);
+  g.fillStyle = "#8896a8"; g.beginPath(); g.arc(ro[0], ro[1], 3.5, 0, 7); g.fill();
+  g.fillText("rollout onto the centreline", ro[0] + 9, ro[1] - 11);
+
+  if (!zoomKm){
+    const ho = P(D.handover.x, D.handover.y);
+    g.fillStyle = "#f0f4f8"; g.beginPath(); g.arc(ho[0], ho[1], 4.5, 0, 7); g.fill();
+    g.fillText("handover", ho[0] + 10, ho[1] - 10);
+  }
+  const td = P(D.touchdown.x, D.touchdown.y);
+  g.fillStyle = "#ff5c47"; g.beginPath(); g.arc(td[0], td[1], 5.5, 0, 7); g.fill();
+  g.fillStyle = "#ff8f7f"; g.textAlign = "right";
+  g.fillText("touchdown, 14.1 km short and 9.9 km off", td[0] - 11, td[1]);
+}
+drawPlan("zoom", 45.0);
+drawPlan("plan", null);
+
+// ---- vertical plane ------------------------------------------------------
+(function(){
+  const cv = document.getElementById("vert"), C = ctx(cv), g = C.g, b = frame(C.w, C.h);
+  const R = D.term.rng, H = D.term.h, F = D.term.href, PL = D.plan;
+  const x1 = Math.max.apply(null, R), y1 = Math.max.apply(null, H) * 1.06;
+  const P = (r, y) => [b.r - (r / x1) * (b.r - b.l), b.b - (y / y1) * (b.b - b.t)];
+  grid(g, b, x1, 0, y1, 0, "range to the runway, km", "height, m",
+       v => v.toFixed(0), v => v.toFixed(0));
+
+  g.strokeStyle = "#68788c"; g.lineWidth = 1.5; g.beginPath();
+  R.forEach((r, i) => { const q = P(r, F[i]); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); });
+  g.stroke();
+
+  g.strokeStyle = "#f0f4f8"; g.lineWidth = 1.8; g.setLineDash([6, 5]); g.beginPath();
+  PL.forEach((p, i) => {
+    const q = P(p.r / 1000, p.h); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]);
+  });
+  g.stroke(); g.setLineDash([]);
+
+  legpath(g, R, H, D.legs, P);
+
+  D.marks.filter(m => m.leg === "S-TURN").forEach(m => {
+    const q = P(m.r, m.h);
+    g.strokeStyle = "#ff5c47"; g.lineWidth = 1.4;
+    g.beginPath(); g.arc(q[0], q[1], 6, 0, 7); g.stroke();
+  });
+})();
+
+// ---- energy --------------------------------------------------------------
+(function(){
+  const cv = document.getElementById("ener"), C = ctx(cv), g = C.g, b = frame(C.w, C.h);
+  const R = D.term.rng, E = D.term.e, S = D.term.sb;
+  const x1 = Math.max.apply(null, R);
+  const y1 = Math.max.apply(null, E) * 1.1, y0 = Math.min.apply(null, E) * 1.15;
+  const P = (r, y) => [b.r - (r / x1) * (b.r - b.l), b.b - ((y - y0) / (y1 - y0)) * (b.b - b.t)];
+  grid(g, b, x1, 0, y1, y0, "range to the runway, km", "surplus over the reference, m",
+       v => v.toFixed(0), v => v.toFixed(0));
+
+  const zy = P(0, 0)[1];
+  g.strokeStyle = "#455263"; g.lineWidth = 1.2; g.setLineDash([4, 4]);
+  g.beginPath(); g.moveTo(b.l, zy); g.lineTo(b.r, zy); g.stroke(); g.setLineDash([]);
+
+  g.strokeStyle = "#3f7d55"; g.lineWidth = 1.4; g.beginPath();
+  R.forEach((r, i) => {
+    const q = [b.r - (r / x1) * (b.r - b.l), b.b - S[i] * (b.b - b.t) * 0.94];
+    i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]);
+  });
+  g.stroke();
+  g.fillStyle = "#4f9a6a"; g.font = "11px system-ui"; g.textAlign = "left"; g.textBaseline = "top";
+  g.fillText("speedbrake, stowed at the bottom, fully out at the top", b.l + 10, b.t + 4);
+
+  legpath(g, R, E, D.legs, P);
+})();
+
+// ---- descent profile -----------------------------------------------------
+(function(){
+  const cv = document.getElementById("prof"), C = ctx(cv), g = C.g, b = frame(C.w, C.h);
+  const T = D.desc.togo, A = D.desc.alt;
+  const x1 = Math.max.apply(null, T), y1 = Math.max.apply(null, A) * 1.05;
+  const P = (x, y) => [b.r - (x / x1) * (b.r - b.l), b.b - (y / y1) * (b.b - b.t)];
+  grid(g, b, x1, 0, y1 / 1000, 0, "distance still to fly along the trajectory, km", "altitude, km",
+       v => v.toFixed(0), v => v.toFixed(0));
+  g.strokeStyle = "#4d9de0"; g.lineWidth = 2; g.beginPath();
+  T.forEach((x, i) => { const q = P(x, A[i]); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); });
+  g.stroke();
+})();
+
+// ---- table ---------------------------------------------------------------
+(function(){
+  const cls = {"ACQUIRE":"acq","S-TURN":"sturn","HAC TURN":"hac","ROLLOUT":"roll","PREFINAL":"roll"};
+  let s = "<table><tr><th>t, s</th><th>leg</th><th>range, km</th><th>height, m</th>"
+        + "<th>reference, m</th><th>along, m</th><th>lateral, m</th>"
+        + "<th>surplus, m</th><th>brake</th></tr>";
+  D.marks.forEach(m => {
+    s += "<tr><td>" + m.t.toFixed(0) + "</td>"
+       + "<td class=\"" + (cls[m.leg] || "") + "\">" + m.leg + "</td>"
+       + "<td>" + m.r.toFixed(2) + "</td><td>" + m.h.toFixed(0) + "</td>"
+       + "<td>" + m.href.toFixed(0) + "</td><td>" + m.x.toFixed(0) + "</td>"
+       + "<td>" + m.y.toFixed(0) + "</td><td>" + m.e.toFixed(0) + "</td>"
+       + "<td>" + m.sb.toFixed(2) + "</td></tr>";
+  });
+  document.getElementById("tbl").innerHTML = s + "</table>";
+})();
+</script>
+</body>
+</html>

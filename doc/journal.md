@@ -371,3 +371,194 @@ have, an arrest condition and an arrival deadline, both inert on the grid and
 unproven until a case needs them. And a claim of mine that the load limit and
 flight were incompatible at 43 kPa was wrong and was corrected by the project
 owner: a load factor is chosen, not suffered.
+
+## 2026-08-29 - what actually decides the S-turn
+
+The bad grid case from step 9 was traced. At 11.08 km from the runway, tracking
+167 m from the centreline, the leg re-entered S-TURN, the vehicle turned away,
+and it landed 14 km short and 10 km off. Four things were measured and only two
+of them turned out to be faults.
+
+**The surplus that fires the manoeuvre is priced against a constant.** The
+reference is `referenceAltitude(predicted) + approachSpeed^2/2g` - the glide path
+height, plus a fixed kinetic head at the speed the vehicle will have at the
+threshold. It therefore says nothing about what speed is right at 11 km or at 76.
+Being high and being fast are added together and the second is compared against a
+number that describes only the runway threshold. The same file already contains
+the honest version, `referenceSplitAltitude`, which splits the same total energy
+into height and speed at the reference dynamic pressure and so gives a consistent
+pair at every range. The tracking loop uses it. The gate that authorises the most
+expensive manoeuvre in the phase does not.
+
+**Only one of the two cheap instruments is ever asked.** At both S-turn firings
+the speedbrake stood at 1.00 and the spiral radius trim at exactly 0, radius on
+its nominal 6049 m. The brake was full out for 85.4 per cent of the terminal
+phase. So the band was not lying about the brake - it genuinely had nothing left
+- but the trim, which is TM-104744's own energy lever on the cone, was never
+touched.
+
+**The manoeuvre has no proportionality.** The second S-turn closed +1039 m of
+surplus and carried on to -1868 m of deficit in fifty seconds, and it did it by
+lengthening the predicted path from 5904 m to 8798 m rather than by losing
+energy. The exit condition asks whether the surplus is gone; it does not ask
+whether the cheap instruments could now finish the job.
+
+Two things checked and found NOT to be faults, recorded so they are not
+re-investigated:
+
+The predictor picks the correct tangent. Verified numerically over both cone
+sides and three vehicle positions: the tangency point the code selects gives a
+heading error of 0.00 degrees against the direction of travel around the circle,
+and the other one gives 180 degrees. The direction of travel is already carried
+in the sign of `sweep` through `hacSide_`.
+
+The cone is not missing from the predicted range. During ACQUIRE the prediction
+equals the straight line to the threshold in 95.2 per cent of cycles, but the
+vehicle was within 8.3 degrees of the extended centreline in the median case, and
+for a vehicle on the axis the tangent to the circle IS the axis. On HAC TURN the
+cone appears with a mean excess of 20835 m, which is what it is worth.
+
+One real gap remains in that code with no instance in this recording. When
+`arcSweep` goes negative the predictor returns the straight line and reports no
+turn. Across 1190 such cycles here the overshoot never exceeded 21.9 degrees, so
+the answer was right. A vehicle far enough off to the side would overshoot by
+much more, and the honest answer there is not a 320 degree circuit - that costs
+12.5 km of height against about 11 available - but that the cone is on the wrong
+side, which is the approach selection's job and not the predictor's.
+
+**The rule that comes out of this**, stated by the project owner: the surplus is
+not to be compared against a band proportional to range, which shrinks to nothing
+exactly where the vehicle is most vulnerable, but against what the cheap
+instruments can still absorb - the speedbrake at its remaining travel and the
+spiral trim at its remaining travel. And it is one predicate evaluated every
+cycle from handover until the S-turn is left, used at both ends: enter when the
+cheap instruments cannot take the residue, leave the moment they can, with the
+cost of the return to the tangent charged into the residue. A separate exit
+condition is then not needed, because it is the same test with the sign reversed.
+
+## 2026-08-29, later - the harness changes hands
+
+The 3-DOF model is withdrawn. The decision is the project owner's and the
+grounds are that it integrates a point mass through air whose speed of sound is
+a constant, which makes every Mach number in it wrong on a flight that is
+hypersonic for most of its length. What made the decision possible rather than
+merely desirable is that Orbiter turned out to be fast enough, and finding that
+out cost three of my own claims.
+
+**Claim one, refuted: that Orbiter does not deliver the acceleration it is
+asked for.** It delivers it exactly. Measured with a wall clock column added to
+the recorder for the purpose: at an acceleration of 100, the simulation advanced
+100.00 seconds per real second between 40 and 80 km, and 100.02 between 20 and
+40. I had inferred a shortfall from the integration step instead of measuring
+time, which is the same mistake as reading a rate out of a quantity that is only
+half of the product that makes it.
+
+**Claim two, refuted: that Orbiter's step is coarser than the 3-DOF's.** It is
+three to ten times finer. The step is the acceleration divided by the frame
+rate, and headless the frame rate is about 3000 above 20 km and about 10000
+below, so at an acceleration of 100 the step is 0.032 s high up and 0.0098 s
+low down, against the 3-DOF's 0.1 s.
+
+**Claim three, refuted: that the ceiling of ten on the upper entry was
+measured.** What was measured was the owner flying that phase by hand at ten
+with a graphics client running. Ten at sixty frames is a 0.167 s step; ten
+headless at three thousand frames is 0.003 s. The number that was carried over
+is the one that does not transfer, and the ceiling was mine and unjustified.
+It is replaced by a schedule on the STEP, from which the acceleration is
+derived, which is also what the Orbiter manual's own warning is about: high
+accelerations hurt "because the intervals between time frames become too large
+to allow precise integration".
+
+**And a fact from the technical reference that settles why the step is the whole
+story in the atmosphere.** Section 4.2: "we assume that any additional forces a0
+(thrust, atmospheric drag, etc.) are constant between tn and tn+1". Orbiter's
+high-order integrators refine gravity only. Aerodynamic force is frozen across
+the frame, so in air the trajectory is first order in the frame interval
+whatever integrator is selected.
+
+With the step scheduled rather than the multiplier, a complete flight - entry
+interface to the phase machine's end - runs in **117 seconds of wall clock for
+2334 seconds of simulation**, at a step of 0.026 s. A 36 case grid is about
+seventy minutes against the 3-DOF's six, with six degrees of freedom, real
+effectors and Orbiter's own atmosphere.
+
+Per integration step the 3-DOF was never fast anyway: 2724 steps a second
+against Orbiter's 1409, a factor of 1.9, and it bought that by integrating with
+a step eleven times coarser.
+
+### Two flights of the same scenario, and what they showed
+
+Flown headless at a 0.026 s step and rendered at real time with the owner
+setting the acceleration. Both undershot. Neither failure was the step: the
+median step in the rendered flight was 0.0229 s, close to the headless 0.0259.
+
+The rendered flight held attitude perfectly - 40.0 commanded, 40.0 held - and
+undershot 615 km with a peak load of 2.6 g. The headless one lost attitude
+control, reached 26.9 g at 96 degrees of angle of attack, and its range began to
+GROW; it ended 1024 km out. Same guidance, same step, different outcome, and
+that difference is not yet explained.
+
+**Where the range went, measured.** The rendered flight covered 10765 km of
+ground track and closed only 10191 km of range. The difference is 575 km, and
+the azimuth error alone accounts for 575 km of it. The headless flight: 12231 km
+flown, 9782 km closed, 2449 km lost, 2452 km of it to azimuth. In both cases
+every metre of the shortfall is path flown sideways.
+
+The mechanism is the lateral channel, which has no schedule: the vehicle entered
+954 km off the approach plane and the bank-sign law corrected that to 932 km on
+the OTHER side, a swing of 1886 km, then spent the rest of the entry flying back
+at 30 to 57 degrees to the target. At 57 degrees only 54 per cent of the ground
+speed closes range. A regulator with a direction and no stopping condition is
+half a controller, and the owner's phrasing is the right one: it is effectively
+the absence of control.
+
+**And a second, independent saturation.** From Mach 14.3 the bank command is
+zero - wings level, all the lift there is - and the drag still exceeds the
+reference, by +0.40 at Mach 12.6, +0.97 at 9.9, +1.39 at 8.4, +1.87 at 7.0. The
+median bank magnitude while dragging too much is exactly 0.0 degrees. The
+vehicle had nothing left. The other lever, angle of attack, is held at 40 by
+`entry_aoa_end_mach = 8.0`, so there are about 390 seconds during which the bank
+channel is saturated and the attitude is locked by configuration. The owner's
+reading is that plasma is gone well before Mach 8; the number may still be
+right, but it carries no justification at all where the 40 degrees beside it
+carries twelve lines of one.
+
+The mass was 11858 kg against a computed limit of 13110. That limit is derived
+from whether the pitch effectors can hold the scheduled attitude, not from
+whether the bank channel can hold the drag profile, so it does not guard this.
+
+### Two defects found that have nothing to do with guidance
+
+**The scenario cannot name its own target.** Both flights were flown to Habana
+while the scenario is called "Entry to the Shuttle Landing Facility". The cause
+is `Config/DeorbMFD/site.json`, a persisted choice written by the MFD, which
+silently beats the scenario. It did not cause the undershoot - Habana and the
+SLF are only 57 km apart in range from that entry point, against 615 km of
+shortfall - but the two sites are 661 km apart on the ground, so most of the
+954 km of entry crossrange is this and not dispersion. It breaks release
+principle 3 outright: load the shipped scenario, press one key, and the vehicle
+flies to wherever the last session went.
+
+**bank_cmd and bank_act were the same quantity in opposite conventions.**
+Correlation -0.9979 between them, +0.9979 against the negated column, signs
+disagreeing in 100 per cent of 11059 samples. The loop is healthy - bank_err has
+mean and median +0.00 - because command.bank takes no part in flying: the
+attitude is built from command.attitudeNose and command.attitudeUp, and nothing
+forced the published number to share Orbiter's convention. Never a flight
+defect, only a recording that could not be read, and now recorded negated.
+One thing the negation does not explain and which stays open: 47.4 degrees
+commanded against 52.5 held, so the vehicle sits about ten per cent past its
+command.
+
+### Method
+
+A skill now exists at `.claude/skills/orbiter-headless/` because `Orbiter_ng.exe`
+is not headless by itself - it renders whenever a graphics client is left in
+`Orbiter_NG.cfg`, and the first measurement of the day was 0.7 seconds of
+simulation in 93 seconds of wall clock with a window on screen.
+
+Three times today I called something a defect that was not one, and each time
+the check was cheap: the predictor picks the correct tangent, the cone is not
+missing from the predicted range, and 1447 samples below 20 km were not
+"impossible" - they were a brick falling, which is what a scenario with no
+autopilot engaged does.

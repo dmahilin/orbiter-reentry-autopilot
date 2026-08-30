@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Runway frame</title>
+<style>
+  :root{--bg:#0b0e12;--panel:#121820;--edge:#1d2531;--ink:#e4eaf2;--dim:#8493a6;
+        --strip:#232c38;--paint:#4a5764;
+        --app:#3fd1c7;--roll:#ff5c47;--done:#c9d4e2;--flare:#f2c14e;}
+  *{box-sizing:border-box} html,body{margin:0}
+  body{background:var(--bg);color:var(--ink);font:14px/1.55 "Segoe UI",system-ui,sans-serif}
+  header{padding:22px 28px 10px}
+  h1{margin:0;font-size:19px;font-weight:600}
+  header p{margin:7px 0 0;color:var(--dim);max-width:92ch}
+  .strip{display:flex;gap:28px;flex-wrap:wrap;padding:12px 28px 4px}
+  .strip b{display:block;font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
+  .strip span{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.4px}
+  .panel{margin:14px 28px 22px;background:var(--panel);border:1px solid var(--edge);
+         border-radius:10px;padding:14px 16px 12px}
+  .panel h2{margin:0 0 8px;font-size:12px;font-weight:600;letter-spacing:.5px;
+            text-transform:uppercase;color:var(--dim)}
+  canvas{width:100%;display:block;border-radius:6px}
+  .key{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--dim);margin-top:10px}
+  .key i{display:inline-block;width:20px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+</style>
+</head>
+<body>
+<header><h1 id="ttl">Runway frame</h1><p id="lede"></p></header>
+<div class="strip" id="numbers"></div>
+
+<div class="panel">
+  <h2>Plan view, to scale &mdash; the grey strip is the runway itself</h2>
+  <canvas id="plan" height="430"></canvas>
+  <div class="key">
+    <span><i style="background:var(--app)"></i>approach</span>
+    <span><i style="background:var(--flare)"></i>flare</span>
+    <span><i style="background:var(--roll)"></i>after ground contact</span>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>Height along the runway</h2>
+  <canvas id="side" height="300"></canvas>
+</div>
+
+<div class="panel">
+  <h2>Bank, and the heading error against the approach</h2>
+  <canvas id="att" height="300"></canvas>
+  <div class="key">
+    <span><i style="background:var(--app)"></i>bank</span>
+    <span><i style="background:var(--flare)"></i>heading error</span>
+  </div>
+</div>
+
+<script>
+const D = __DATA__;
+document.title = D.title;
+document.getElementById('ttl').textContent = D.title;
+const HALF = D.runway.width / 2;
+document.getElementById('lede').textContent =
+  'The last ' + D.span + ' seconds of motion, in the runway’s own frame: x along the '
+  + 'centreline from the threshold, y across it. The runway is ' + D.runway.width
+  + ' m wide, so its edge is ' + HALF + ' m from the centreline.';
+
+const cells = [];
+if (D.touchdown) cells.push(
+  ['ground contact', D.touchdown.x.toFixed(0) + ' m', 'along the centreline'],
+  ['', D.touchdown.y.toFixed(0) + ' m', 'off it'],
+  ['at', D.touchdown.spd.toFixed(0) + ' m/s', 'and ' + D.touchdown.h.toFixed(1) + ' m up']);
+cells.push(['came to rest', D.rest.y.toFixed(0) + ' m', 'off the centreline'],
+           ['which is', (Math.abs(D.rest.y) - HALF).toFixed(0) + ' m', 'beyond the edge']);
+document.getElementById('numbers').innerHTML = cells.map(c =>
+  '<div><span>' + c[0] + '</span><b>' + c[1] + '</b><span>' + c[2] + '</span></div>').join('');
+
+function colour(i){
+  const p = D.phase[i];
+  if (p === 'ROLLOUT' || p === 'COMPLETE') return '#ff5c47';
+  if (D.leg[i] === 'FLARE') return '#f2c14e';
+  return '#3fd1c7';
+}
+function pen(id){
+  const cv = document.getElementById(id), r = devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.height;
+  cv.width = w*r; cv.height = h*r; cv.style.height = h+'px';
+  const g = cv.getContext('2d'); g.scale(r,r);
+  return {g:g, w:w, h:h, b:{l:64, r:w-18, t:16, b:h-34}};
+}
+function axes(g,b,xa,xb,ya,yb,xl,yl){
+  g.font='11px system-ui'; g.lineWidth=1;
+  for(let i=0;i<=5;i++){
+    const y=b.t+(b.b-b.t)*i/5;
+    g.strokeStyle='#1b2634'; g.beginPath(); g.moveTo(b.l,y); g.lineTo(b.r,y); g.stroke();
+    g.fillStyle='#8493a6'; g.textAlign='right'; g.textBaseline='middle';
+    g.fillText((ya+(yb-ya)*i/5).toFixed(0), b.l-7, y);
+  }
+  for(let i=0;i<=5;i++){
+    const x=b.l+(b.r-b.l)*i/5;
+    g.strokeStyle='#1b2634'; g.beginPath(); g.moveTo(x,b.t); g.lineTo(x,b.b); g.stroke();
+    g.fillStyle='#8493a6'; g.textAlign='center'; g.textBaseline='top';
+    g.fillText((xa+(xb-xa)*i/5).toFixed(0), x, b.b+6);
+  }
+  g.fillStyle='#8493a6'; g.textAlign='center'; g.fillText(xl,(b.l+b.r)/2,b.b+19);
+  g.save(); g.translate(15,(b.t+b.b)/2); g.rotate(-Math.PI/2);
+  g.textBaseline='top'; g.fillText(yl,0,0); g.restore();
+}
+
+// ---- plan view, isotropic so the runway is the right shape -------------------
+(function(){
+  const P = pen('plan'), g = P.g, b = P.b;
+  const X = D.x, Y = D.y;
+  let x0 = Math.min(Math.min.apply(null,X), 0) - 200;
+  let x1 = Math.max(Math.max.apply(null,X), D.runway.length) + 200;
+  let y0 = Math.min(Math.min.apply(null,Y), -HALF) - 120;
+  let y1 = Math.max(Math.max.apply(null,Y), HALF) + 120;
+  const s = Math.min((b.r-b.l)/(x1-x0), (b.b-b.t)/(y1-y0));
+  const ox = b.l - x0*s + ((b.r-b.l) - (x1-x0)*s)/2;
+  const oy = b.b + y0*s - ((b.b-b.t) - (y1-y0)*s)/2;
+  const Q = (x,y) => [ox + x*s, oy - y*s];
+  axes(g,b,x0,x1,y1,y0,'along the centreline from the threshold, m','across, m');
+
+  g.save(); g.beginPath(); g.rect(b.l,b.t,b.r-b.l,b.b-b.t); g.clip();
+  // the strip
+  const a = Q(0, HALF), c = Q(D.runway.length, -HALF);
+  g.fillStyle = '#232c38'; g.fillRect(a[0], a[1], c[0]-a[0], c[1]-a[1]);
+  g.strokeStyle = '#4a5764'; g.lineWidth = 1.4; g.strokeRect(a[0], a[1], c[0]-a[0], c[1]-a[1]);
+  // centreline
+  g.strokeStyle = '#4a5764'; g.setLineDash([9,9]); g.beginPath();
+  const m0 = Q(0,0), m1 = Q(D.runway.length,0);
+  g.moveTo(m0[0],m0[1]); g.lineTo(m1[0],m1[1]); g.stroke(); g.setLineDash([]);
+
+  let prev = null;
+  for (let i=0;i<X.length;i++){
+    const q = Q(X[i], Y[i]);
+    if (prev){ g.strokeStyle = colour(i); g.lineWidth = 2.6;
+      g.beginPath(); g.moveTo(prev[0],prev[1]); g.lineTo(q[0],q[1]); g.stroke(); }
+    prev = q;
+  }
+  if (D.touchdown){
+    const q = Q(D.touchdown.x, D.touchdown.y);
+    g.fillStyle = '#ff5c47'; g.beginPath(); g.arc(q[0],q[1],6,0,7); g.fill();
+    g.fillStyle = '#ff9a8b'; g.font='12px system-ui';
+    g.textAlign='left'; g.textBaseline='bottom';
+    g.fillText('ground contact', q[0]+10, q[1]-6);
+  }
+  const r = Q(D.rest.x, D.rest.y);
+  g.fillStyle = '#c9d4e2'; g.beginPath(); g.arc(r[0],r[1],5,0,7); g.fill();
+  g.fillStyle = '#c9d4e2'; g.textAlign='left'; g.textBaseline='top';
+  g.fillText('at rest', r[0]+10, r[1]+6);
+  g.restore();
+})();
+
+// ---- height along the runway -------------------------------------------------
+(function(){
+  const P = pen('side'), g = P.g, b = P.b;
+  const X = D.x, H = D.h;
+  const x0 = Math.min.apply(null,X)-100, x1 = Math.max.apply(null,X)+100;
+  const y1 = Math.max(Math.max.apply(null,H)*1.15, 5);
+  const Q = (x,y) => [b.l + (x-x0)/(x1-x0)*(b.r-b.l), b.b - (y/y1)*(b.b-b.t)];
+  axes(g,b,x0,x1,y1,0,'along the centreline from the threshold, m','height above the ground, m');
+  const z = Q(x0,0);
+  g.strokeStyle='#4a5764'; g.beginPath(); g.moveTo(b.l,z[1]); g.lineTo(b.r,z[1]); g.stroke();
+  let prev=null;
+  for(let i=0;i<X.length;i++){
+    const q=Q(X[i],H[i]);
+    if(prev){ g.strokeStyle=colour(i); g.lineWidth=2.4;
+      g.beginPath(); g.moveTo(prev[0],prev[1]); g.lineTo(q[0],q[1]); g.stroke(); }
+    prev=q;
+  }
+})();
+
+// ---- bank and heading error --------------------------------------------------
+(function(){
+  const P = pen('att'), g = P.g, b = P.b;
+  const T = D.t, B = D.bank, A = D.az;
+  const t0 = T[0], t1 = T[T.length-1];
+  const lo = Math.min(Math.min.apply(null,B), Math.min.apply(null,A)) - 10;
+  const hi = Math.max(Math.max.apply(null,B), Math.max.apply(null,A)) + 10;
+  const Q = (t,v) => [b.l + (t-t0)/(t1-t0)*(b.r-b.l), b.b - (v-lo)/(hi-lo)*(b.b-b.t)];
+  axes(g,b,t0,t1,hi,lo,'time, s','degrees');
+  const z = Q(t0,0);
+  g.strokeStyle='#3a4552'; g.setLineDash([4,4]);
+  g.beginPath(); g.moveTo(b.l,z[1]); g.lineTo(b.r,z[1]); g.stroke(); g.setLineDash([]);
+  function draw(V,c){ g.strokeStyle=c; g.lineWidth=2; g.beginPath();
+    V.forEach((v,i)=>{ const q=Q(T[i],v); i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]); });
+    g.stroke(); }
+  draw(A,'#f2c14e'); draw(B,'#3fd1c7');
+})();
+</script>
+</body>
+</html>

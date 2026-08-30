@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orbiter flight</title>
+<style>
+  :root{--bg:#0d1014;--panel:#141920;--edge:#1e2630;--ink:#e2e8f0;--dim:#8896a8;
+        --a:#4d9de0;--b:#ff5c47;--c:#f2c14e;--d:#7ed957;--e:#b28cf0;}
+  *{box-sizing:border-box} html,body{margin:0}
+  body{background:var(--bg);color:var(--ink);font:14px/1.55 "Segoe UI",system-ui,sans-serif}
+  header{padding:24px 30px 10px;border-bottom:1px solid var(--edge)}
+  h1{margin:0;font-size:20px;font-weight:600}
+  header p{margin:8px 0 0;color:var(--dim);max-width:90ch}
+  .strip{display:flex;gap:28px;flex-wrap:wrap;padding:14px 30px;border-bottom:1px solid var(--edge)}
+  .strip b{display:block;font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
+  .strip span{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.4px}
+  .wrap{display:grid;grid-template-columns:1fr 1fr;gap:18px;padding:20px 30px 34px}
+  .panel{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:15px 17px 12px;min-width:0}
+  .panel h2{margin:0;font-size:12px;font-weight:600;letter-spacing:.5px;text-transform:uppercase;color:var(--dim)}
+  .panel .sub{margin:5px 0 12px;font-size:12.5px;color:var(--dim)}
+  canvas{width:100%;display:block}
+  .wide{grid-column:1/-1}
+  .key{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--dim);margin-top:9px}
+  .key i{display:inline-block;width:20px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+  @media(max-width:900px){.wrap{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><h1 id="ttl">Orbiter flight</h1>
+  <p id="lede"></p></header>
+<div class="strip" id="strip"></div>
+<div class="wrap">
+  <div class="panel wide"><h2>Attitude &mdash; commanded against held</h2>
+    <p class="sub">The channel a three degree of freedom model cannot represent, because it
+      assumes the commanded attitude is the attitude.</p>
+    <canvas id="aoa" height="300"></canvas>
+    <div class="key"><span><i style="background:var(--c)"></i>commanded angle of attack</span>
+      <span><i style="background:var(--a)"></i>held</span></div></div>
+
+  <div class="panel"><h2>Load factor</h2>
+    <p class="sub">What the difference between the two costs.</p>
+    <canvas id="g" height="270"></canvas></div>
+
+  <div class="panel"><h2>Dynamic pressure</h2>
+    <p class="sub">Against the 43 kPa the profile treats as its ceiling.</p>
+    <canvas id="q" height="270"></canvas></div>
+
+  <div class="panel"><h2>Ground track</h2>
+    <p class="sub">Latitude against longitude. The circle is where the flight ended.</p>
+    <canvas id="map" height="330"></canvas></div>
+
+  <div class="panel"><h2>Altitude against range to the runway</h2>
+    <p class="sub">Range stops closing when the vehicle stops flying.</p>
+    <canvas id="prof" height="330"></canvas></div>
+
+  <div class="panel wide"><h2>Bank &mdash; commanded against held</h2>
+    <canvas id="bank" height="270"></canvas>
+    <div class="key"><span><i style="background:var(--c)"></i>commanded</span>
+      <span><i style="background:var(--a)"></i>held</span></div></div>
+</div>
+<script>
+const D = __DATA__;
+document.title = D.title;
+document.getElementById('ttl').textContent = D.title;
+document.getElementById('lede').textContent =
+  'Entry began ' + D.start.rng.toFixed(0) + ' km from the runway at ' +
+  (D.start.alt/1000).toFixed(0) + ' km. The closest the vehicle came was ' +
+  D.closest.rng.toFixed(0) + ' km at t=' + D.closest.t.toFixed(0) +
+  ' s, and it ended ' + D.end.rng.toFixed(0) + ' km out. Peak load ' +
+  D.peak.g.toFixed(1) + ' g at t=' + D.peak.t.toFixed(0) + ' s, holding ' +
+  D.peak.aoa.toFixed(0) + ' degrees of angle of attack at ' +
+  (D.peak.q/1000).toFixed(1) + ' kPa.';
+
+const cells = [
+  ['entry range', D.start.rng.toFixed(0) + ' km', 'to the runway'],
+  ['closest', D.closest.rng.toFixed(0) + ' km', 'at t=' + D.closest.t.toFixed(0) + ' s'],
+  ['ended', D.end.rng.toFixed(0) + ' km', 'from the runway'],
+  ['peak load', D.peak.g.toFixed(1) + ' g', 'limit is 3.0'],
+  ['at an angle of', D.peak.aoa.toFixed(0) + '°', 'angle of attack'],
+  ['peak pressure', (D.peak.q/1000).toFixed(1) + ' kPa', 'ceiling is 43']
+];
+document.getElementById('strip').innerHTML = cells.map(c =>
+  '<div><span>' + c[0] + '</span><b>' + c[1] + '</b><span>' + c[2] + '</span></div>').join('');
+
+function ctx(id){
+  const cv = document.getElementById(id), r = devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.height;
+  cv.width = w*r; cv.height = h*r; cv.style.height = h + 'px';
+  const g = cv.getContext('2d'); g.scale(r, r);
+  return {g:g, w:w, h:h, b:{l:58, r:w-14, t:14, b:h-32}};
+}
+function grid(g,b,xa,xb,ya,yb,xl,yl){
+  g.font='11px system-ui'; g.lineWidth=1;
+  for(let i=0;i<=5;i++){
+    const y=b.t+(b.b-b.t)*i/5;
+    g.strokeStyle='#1e2630'; g.beginPath(); g.moveTo(b.l,y); g.lineTo(b.r,y); g.stroke();
+    g.fillStyle='#8896a8'; g.textAlign='right'; g.textBaseline='middle';
+    g.fillText((ya+(yb-ya)*i/5).toFixed(Math.abs(ya)<10?1:0), b.l-6, y);
+  }
+  for(let i=0;i<=5;i++){
+    const x=b.l+(b.r-b.l)*i/5;
+    g.strokeStyle='#1e2630'; g.beginPath(); g.moveTo(x,b.t); g.lineTo(x,b.b); g.stroke();
+    g.fillStyle='#8896a8'; g.textAlign='center'; g.textBaseline='top';
+    g.fillText((xa+(xb-xa)*i/5).toFixed(Math.abs(xa)<10&&Math.abs(xb)<10?1:0), x, b.b+5);
+  }
+  g.fillStyle='#8896a8'; g.textAlign='center'; g.fillText(xl,(b.l+b.r)/2,b.b+16);
+  g.save(); g.translate(13,(b.t+b.b)/2); g.rotate(-Math.PI/2);
+  g.textBaseline='top'; g.fillText(yl,0,0); g.restore();
+}
+function line(g,b,X,Y,x0,x1,y0,y1,colour,width){
+  g.strokeStyle=colour; g.lineWidth=width||1.8; g.beginPath();
+  for(let i=0;i<X.length;i++){
+    const px=b.l+(X[i]-x0)/(x1-x0)*(b.r-b.l);
+    const py=b.b-(Y[i]-y0)/(y1-y0)*(b.b-b.t);
+    i?g.lineTo(px,py):g.moveTo(px,py);
+  }
+  g.stroke();
+}
+function span(a,pad){
+  let lo=Math.min.apply(null,a), hi=Math.max.apply(null,a);
+  const m=(hi-lo)*(pad||0.06)||1; return [lo-m,hi+m];
+}
+const S=D.s, T=S.t, t0=T[0], t1=T[T.length-1];
+
+(function(){ const c=ctx('aoa'); const r=span(S.aoa.concat(S.aoac));
+  grid(c.g,c.b,t0,t1,r[1],r[0],'time, s','angle of attack, deg');
+  line(c.g,c.b,T,S.aoac,t0,t1,r[0],r[1],'#f2c14e',1.4);
+  line(c.g,c.b,T,S.aoa,t0,t1,r[0],r[1],'#4d9de0',1.8); })();
+
+(function(){ const c=ctx('g'); const r=span(S.g);
+  grid(c.g,c.b,t0,t1,r[1],r[0],'time, s','load, g');
+  const y3=c.b.b-(3.0-r[0])/(r[1]-r[0])*(c.b.b-c.b.t);
+  c.g.strokeStyle='#ff5c47'; c.g.setLineDash([4,4]); c.g.beginPath();
+  c.g.moveTo(c.b.l,y3); c.g.lineTo(c.b.r,y3); c.g.stroke(); c.g.setLineDash([]);
+  c.g.fillStyle='#ff8f7f'; c.g.textAlign='left'; c.g.textBaseline='bottom';
+  c.g.fillText('3.0 g limit', c.b.l+6, y3-3);
+  line(c.g,c.b,T,S.g,t0,t1,r[0],r[1],'#4d9de0',1.6); })();
+
+(function(){ const c=ctx('q'); const r=span(S.q);
+  grid(c.g,c.b,t0,t1,r[1]/1000,r[0]/1000,'time, s','dynamic pressure, kPa');
+  const y=c.b.b-(43000-r[0])/(r[1]-r[0])*(c.b.b-c.b.t);
+  if(y>c.b.t&&y<c.b.b){ c.g.strokeStyle='#ff5c47'; c.g.setLineDash([4,4]);
+    c.g.beginPath(); c.g.moveTo(c.b.l,y); c.g.lineTo(c.b.r,y); c.g.stroke();
+    c.g.setLineDash([]); c.g.fillStyle='#ff8f7f'; c.g.textAlign='left';
+    c.g.textBaseline='bottom'; c.g.fillText('43 kPa', c.b.l+6, y-3); }
+  line(c.g,c.b,T,S.q,t0,t1,r[0],r[1],'#7ed957',1.6); })();
+
+(function(){ const c=ctx('map'); const rx=span(S.lon), ry=span(S.lat);
+  grid(c.g,c.b,rx[0],rx[1],ry[1],ry[0],'longitude, deg','latitude, deg');
+  line(c.g,c.b,S.lon,S.lat,rx[0],rx[1],ry[0],ry[1],'#4d9de0',1.8);
+  const px=c.b.l+(D.end.lon-rx[0])/(rx[1]-rx[0])*(c.b.r-c.b.l);
+  const py=c.b.b-(D.end.lat-ry[0])/(ry[1]-ry[0])*(c.b.b-c.b.t);
+  c.g.fillStyle='#ff5c47'; c.g.beginPath(); c.g.arc(px,py,5,0,7); c.g.fill();
+  c.g.fillStyle='#ff8f7f'; c.g.textAlign='right'; c.g.textBaseline='middle';
+  c.g.fillText('ended here', px-9, py); })();
+
+(function(){ const c=ctx('prof'); const rx=span(S.rng), ry=span(S.alt);
+  grid(c.g,c.b,rx[1],rx[0],ry[1]/1000,ry[0]/1000,'range to the runway, km','altitude, km');
+  const X=S.rng.map(v=>rx[1]-(v-rx[0]));
+  line(c.g,c.b,X,S.alt,rx[0],rx[1],ry[0],ry[1],'#4d9de0',1.8); })();
+
+(function(){ const c=ctx('bank'); const r=span(S.bank.concat(S.bankc));
+  grid(c.g,c.b,t0,t1,r[1],r[0],'time, s','bank, deg');
+  line(c.g,c.b,T,S.bankc,t0,t1,r[0],r[1],'#f2c14e',1.4);
+  line(c.g,c.b,T,S.bank,t0,t1,r[0],r[1],'#4d9de0',1.8); })();
+</script>
+</body>
+</html>

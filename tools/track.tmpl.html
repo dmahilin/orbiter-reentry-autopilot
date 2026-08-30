@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ground track</title>
+<style>
+  :root{--bg:#0b0e12;--panel:#121820;--edge:#1d2531;--ink:#e4eaf2;--dim:#8493a6;
+        --sea:#101821;--grat:#1b2634;}
+  *{box-sizing:border-box} html,body{margin:0}
+  body{background:var(--bg);color:var(--ink);font:14px/1.55 "Segoe UI",system-ui,sans-serif}
+  header{padding:22px 28px 12px}
+  h1{margin:0;font-size:19px;font-weight:600}
+  header p{margin:7px 0 0;color:var(--dim);max-width:92ch}
+  .panel{margin:0 28px 26px;background:var(--panel);border:1px solid var(--edge);
+         border-radius:10px;padding:14px 16px 12px}
+  canvas{width:100%;display:block;border-radius:6px}
+  .key{display:flex;gap:18px;flex-wrap:wrap;font-size:12px;color:var(--dim);margin-top:11px}
+  .key i{display:inline-block;width:11px;height:11px;border-radius:50%;vertical-align:-1px;margin-right:6px}
+  table{border-collapse:collapse;font-size:12.5px;width:100%;margin-top:6px}
+  th,td{text-align:right;padding:5px 9px;border-bottom:1px solid var(--edge);
+        font-variant-numeric:tabular-nums}
+  th:nth-child(2),td:nth-child(2){text-align:left}
+  th{color:var(--dim);font-weight:600}
+</style>
+</head>
+<body>
+<header><h1 id="ttl">Ground track</h1><p id="lede"></p></header>
+
+<div class="panel">
+  <canvas id="map" height="620"></canvas>
+  <div class="key" id="key"></div>
+</div>
+
+<div class="panel">
+  <h1 style="font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:var(--dim);margin-bottom:6px">
+    Vertical plane &mdash; altitude against range still to fly</h1>
+  <canvas id="vert" height="360"></canvas>
+</div>
+
+<div class="panel">
+  <h1 style="font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:var(--dim);margin-bottom:6px">
+    Phase boundaries</h1>
+  <div id="tbl"></div>
+</div>
+
+<script>
+const D = __DATA__;
+document.title = D.title;
+document.getElementById('ttl').textContent = D.title;
+document.getElementById('lede').textContent =
+  'Mercator projection, so a straight line is a constant heading. The track begins at ' +
+  (D.start.alt/1000).toFixed(0) + ' km with ' + D.start.rng.toFixed(0) +
+  ' km to run and ends with ' + D.end.rng.toFixed(0) + ' km still to run.';
+
+const COL = {'STANDBY':'#6b7a8d','PREENTRY':'#b28cf0','TEMP CTRL':'#ff5c47',
+             'EQ GLIDE':'#f2c14e','CONST DRAG':'#f28c28','TRANSITION':'#4d9de0',
+             'TAEM':'#7ed957','APPROACH':'#3fd1c7','ROLLOUT':'#c9d4e2',
+             'COMPLETE':'#ffffff','DEORBIT':'#8a7fd6','COAST':'#5c6b7f'};
+function colour(p){ return COL[p] || '#4d9de0'; }
+
+function mercY(la){
+  const c = Math.max(-85, Math.min(85, la));
+  return Math.log(Math.tan(Math.PI/4 + c*Math.PI/360)) * 180/Math.PI;
+}
+
+const cv = document.getElementById('map');
+const dpr = devicePixelRatio || 1;
+const W = cv.clientWidth, H = cv.height;
+cv.width = W*dpr; cv.height = H*dpr; cv.style.height = H+'px';
+const g = cv.getContext('2d'); g.scale(dpr, dpr);
+
+const B = {l:62, r:W-16, t:16, b:H-34};
+const LON = D.lon, LATM = D.lat.map(mercY);
+let x0=Math.min.apply(null,LON), x1=Math.max.apply(null,LON);
+let y0=Math.min.apply(null,LATM), y1=Math.max.apply(null,LATM);
+const padx=(x1-x0)*0.05||1, pady=(y1-y0)*0.08||1;
+x0-=padx; x1+=padx; y0-=pady; y1+=pady;
+// Equal scale in both axes keeps Mercator conformal on the page as well.
+const s = Math.min((B.r-B.l)/(x1-x0), (B.b-B.t)/(y1-y0));
+const ox = (B.l+B.r)/2 - ((x0+x1)/2)*s, oy = (B.t+B.b)/2 + ((y0+y1)/2)*s;
+const P = (lo, la) => [ox + lo*s, oy - mercY(la)*s];
+
+g.fillStyle = '#101821';
+g.fillRect(B.l, B.t, B.r-B.l, B.b-B.t);
+
+// Graticule, in whole degrees of true latitude and longitude.
+g.font = '11px system-ui'; g.lineWidth = 1;
+function niceStep(range){
+  const raw = range/7;
+  const p = Math.pow(10, Math.floor(Math.log10(raw)));
+  for (const m of [1,2,5,10]) if (raw <= m*p) return m*p;
+  return 10*p;
+}
+const lonStep = niceStep(x1-x0);
+for (let lo = Math.ceil(x0/lonStep)*lonStep; lo <= x1; lo += lonStep){
+  const p = P(lo, 0);
+  g.strokeStyle = '#1b2634'; g.beginPath();
+  g.moveTo(p[0], B.t); g.lineTo(p[0], B.b); g.stroke();
+  g.fillStyle = '#8493a6'; g.textAlign='center'; g.textBaseline='top';
+  let show = ((lo+180)%360+360)%360-180;
+  g.fillText(show.toFixed(lonStep<1?1:0)+'°', p[0], B.b+6);
+}
+const lat0 = Math.max(-84, Math.min.apply(null, D.lat)) , lat1 = Math.min(84, Math.max.apply(null, D.lat));
+const latStep = niceStep(lat1-lat0);
+for (let la = Math.ceil((lat0-latStep)/latStep)*latStep; la <= lat1+latStep; la += latStep){
+  const p = P(0, la);
+  if (p[1] < B.t || p[1] > B.b) continue;
+  g.strokeStyle = '#1b2634'; g.beginPath();
+  g.moveTo(B.l, p[1]); g.lineTo(B.r, p[1]); g.stroke();
+  g.fillStyle = '#8493a6'; g.textAlign='right'; g.textBaseline='middle';
+  g.fillText(la.toFixed(latStep<1?1:0)+'°', B.l-7, p[1]);
+}
+g.fillStyle='#8493a6'; g.textAlign='center'; g.textBaseline='top';
+g.fillText('longitude', (B.l+B.r)/2, B.b+19);
+g.save(); g.translate(14,(B.t+B.b)/2); g.rotate(-Math.PI/2);
+g.fillText('latitude', 0, 0); g.restore();
+
+// The track, coloured by phase.
+g.save();
+g.beginPath(); g.rect(B.l, B.t, B.r-B.l, B.b-B.t); g.clip();
+let prev = null;
+for (let i = 0; i < LON.length; i++){
+  const p = P(LON[i], D.lat[i]);
+  if (prev){
+    g.strokeStyle = colour(D.phase[i]); g.lineWidth = 2.4;
+    g.beginPath(); g.moveTo(prev[0], prev[1]); g.lineTo(p[0], p[1]); g.stroke();
+  }
+  prev = p;
+}
+
+// Phase boundaries.
+g.font = '11.5px system-ui';
+D.marks.forEach(m => {
+  const p = P(m.lon, m.lat);
+  g.fillStyle = colour(m.name);
+  g.beginPath(); g.arc(p[0], p[1], 5.5, 0, 7); g.fill();
+  g.strokeStyle = '#0b0e12'; g.lineWidth = 1.5; g.stroke();
+  g.fillStyle = '#e4eaf2'; g.textAlign = 'left'; g.textBaseline = 'bottom';
+  g.fillText(m.name + '  ' + (m.alt/1000).toFixed(0) + ' km', p[0] + 9, p[1] - 5);
+});
+
+if (D.runway){
+  // The unwrapped longitude the track uses may be offset by whole turns.
+  let rl = D.runway.lon;
+  const mid = (LON[0] + LON[LON.length-1]) / 2;
+  while (rl - mid > 180) rl -= 360;
+  while (mid - rl > 180) rl += 360;
+  const q = P(rl, D.runway.lat);
+  g.strokeStyle = '#7ed957'; g.lineWidth = 2;
+  g.beginPath(); g.arc(q[0], q[1], 9, 0, 7); g.stroke();
+  g.beginPath(); g.moveTo(q[0]-14, q[1]); g.lineTo(q[0]+14, q[1]);
+  g.moveTo(q[0], q[1]-14); g.lineTo(q[0], q[1]+14); g.stroke();
+  g.fillStyle = '#7ed957'; g.textAlign = 'left'; g.textBaseline = 'middle';
+  g.font = '12px system-ui';
+  g.fillText('RUNWAY', q[0] + 18, q[1]);
+}
+
+const a = P(D.start.lon, D.start.lat);
+g.fillStyle = '#ffffff'; g.beginPath(); g.arc(a[0], a[1], 5, 0, 7); g.fill();
+g.textAlign = 'left'; g.textBaseline = 'top';
+g.fillText('entry interface', a[0] + 9, a[1] + 6);
+
+const z = P(D.end.lon, D.end.lat);
+g.fillStyle = '#ff5c47'; g.beginPath(); g.arc(z[0], z[1], 6, 0, 7); g.fill();
+g.fillStyle = '#ff9a8b'; g.textAlign = 'right'; g.textBaseline = 'middle';
+g.fillText('ground contact, ' + D.end.rng.toFixed(0) + ' km short', z[0] - 10, z[1]);
+g.restore();
+
+const seen = [];
+D.phase.forEach(p => { if (seen.indexOf(p) < 0) seen.push(p); });
+document.getElementById('key').innerHTML = seen.map(p =>
+  '<span><i style="background:' + colour(p) + '"></i>' + p + '</span>').join('');
+
+(function(){
+  const cv2 = document.getElementById('vert');
+  if (!cv2) return;
+  const r2 = devicePixelRatio || 1, W2 = cv2.clientWidth, H2 = cv2.height;
+  cv2.width = W2*r2; cv2.height = H2*r2; cv2.style.height = H2 + 'px';
+  const v = cv2.getContext('2d'); v.scale(r2, r2);
+  const b2 = {l:64, r:W2-18, t:16, b:H2-36};
+  const R = D.rng_all, A = D.alt_all;
+  const x1 = Math.max.apply(null, R), y1 = Math.max.apply(null, A)*1.06;
+  // Range decreasing to the right, so the runway is on the right hand edge.
+  const Q = (rr, aa) => [b2.r - (rr/x1)*(b2.r-b2.l), b2.b - (aa/y1)*(b2.b-b2.t)];
+  v.font = '11px system-ui'; v.lineWidth = 1;
+  for (let i = 0; i <= 5; i++){
+    const y = b2.t + (b2.b-b2.t)*i/5;
+    v.strokeStyle = '#1b2634'; v.beginPath(); v.moveTo(b2.l,y); v.lineTo(b2.r,y); v.stroke();
+    v.fillStyle = '#8493a6'; v.textAlign='right'; v.textBaseline='middle';
+    v.fillText((y1*(1-i/5)/1000).toFixed(0), b2.l-7, y);
+  }
+  for (let i = 0; i <= 5; i++){
+    const x = b2.l + (b2.r-b2.l)*i/5;
+    v.strokeStyle = '#1b2634'; v.beginPath(); v.moveTo(x,b2.t); v.lineTo(x,b2.b); v.stroke();
+    v.fillStyle = '#8493a6'; v.textAlign='center'; v.textBaseline='top';
+    v.fillText((x1*(1-i/5)).toFixed(0), x, b2.b+6);
+  }
+  v.fillStyle='#8493a6'; v.textAlign='center'; v.textBaseline='top';
+  v.fillText('range still to fly, km', (b2.l+b2.r)/2, b2.b+20);
+  v.save(); v.translate(15,(b2.t+b2.b)/2); v.rotate(-Math.PI/2);
+  v.fillText('altitude, km', 0, 0); v.restore();
+
+  // The runway sits at zero range, on the right hand edge.
+  const rw = Q(0, 0);
+  v.strokeStyle = '#7ed957'; v.lineWidth = 2; v.setLineDash([5,4]);
+  v.beginPath(); v.moveTo(rw[0], b2.t); v.lineTo(rw[0], b2.b); v.stroke();
+  v.setLineDash([]);
+  v.fillStyle = '#7ed957'; v.textAlign='right'; v.textBaseline='top';
+  v.font = '12px system-ui'; v.fillText('RUNWAY', rw[0]-7, b2.t+4);
+
+  let prev = null;
+  for (let i = 0; i < R.length; i++){
+    const p = Q(R[i], A[i]);
+    if (prev){
+      v.strokeStyle = colour(D.phase[i]); v.lineWidth = 2.4;
+      v.beginPath(); v.moveTo(prev[0], prev[1]); v.lineTo(p[0], p[1]); v.stroke();
+    }
+    prev = p;
+  }
+  v.font = '11.5px system-ui';
+  D.marks.forEach(m => {
+    const p = Q(m.rng, m.alt);
+    v.fillStyle = colour(m.name);
+    v.beginPath(); v.arc(p[0], p[1], 5, 0, 7); v.fill();
+    v.strokeStyle = '#0b0e12'; v.lineWidth = 1.4; v.stroke();
+    v.fillStyle = '#e4eaf2'; v.textAlign='left'; v.textBaseline='bottom';
+    v.fillText(m.name + '  ' + m.rng.toFixed(0) + ' km', p[0]+8, p[1]-5);
+  });
+  const e = Q(D.end.rng, D.end.alt);
+  v.fillStyle = '#ff5c47'; v.beginPath(); v.arc(e[0], e[1], 6, 0, 7); v.fill();
+  v.fillStyle = '#ff9a8b'; v.textAlign='left'; v.textBaseline='middle';
+  v.fillText('ground contact, ' + D.end.rng.toFixed(0) + ' km short', e[0]+10, e[1]-2);
+})();
+
+let s2 = '<table><tr><th>t, s</th><th>phase</th><th>latitude</th><th>longitude</th>'
+       + '<th>altitude, km</th><th>speed, m/s</th><th>range, km</th></tr>';
+D.marks.forEach(m => {
+  let show = ((m.lon+180)%360+360)%360-180;
+  s2 += '<tr><td>' + m.t.toFixed(0) + '</td><td style="color:' + colour(m.name) + '">'
+     + m.name + '</td><td>' + m.lat.toFixed(3) + '</td><td>' + show.toFixed(3)
+     + '</td><td>' + (m.alt/1000).toFixed(1) + '</td><td>' + m.spd.toFixed(0)
+     + '</td><td>' + m.rng.toFixed(1) + '</td></tr>';
+});
+document.getElementById('tbl').innerHTML = s2 + '</table>';
+</script>
+</body>
+</html>
