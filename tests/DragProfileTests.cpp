@@ -207,10 +207,17 @@ TEST(PhaseSequenceAdvancesAsTheVehicleSlows) {
   DragProfile dp = shippedProfile(vehicle);
   dp.setFlightCondition(15470.0, vehicle.entryAoa, 20.0, 20.0 * 340.0);
 
-  // The phases now name which constraint is doing the work: the ceiling early,
-  // the equilibrium drag late, and the terminal interface by speed.
+  // The phases name which constraint is doing the work: the ceiling early, the
+  // equilibrium drag late.
   CHECK(dp.phaseForVelocity(7000.0) == Phase::TemperatureControl);
-  CHECK(dp.phaseForVelocity(500.0) == Phase::Taem);
+
+  // Below the interface speed the entry is in its LAST phase and NOT in the
+  // terminal one. Whether the terminal phase has begun is the autopilot's
+  // decision, taken by asking handover() and now gated on the capture zone; a
+  // reference profile that answered Taem here took that decision away from it
+  // and bypassed the gate entirely. See DragProfile::phaseForVelocity.
+  CHECK(dp.phaseForVelocity(500.0) == Phase::Transition);
+  CHECK(isEntryPhase(dp.phaseForVelocity(500.0)));
 
   // Every phase the sweep names must be one of the entry phases. Monotonicity
   // is NOT asserted here any more and that is deliberate.
@@ -223,8 +230,7 @@ TEST(PhaseSequenceAdvancesAsTheVehicleSlows) {
   // the furthest phase reached; see DragProfileGuidance::update.
   for (double v = 7300.0; v > vehicle.guidance.taemVelocity; v -= 50.0) {
     const Phase p = dp.phaseForVelocity(v);
-    CHECK(p == Phase::TemperatureControl || p == Phase::EquilibriumGlide ||
-          p == Phase::Transition || p == Phase::Taem);
+    CHECK(isEntryPhase(p));
   }
 }
 

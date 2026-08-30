@@ -290,7 +290,21 @@ void DragProfile::setScale(double scale) {
 }
 
 Phase DragProfile::phaseForVelocity(double speed) const {
-  if (speed <= params_.taemVelocity) return Phase::Taem;
+  // Below the interface speed the entry is in its LAST phase, not in the
+  // terminal one. Which phase comes next is the autopilot's decision, taken by
+  // asking handover(), and a reference profile is in no position to make it: it
+  // knows a speed and nothing about where the vehicle is or whether anything
+  // can be flown from there.
+  //
+  // This used to return Phase::Taem. Because isEntryPhase(Taem) is false, the
+  // autopilot then stopped treating the flight as an entry and began calling
+  // the terminal strategy directly - without ever asking handover(), and
+  // without terminal_->reset(). It was invisible while handover() fired at the
+  // same speed anyway; it became a bypass the moment the handover was gated on
+  // the capture zone. Measured on the forty kilometre entry of 2026-08-30: the
+  // window shut at t=120.8 s and the vehicle was in TAEM by t=124.8 with
+  // handover() answering false the whole way.
+  if (speed <= params_.taemVelocity) return Phase::Transition;
 
   // The phase names describe which constraint is doing the work, which is what
   // they meant in the Shuttle design too. Early on the structural ceiling is
