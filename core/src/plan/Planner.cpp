@@ -9,6 +9,10 @@
 namespace deorb {
 namespace plan {
 
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+}  // namespace
+
 FlightPlan buildFlightPlan(const PlanRequest &request) {
   FlightPlan out;
   out.runwayEnd = request.runwayEnd;
@@ -71,6 +75,7 @@ FlightPlan buildFlightPlan(const PlanRequest &request) {
       out.boundaries.push_back(b);
     }
     out.reversalSpeeds = entry.reversalSpeeds;
+    out.reversalFirstSign = entry.reversalFirstSign;
   }
 
   // The terminal chain is derived from wheel stop outwards, so it arrives in
@@ -79,6 +84,80 @@ FlightPlan buildFlightPlan(const PlanRequest &request) {
   // read: the chain the way it is derived, the plan the way it is flown.
   for (std::size_t i = terminal.boundaries.size(); i > 0; --i) {
     out.boundaries.push_back(terminal.boundaries[i - 1]);
+  }
+
+  // Every boundary gets a POSITION, which is what a trajectory is.
+  //
+  // Without this the plan states a range, a height, a speed and a lateral
+  // offset, and nothing that answers "where should the vehicle be". Four
+  // control channels then each regulate their own scalar - drag, height above
+  // the glide slope, bank sign, terminal geometry - and no two of them are
+  // holding the same trajectory, because there is not one to hold. Measured on
+  // the deorbit of 2026-08-30: the vehicle finished 2646 km off the approach
+  // plane having never disagreed with any single one of those scalars by much.
+  //
+  // The construction, and its one assumption stated plainly.
+  //
+  // The plan is laid out along the ground track it will actually be flown on:
+  // from the threshold, back down the runway centreline, round the alignment
+  // cone, and then out along the great circle the entry arrives on. Boundaries
+  // inside the terminal area sit on that path by their range-to-go. Boundaries
+  // above it sit on the same great circle at their own range-to-go, offset
+  // sideways by their crossTrack.
+  //
+  // The assumption is that the entry's ground track is a great circle carrying
+  // a lateral offset, rather than the exact curve the reversals produce. It is
+  // the same assumption the crossrange integral in the entry chain already
+  // makes - it integrates an offset from a reference track, not a position -
+  // so this adds no new approximation, it only writes down where that track is.
+  {
+    const Target threshold = request.runway.target(request.runwayEnd);
+    const double radius = request.planet.meanRadius;
+
+    // The approach bearing: the direction the vehicle flies ON final. Walking
+    // backwards from the threshold means walking along its reciprocal.
+    const double back = nav::wrapTwoPi(threshold.heading + kPi);
+
+    for (BoundaryState &b : out.boundaries) {
+      if (b.rangeToGo <= 0.0) {
+        // At or past the threshold: on the runway itself.
+        nav::destination(threshold.lat, threshold.lon, threshold.heading,
+                         -b.rangeToGo, radius, b.lat, b.lon);
+        b.heading = threshold.heading;
+        b.stated = true;
+        continue;
+      }
+
+      // Back along the approach by the range still to fly.
+      double lat = 0.0;
+      double lon = 0.0;
+      nav::destination(threshold.lat, threshold.lon, back, b.rangeToGo, radius, lat, lon);
+
+      // Then across it by the lateral offset. Positive crossTrack is to the
+      // left of the approach, which is the sign convention the entry chain
+      // integrates in.
+      if (std::fabs(b.crossTrack) > 1.0) {
+        const double across = nav::wrapTwoPi(back + 0.5 * kPi);
+        nav::destination(lat, lon, across, b.crossTrack, radius, b.lat, b.lon);
+      } else {
+        b.lat = lat;
+        b.lon = lon;
+      }
+
+      // The heading there: towards the next boundary down the chain, which is
+      // the direction the vehicle is meant to be pointing when it arrives.
+      b.heading = threshold.heading;
+      b.stated = true;
+    }
+
+    // Now the headings, from each boundary towards the one after it. Done in a
+    // second pass because it needs both positions, and the last one keeps the
+    // approach bearing because there is nothing after it.
+    for (std::size_t i = 0; i + 1 < out.boundaries.size(); ++i) {
+      BoundaryState &b = out.boundaries[i];
+      const BoundaryState &next = out.boundaries[i + 1];
+      b.heading = nav::greatCircleBearing(b.lat, b.lon, next.lat, next.lon);
+    }
   }
 
   out.closed = out.wellFormed();

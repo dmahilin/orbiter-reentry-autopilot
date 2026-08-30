@@ -9,6 +9,7 @@
 #define DEORB_CORE_GUIDANCE_IGUIDANCE_H
 
 #include <string>
+#include <vector>
 
 #include "deorb/core/Phase.h"
 #include "deorb/core/Types.h"
@@ -99,6 +100,22 @@ class IGuidance {
   // Told by the autopilot what the terminal phase will consume, so range
   // control can aim to arrive with that much still to fly.
   virtual void setTerminalRange(double range) = 0;
+
+  // The speeds at which the plan reverses the bank, fastest first.
+  //
+  // Until this existed the flown guidance chose its reversals from an azimuth
+  // deadband that knew nothing about where the plan wanted the vehicle to be,
+  // and the two disagreed by the width of the entry. Measured 2026-08-29 on a
+  // 10700 km run: the vehicle entered 954 km off the approach plane, the
+  // deadband law corrected that to 932 km on the OTHER side - a swing of 1886
+  // km - and then spent the rest of the entry flying back at 30 to 57 degrees
+  // to the target. At 57 degrees only 54 per cent of the ground speed closes
+  // range, and 575 km of the 615 km undershoot was ground track flown sideways.
+  //
+  // An empty schedule means there is no plan, and the deadband stays as the
+  // fallback. That is deliberate: a strategy asked to fly without a plan should
+  // fly the way it always did rather than not at all.
+  virtual void setReversalSchedule(const std::vector<double> &speeds, int firstSign) = 0;
 
   // What this strategy can reach from the given state: the range window and the
   // crossrange it can take out. The deorbit burn aims into this and nothing

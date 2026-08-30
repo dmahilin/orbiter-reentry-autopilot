@@ -38,6 +38,13 @@ struct FlightPlan {
   // anything - which is the defect this field exists to make fixable.
   std::vector<double> reversalSpeeds;
 
+  // Which way the schedule banks before its first reversal, +1 or -1.
+  //
+  // Carried because the schedule is not symmetric: it was solved for one side,
+  // and flown from the other it is its own mirror image and delivers the offset
+  // with the wrong sign. The speeds alone do not say which.
+  int reversalFirstSign = 1;
+
   // True when the chain closes: every segment can be flown from the arrival
   // state of the one before it, inside the corridor, with no concession spent.
   //

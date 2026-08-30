@@ -133,6 +133,33 @@ void DragProfileGuidance::updateBankSign(const VehicleState &state,
   // lateral loop hold a heading away from the target instead of nulling it, so
   // the vehicle flies further to cover the same range. Nothing here commands a
   // bank: the magnitude is still the range loop's alone.
+  // The plan's schedule when there is one, the deadband when there is not.
+  //
+  // A schedule is a sequence of speeds, fastest first, and the sign flips at
+  // each: the vehicle banks one way down to the first, the other way down to
+  // the second, and back again after it.
+  //
+  // Keyed on SPEED and not on the azimuth error, which is the whole change. The
+  // deadband law reverses once the error is already large, so it corrects what
+  // has happened; a schedule reverses where the plan says, so the error is not
+  // allowed to grow in the first place. Measured with the deadband on a 10700
+  // km run: 954 km of offset at entry became 932 km on the other side, a swing
+  // of 1886 km, and the way back was flown at up to 57 degrees to the target,
+  // which closes range at 54 per cent of ground speed.
+  //
+  // An empty schedule means no plan, and then the deadband stays. A strategy
+  // asked to fly without a plan should fly the way it always did.
+  if (!reversalSchedule_.empty()) {
+    int flips = 0;
+    for (double at : reversalSchedule_) {
+      if (state.groundSpeed < at) ++flips;
+    }
+    bankSign_ = (flips % 2 == 0) ? scheduleFirstSign_ : -scheduleFirstSign_;
+    diagnostics_.bankSign = bankSign_;
+    diagnostics_.lateralReversalPending = false;
+    return;
+  }
+
   const double deadband = std::max(params_.azimuthDeadband(state.groundSpeed), deadbandFloor);
 
   // Positive bank puts the right wing down and turns the vehicle right, which

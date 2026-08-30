@@ -259,6 +259,24 @@ bool Autopilot::engage(const VehicleState &state) {
         request.hacSide = provisional.hacSide;
         flightPlan_ = plan::buildFlightPlan(request);
 
+        // And the schedule goes to the guidance that flies it.
+        //
+        // This is the join the lateral channel never had. The plan solves two
+        // reversal speeds so the vehicle arrives on the offset it was asked for
+        // with its heading along the approach; the flown law reversed on an
+        // azimuth deadband that knew nothing about them.
+        //
+        // Handed over only when the plan CLOSED. A refused plan has no schedule
+        // worth flying - its reversal speeds are the closest the solver got, not
+        // a solution - and the deadband is a better answer than a wrong
+        // schedule.
+        if (flightPlan_.closed && !flightPlan_.reversalSpeeds.empty()) {
+          guidance_->setReversalSchedule(flightPlan_.reversalSpeeds,
+                                        flightPlan_.reversalFirstSign);
+        } else {
+          guidance_->setReversalSchedule({}, 1);
+        }
+
         // What the planner was actually handed, and what the same profile says
         // about itself. Two lines, because the plan reports an entry range a
         // third of the shortest the profile claims it can fly, and the two

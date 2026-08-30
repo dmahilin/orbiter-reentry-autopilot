@@ -40,6 +40,9 @@ struct EntryChain {
   // knows nothing about them.
   std::vector<double> reversalSpeeds;
 
+  // Which way it banks first, +1 or -1.
+  int reversalFirstSign = 1;
+
   bool closed = false;
   Margin refusal;
 };

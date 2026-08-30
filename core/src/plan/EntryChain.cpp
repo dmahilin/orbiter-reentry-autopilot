@@ -27,7 +27,8 @@ namespace {
 // comment this replaces said exactly that and left it to this step.
 void lateralOutcome(const guidance::DragProfile &reference, double v0, double vEnd,
                     double radius, double sinBank, double firstSign, double high,
-                    double low, int steps, double &headingEnd, double &crossEnd) {
+                    double low, int steps, double &headingEnd, double &crossEnd,
+                    double *peakOut = nullptr) {
   const double step = (v0 - vEnd) / steps;
   double heading = 0.0;
   double cross = 0.0;
@@ -39,6 +40,7 @@ void lateralOutcome(const guidance::DragProfile &reference, double v0, double vE
     const double sign = v > high ? firstSign : (v > low ? -firstSign : firstSign);
     heading += sign * reference.liftToDragAt(v) * sinBank * step / v;
     cross += std::sin(heading) * integrand * step;
+    if (peakOut && std::fabs(cross) > *peakOut) *peakOut = std::fabs(cross);
   }
   headingEnd = heading;
   crossEnd = cross;
@@ -109,12 +111,41 @@ bool solveReversals(const guidance::DragProfile &reference, double v0, double vE
   // simply missing the curve.
   constexpr double kHeadingRange = 2000000.0;  // [m], what a radian of heading costs
 
+  // The excursion on the way is part of the cost, not a free by-product.
+  //
+  // Without this term the solver takes whichever pair arrives on target, however
+  // far it wanders first, and on a 10700 km entry it chose a swing of 1515 km
+  // off the great circle. Flown, that was catastrophic: the two long entries in
+  // the shipped set went from 161 and 289 km of miss to 1209 and 1794 km, while
+  // the short one - too short for the excursion to develop - improved from 22.5
+  // km to 1.1 km and landed on the runway.
+  //
+  // Expressed as a ratio of distances rather than as a bare weight, because a
+  // bare weight is unreadable: the first attempt used a quarter, which with an
+  // excursion of 1.5e6 m against an arrival error of 1.2e4 m made the excursion
+  // term four thousand times the arrival term and the solver stopped finding
+  // any solution at all.
+  //
+  // kExcursionRatio says how many metres of excursion are worth one metre of
+  // arrival error. At thirty, the 1515 km swing this solver was choosing counts
+  // as about 50 km of miss - enough to be rejected in favour of a tamer pair,
+  // not enough to swamp the arrival condition.
+  //
+  // CANDIDATE. The shape of the term is what matters and is argued for; the
+  // thirty is not measured. It errs towards keeping the vehicle near its great
+  // circle, which is where its range authority is.
+  constexpr double kExcursionRatio = 30.0;
+  constexpr double kExcursionWeight = 1.0 / (kExcursionRatio * kExcursionRatio);
+
   const auto costOf = [&](double v1, double v2, double &h, double &c) {
-    lateralOutcome(reference, v0, vEnd, radius, sinBank, firstSign, v1, v2, steps, h, c);
+    double peak = 0.0;
+    lateralOutcome(reference, v0, vEnd, radius, sinBank, firstSign, v1, v2, steps, h, c, &peak);
     const double dc = c - wantCross;
     const double dh = h * kHeadingRange;
-    return dc * dc + dh * dh;
+    const double excess = std::max(peak - std::fabs(wantCross), 0.0);
+    return dc * dc + dh * dh + kExcursionWeight * excess * excess;
   };
+
 
   const double mean = std::sqrt(v0 * vEnd);
   double bestV1 = 0.5 * (v0 + mean);
@@ -229,6 +260,7 @@ EntryChain buildEntryChain(guidance::DragProfile reference, const VehicleProfile
   // a schedule: the crossrange swung from +954 km to -932 km, and 575 km of the
   // 615 km undershoot was ground track flown sideways.
   const double firstSign = crossrangeTarget >= 0.0 ? 1.0 : -1.0;
+  chain.reversalFirstSign = firstSign >= 0.0 ? 1 : -1;
   double reversalHigh = 0.0;
   double reversalLow = 0.0;
   bool scheduled = false;

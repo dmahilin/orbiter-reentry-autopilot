@@ -19,6 +19,8 @@
 #ifndef DEORB_CORE_GUIDANCE_DRAGPROFILEGUIDANCE_H
 #define DEORB_CORE_GUIDANCE_DRAGPROFILEGUIDANCE_H
 
+#include <vector>
+
 #include "deorb/core/guidance/DragProfile.h"
 #include "deorb/core/guidance/IGuidance.h"
 
@@ -40,6 +42,10 @@ class DragProfileGuidance : public IGuidance {
   void reset(const VehicleState &state, const nav::NavSolution &navSolution) override;
 
   void setTerminalRange(double range) override { terminalRange_ = range; }
+  void setReversalSchedule(const std::vector<double> &speeds, int firstSign) override {
+    reversalSchedule_ = speeds;
+    scheduleFirstSign_ = firstSign >= 0 ? 1 : -1;
+  }
 
   double terminalInterfaceAltitude(const VehicleState &state) const override;
 
@@ -100,6 +106,14 @@ class DragProfileGuidance : public IGuidance {
 
   Phase phase_ = Phase::Standby;
   int bankSign_ = 1;
+
+  // The plan's reversal speeds, fastest first. Empty until a plan hands them
+  // over, and empty is what the deadband fallback keys on.
+  std::vector<double> reversalSchedule_;
+
+  // Which way the schedule banks before its first reversal. The schedule was
+  // solved for a side, and starting on the other one flies its mirror image.
+  int scheduleFirstSign_ = 1;
   double commandedBank_ = 0.0;  // magnitude and sign, rate limited [rad]
   double commandedSpeedbrake_ = 0.0;  // rate limited towards the demand
   bool started_ = false;
