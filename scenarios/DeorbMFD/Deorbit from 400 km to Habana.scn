@@ -59,6 +59,7 @@ END_HUD
 BEGIN_MFD Left
   TYPE User
   MODE Reentry AP
+  TARGET Habana
 END_MFD
 
 BEGIN_MFD Right
