@@ -119,6 +119,17 @@ g.fillText('latitude', 0, 0); g.restore();
 // The track, coloured by phase.
 g.save();
 g.beginPath(); g.rect(B.l, B.t, B.r-B.l, B.b-B.t); g.clip();
+// No planned ground track is drawn, and that is deliberate.
+//
+// The plan holds ranges and crossranges, not positions. Reconstructing a ground
+// track from them means offsetting each flown point perpendicular to its own
+// heading, and that heading has to be estimated from neighbouring samples of a
+// decimated recording. Where the track barely moves the estimate flips, and
+// with offsets of thousands of kilometres the result was a line that jumped
+// across the map - a drawing artefact that looked like data.
+//
+// The crossrange comparison is exact and is drawn in its own panel below.
+
 let prev = null;
 for (let i = 0; i < LON.length; i++){
   const p = P(LON[i], D.lat[i]);
@@ -208,6 +219,17 @@ document.getElementById('key').innerHTML = seen.map(p =>
   v.setLineDash([]);
   v.fillStyle = '#7ed957'; v.textAlign='right'; v.textBaseline='top';
   v.font = '12px system-ui'; v.fillText('RUNWAY', rw[0]-7, b2.t+4);
+
+  if (D.plan_alt){
+    v.strokeStyle = '#f0f4f8'; v.lineWidth = 1.8; v.setLineDash([6,5]);
+    v.beginPath(); let started = false;
+    for (let i = 0; i < D.plan_alt.length; i++){
+      if (D.plan_alt[i] === null){ started = false; continue; }
+      const q = Q(R[i], D.plan_alt[i]);
+      if (started) v.lineTo(q[0], q[1]); else { v.moveTo(q[0], q[1]); started = true; }
+    }
+    v.stroke(); v.setLineDash([]);
+  }
 
   let prev = null;
   for (let i = 0; i < R.length; i++){

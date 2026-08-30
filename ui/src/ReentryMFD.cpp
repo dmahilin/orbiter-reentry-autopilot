@@ -126,7 +126,8 @@ bool ReentryMFD::ConsumeButton(int bt, int event) {
     return true;
   }
   if (bt == 2) {
-    page_ = page_ == Page::Status ? Page::Plan : Page::Status;
+    page_ = page_ == Page::Status ? Page::Plan
+            : page_ == Page::Plan ? Page::Route : Page::Status;
     InvalidateButtons();
     InvalidateDisplay();
     return true;
@@ -161,7 +162,8 @@ bool ReentryMFD::ConsumeKeyBuffered(DWORD key) {
     return true;
   }
   if (key == OAPI_KEY_P) {
-    page_ = page_ == Page::Status ? Page::Plan : Page::Status;
+    page_ = page_ == Page::Status ? Page::Plan
+            : page_ == Page::Plan ? Page::Route : Page::Status;
     InvalidateButtons();
     InvalidateDisplay();
     return true;
@@ -978,6 +980,8 @@ bool ReentryMFD::Update(oapi::Sketchpad *skp) {
 
   if (page_ == Page::Plan) {
     drawPlanView(skp);
+  } else if (page_ == Page::Route) {
+    drawRoutePage(skp);
     return true;
   }
 
@@ -998,6 +1002,132 @@ OAPI_MSGTYPE ReentryMFD::MsgProc(UINT msg, UINT mfd, WPARAM wparam, LPARAM lpara
       break;
   }
   return 0;
+}
+
+void ReentryMFD::drawRoutePage(oapi::Sketchpad *skp) {
+  deorb::adapter::VesselContext &ctx = deorb::adapter::System::instance().context(pV);
+  const deorb::plan::FlightPlan &plan = ctx.autopilot.flightPlan();
+
+  const int left = charWidth_;
+  const int right = static_cast<int>(W) - charWidth_;
+  const int top = lineHeight_ * 2;
+  const int bottom = static_cast<int>(H) - lineHeight_ * 2;
+  skp->SetTextColor(GetDefaultColour(1));
+  skp->Text(left, lineHeight_ / 2, "ROUTE", 5);
+
+  if (plan.boundaries.size() < 2) {
+    skp->Text(left, top + lineHeight_, "no flight plan yet", 18);
+    skp->Text(left, top + lineHeight_ * 2, "engage to build one", 19);
+    return;
+  }
+
+  // Everything drawn in an equirectangular frame around the route. Longitudes
+  // are unwrapped against the first boundary so a route across the date line
+  // stays one line.
+  const double lat0 = plan.boundaries.front().lat;
+  const double lon0 = plan.boundaries.front().lon;
+  const double cosLat = std::max(std::cos(lat0), 0.2);
+  const auto unwrap = [&](double lon) {
+    while (lon - lon0 > kPi) lon -= 2.0 * kPi;
+    while (lon0 - lon > kPi) lon += 2.0 * kPi;
+    return lon;
+  };
+
+  double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+  const auto take = [&](double lat, double lon) {
+    const double x = unwrap(lon) * cosLat;
+    minX = std::min(minX, x);
+    maxX = std::max(maxX, x);
+    minY = std::min(minY, lat);
+    maxY = std::max(maxY, lat);
+  };
+  for (const deorb::plan::BoundaryState &b : plan.boundaries) take(b.lat, b.lon);
+  take(ctx.state.lat, ctx.state.lon);
+
+  const double spanX = std::max(maxX - minX, 1e-4);
+  const double spanY = std::max(maxY - minY, 1e-4);
+  const double scale = std::min((right - left) / spanX, (bottom - top) / spanY) * 0.9;
+  const double midX = 0.5 * (minX + maxX);
+  const double midY = 0.5 * (minY + maxY);
+  const auto px = [&](double lat, double lon) {
+    return static_cast<int>((left + right) / 2 + (unwrap(lon) * cosLat - midX) * scale);
+  };
+  const auto py = [&](double lat) {
+    return static_cast<int>((top + bottom) / 2 - (lat - midY) * scale);
+  };
+
+  // The route: boundary positions joined along great circles, eight samples a
+  // leg, which at this screen size is indistinguishable from the true arc.
+  skp->SetPen(GetDefaultPen(2));
+  for (std::size_t i = 0; i + 1 < plan.boundaries.size(); ++i) {
+    const deorb::plan::BoundaryState &a = plan.boundaries[i];
+    const deorb::plan::BoundaryState &b = plan.boundaries[i + 1];
+    double prevLat = a.lat, prevLon = a.lon;
+    for (int k = 1; k <= 8; ++k) {
+      const double f = static_cast<double>(k) / 8.0;
+      // Spherical interpolation through unit vectors.
+      const double ax = std::cos(a.lat) * std::cos(a.lon);
+      const double ay = std::cos(a.lat) * std::sin(a.lon);
+      const double az = std::sin(a.lat);
+      const double bx = std::cos(b.lat) * std::cos(b.lon);
+      const double by = std::cos(b.lat) * std::sin(b.lon);
+      const double bz = std::sin(b.lat);
+      const double dot = std::clamp(ax * bx + ay * by + az * bz, -1.0, 1.0);
+      const double ang = std::acos(dot);
+      double vx, vy, vz;
+      if (ang < 1e-9) {
+        vx = bx; vy = by; vz = bz;
+      } else {
+        const double s0 = std::sin((1.0 - f) * ang) / std::sin(ang);
+        const double s1 = std::sin(f * ang) / std::sin(ang);
+        vx = s0 * ax + s1 * bx;
+        vy = s0 * ay + s1 * by;
+        vz = s0 * az + s1 * bz;
+      }
+      const double lat = std::asin(vz / std::sqrt(vx * vx + vy * vy + vz * vz));
+      const double lon = std::atan2(vy, vx);
+      skp->Line(px(prevLat, prevLon), py(prevLat), px(lat, lon), py(lat));
+      prevLat = lat;
+      prevLon = lon;
+    }
+  }
+
+  // Boundary marks.
+  for (const deorb::plan::BoundaryState &b : plan.boundaries) {
+    const int x = px(b.lat, b.lon);
+    const int y = py(b.lat);
+    skp->Rectangle(x - 2, y - 2, x + 2, y + 2);
+  }
+
+  // The runway: the plan's last boundary sits on it.
+  {
+    const deorb::plan::BoundaryState &end = plan.boundaries.back();
+    const int x = px(end.lat, end.lon);
+    const int y = py(end.lat);
+    skp->Line(x - 5, y, x + 5, y);
+    skp->Line(x, y - 5, x, y + 5);
+    skp->Text(x + 6, y - lineHeight_ / 2, "RWY", 3);
+  }
+
+  // The vehicle, with its heading.
+  {
+    const int x = px(ctx.state.lat, ctx.state.lon);
+    const int y = py(ctx.state.lat);
+    skp->Ellipse(x - 3, y - 3, x + 3, y + 3);
+    const double h = ctx.state.heading;
+    const int hx = x + static_cast<int>(12.0 * std::sin(h));
+    const int hy = y - static_cast<int>(12.0 * std::cos(h));
+    skp->Line(x, y, hx, hy);
+  }
+
+  // The numbers a route page owes: how far and how far off.
+  char text[64];
+  std::snprintf(text, sizeof(text), "range %.0f km", ctx.autopilot.navSolution().rangeToGo / 1000.0);
+  skp->Text(left, bottom + lineHeight_ / 4, text, static_cast<int>(std::strlen(text)));
+  std::snprintf(text, sizeof(text), "cross %.0f km",
+                ctx.autopilot.navSolution().crossrange / 1000.0);
+  skp->Text(left + (right - left) / 2, bottom + lineHeight_ / 4, text,
+            static_cast<int>(std::strlen(text)));
 }
 
 void ReentryMFD::ReadStatus(FILEHANDLE scn) {

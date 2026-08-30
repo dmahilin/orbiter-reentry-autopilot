@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flown against planned</title>
+<style>
+  :root{--bg:#0b0e12;--panel:#121820;--edge:#1d2531;--ink:#e4eaf2;--dim:#8493a6;
+        --flown:#4d9de0;--plan:#f0f4f8;--ref:#f2c14e;--bad:#ff5c47;}
+  *{box-sizing:border-box} html,body{margin:0}
+  body{background:var(--bg);color:var(--ink);font:14px/1.55 "Segoe UI",system-ui,sans-serif}
+  header{padding:22px 28px 8px}
+  h1{margin:0;font-size:19px;font-weight:600}
+  header p{margin:7px 0 0;color:var(--dim);max-width:94ch}
+  .wrap{display:grid;grid-template-columns:1fr 1fr;gap:18px;padding:18px 28px 30px}
+  .panel{background:var(--panel);border:1px solid var(--edge);border-radius:10px;
+         padding:14px 16px 12px;min-width:0}
+  .panel h2{margin:0;font-size:12px;font-weight:600;letter-spacing:.5px;
+            text-transform:uppercase;color:var(--dim)}
+  .panel .sub{margin:5px 0 10px;font-size:12.5px;color:var(--dim)}
+  canvas{width:100%;display:block}
+  .wide{grid-column:1/-1}
+  .key{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--dim);margin-top:9px}
+  .key i{display:inline-block;width:20px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+  .key i.dash{background:repeating-linear-gradient(90deg,var(--plan) 0 5px,transparent 5px 9px)}
+  @media(max-width:980px){.wrap{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><h1 id="ttl">Flown against planned</h1>
+<p>Every channel the plan states, with what the vehicle did beside what it was
+   told to do. The planned curves are recovered by subtracting the recorded gaps
+   from the flown values, so the two were computed in the same frame at the same
+   instant and the difference is exact.</p></header>
+<div class="wrap">
+  <div class="panel wide"><h2>Crossrange &mdash; flown against planned</h2>
+    <p class="sub">The channel with no control between the transition and the terminal area.</p>
+    <canvas id="cross" height="330"></canvas>
+    <div class="key"><span><i style="background:var(--flown)"></i>flown</span>
+      <span><i class="dash"></i>planned</span></div></div>
+
+  <div class="panel"><h2>Height above the runway</h2>
+    <canvas id="height" height="290"></canvas>
+    <div class="key"><span><i style="background:var(--flown)"></i>flown</span>
+      <span><i class="dash"></i>planned</span>
+      <span><i style="background:var(--ref)"></i>terminal reference</span></div></div>
+
+  <div class="panel"><h2>Speed</h2>
+    <canvas id="speed" height="290"></canvas>
+    <div class="key"><span><i style="background:var(--flown)"></i>flown</span>
+      <span><i class="dash"></i>planned</span></div></div>
+
+  <div class="panel"><h2>Drag acceleration against its reference</h2>
+    <canvas id="drag" height="290"></canvas>
+    <div class="key"><span><i style="background:var(--flown)"></i>flown</span>
+      <span><i style="background:var(--ref)"></i>reference</span></div></div>
+
+  <div class="panel"><h2>Bank, and the heading error it is meant to answer</h2>
+    <canvas id="bank" height="290"></canvas>
+    <div class="key"><span><i style="background:var(--flown)"></i>bank</span>
+      <span><i style="background:var(--ref)"></i>azimuth error</span></div></div>
+
+  <div class="panel wide"><h2>Altitude against range still to fly</h2>
+    <canvas id="prof" height="300"></canvas></div>
+</div>
+<script>
+const D = __DATA__;
+document.title = D.title;
+document.getElementById('ttl').textContent = D.title;
+const S = D.s, T = S.t;
+
+function pen(id){
+  const cv = document.getElementById(id); if (!cv) return null;
+  const r = devicePixelRatio || 1, w = cv.clientWidth, h = cv.height;
+  cv.width = w*r; cv.height = h*r; cv.style.height = h+'px';
+  const g = cv.getContext('2d'); g.scale(r,r);
+  return {g:g, b:{l:66, r:w-16, t:14, b:h-34}};
+}
+function axes(g,b,xa,xb,ya,yb,xl,yl,f){
+  f = f || (v => v.toFixed(0));
+  g.font='11px system-ui'; g.lineWidth=1;
+  for(let i=0;i<=5;i++){
+    const y=b.t+(b.b-b.t)*i/5;
+    g.strokeStyle='#1b2634'; g.beginPath(); g.moveTo(b.l,y); g.lineTo(b.r,y); g.stroke();
+    g.fillStyle='#8493a6'; g.textAlign='right'; g.textBaseline='middle';
+    g.fillText(f(ya+(yb-ya)*i/5), b.l-7, y);
+  }
+  for(let i=0;i<=5;i++){
+    const x=b.l+(b.r-b.l)*i/5;
+    g.strokeStyle='#1b2634'; g.beginPath(); g.moveTo(x,b.t); g.lineTo(x,b.b); g.stroke();
+    g.fillStyle='#8493a6'; g.textAlign='center'; g.textBaseline='top';
+    g.fillText((xa+(xb-xa)*i/5).toFixed(0), x, b.b+6);
+  }
+  g.fillStyle='#8493a6'; g.textAlign='center'; g.fillText(xl,(b.l+b.r)/2,b.b+19);
+  g.save(); g.translate(15,(b.t+b.b)/2); g.rotate(-Math.PI/2);
+  g.textBaseline='top'; g.fillText(yl,0,0); g.restore();
+}
+function span(arrays){
+  let lo=Infinity, hi=-Infinity;
+  arrays.forEach(a => a.forEach(v => { if (v===null||v===undefined) return;
+    if (v<lo) lo=v; if (v>hi) hi=v; }));
+  if (!isFinite(lo)) { lo=0; hi=1; }
+  const m=(hi-lo)*0.07||1; return [lo-m, hi+m];
+}
+function draw(g,b,X,Y,x0,x1,y0,y1,colour,width,dash){
+  g.strokeStyle=colour; g.lineWidth=width||1.8;
+  if (dash) g.setLineDash(dash); else g.setLineDash([]);
+  g.beginPath(); let pen=false;
+  for(let i=0;i<X.length;i++){
+    const v=Y[i];
+    if (v===null||v===undefined){ pen=false; continue; }
+    const px=b.l+(X[i]-x0)/(x1-x0)*(b.r-b.l);
+    const py=b.b-(v-y0)/(y1-y0)*(b.b-b.t);
+    if(pen) g.lineTo(px,py); else { g.moveTo(px,py); pen=true; }
+  }
+  g.stroke(); g.setLineDash([]);
+}
+function marks(g,b,x0,x1,y0,y1){
+  g.font='10.5px system-ui'; g.textAlign='left'; g.textBaseline='top';
+  D.marks.forEach(m => {
+    const px=b.l+(m.t-x0)/(x1-x0)*(b.r-b.l);
+    if (px<b.l||px>b.r) return;
+    g.strokeStyle='#2a3646'; g.setLineDash([2,4]); g.beginPath();
+    g.moveTo(px,b.t); g.lineTo(px,b.b); g.stroke(); g.setLineDash([]);
+    g.fillStyle='#6d7c8f'; g.save(); g.translate(px+3,b.t+3); g.fillText(m.name,0,0); g.restore();
+  });
+}
+const t0=T[0], t1=T[T.length-1];
+
+(function(){ const p=pen('cross'); if(!p) return;
+  const pc = S.pc.map(v => v===null?null:v/1000);
+  const r=span([S.cross, pc]);
+  axes(p.g,p.b,t0,t1,r[1],r[0],'time, s','crossrange, km');
+  marks(p.g,p.b,t0,t1,r[0],r[1]);
+  draw(p.g,p.b,T,pc,t0,t1,r[0],r[1],'#f0f4f8',1.8,[6,5]);
+  draw(p.g,p.b,T,S.cross,t0,t1,r[0],r[1],'#4d9de0',2.0);
+})();
+
+(function(){ const p=pen('height'); if(!p) return;
+  const r=span([S.hagl, S.ph, S.href]);
+  axes(p.g,p.b,t0,t1,r[1]/1000,r[0]/1000,'time, s','height, km',v=>v.toFixed(0));
+  marks(p.g,p.b,t0,t1,r[0],r[1]);
+  draw(p.g,p.b,T,S.href,t0,t1,r[0],r[1],'#f2c14e',1.3);
+  draw(p.g,p.b,T,S.ph,t0,t1,r[0],r[1],'#f0f4f8',1.8,[6,5]);
+  draw(p.g,p.b,T,S.hagl,t0,t1,r[0],r[1],'#4d9de0',2.0);
+})();
+
+(function(){ const p=pen('speed'); if(!p) return;
+  const r=span([S.spd, S.pv]);
+  axes(p.g,p.b,t0,t1,r[1],r[0],'time, s','speed, m/s');
+  marks(p.g,p.b,t0,t1,r[0],r[1]);
+  draw(p.g,p.b,T,S.pv,t0,t1,r[0],r[1],'#f0f4f8',1.8,[6,5]);
+  draw(p.g,p.b,T,S.spd,t0,t1,r[0],r[1],'#4d9de0',2.0);
+})();
+
+(function(){ const p=pen('drag'); if(!p) return;
+  const r=span([S.drag, S.dref]);
+  axes(p.g,p.b,t0,t1,r[1],r[0],'time, s','drag, m/s^2',v=>v.toFixed(1));
+  marks(p.g,p.b,t0,t1,r[0],r[1]);
+  draw(p.g,p.b,T,S.dref,t0,t1,r[0],r[1],'#f2c14e',1.5);
+  draw(p.g,p.b,T,S.drag,t0,t1,r[0],r[1],'#4d9de0',1.8);
+})();
+
+(function(){ const p=pen('bank'); if(!p) return;
+  const r=span([S.bank, S.az]);
+  axes(p.g,p.b,t0,t1,r[1],r[0],'time, s','degrees');
+  marks(p.g,p.b,t0,t1,r[0],r[1]);
+  const zy=p.b.b-(0-r[0])/(r[1]-r[0])*(p.b.b-p.b.t);
+  p.g.strokeStyle='#39465a'; p.g.setLineDash([4,4]); p.g.beginPath();
+  p.g.moveTo(p.b.l,zy); p.g.lineTo(p.b.r,zy); p.g.stroke(); p.g.setLineDash([]);
+  draw(p.g,p.b,T,S.az,t0,t1,r[0],r[1],'#f2c14e',1.4);
+  draw(p.g,p.b,T,S.bank,t0,t1,r[0],r[1],'#4d9de0',1.8);
+})();
+
+(function(){ const p=pen('prof'); if(!p) return;
+  const rx=span([S.rng]), ry=span([S.alt]);
+  axes(p.g,p.b,rx[1],rx[0],ry[1]/1000,ry[0]/1000,'range still to fly, km','altitude, km');
+  const X=S.rng.map(v=>rx[1]-(v-rx[0]));
+  draw(p.g,p.b,X,S.alt,rx[0],rx[1],ry[0],ry[1],'#4d9de0',2.0);
+})();
+</script>
+</body>
+</html>

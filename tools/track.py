@@ -73,6 +73,39 @@ def find_runway():
 
 runway = find_runway()
 
+# The planned track, from the gaps the recorder carries.
+#
+# plan_dcross is flown minus planned, both measured perpendicular to the same
+# reference at the same instant, so moving each flown point sideways by minus
+# that gap puts it where the plan wanted it. Exact rather than reconstructed:
+# the two numbers were computed together in one frame.
+RE = 6371000.0
+pdc = col('plan_dcross')
+pdh = col('plan_dh')
+ptg = col('plan_to_go')
+hagl = col('h_agl')
+
+plan_lat, plan_lon, plan_alt = [], [], []
+for i in range(len(rows)):
+    if ptg[i] == 0.0:
+        plan_lat.append(None); plan_lon.append(None); plan_alt.append(None)
+        continue
+    # The local track heading, from the motion, so the offset goes across it.
+    j = min(i + 5, len(rows) - 1)
+    k = max(i - 5, 0)
+    dy = math.radians(lat[j] - lat[k])
+    dx = math.radians(lon[j] - lon[k]) * math.cos(math.radians(lat[i]))
+    n = math.hypot(dx, dy)
+    if n < 1e-12:
+        plan_lat.append(None); plan_lon.append(None); plan_alt.append(None)
+        continue
+    # Perpendicular to the track, to the left of it.
+    px, py = -dy / n, dx / n
+    d = -pdc[i] / RE   # radians of arc
+    plan_lat.append(lat[i] + math.degrees(d * py))
+    plan_lon.append(lon[i] + math.degrees(d * px / max(math.cos(math.radians(lat[i])), 1e-6)))
+    plan_alt.append(hagl[i] - pdh[i])
+
 marks = []
 for i in range(1, len(rows)):
     if phase[i] != phase[i - 1]:
@@ -95,6 +128,9 @@ data = {
   'runway': runway,
   'alt_all': [round(alt[i], 0) for i in idx],
   'rng_all': [round(rng[i], 2) for i in idx],
+  'plan_lat': [None if plan_lat[i] is None else round(plan_lat[i], 4) for i in idx],
+  'plan_lon': [None if plan_lon[i] is None else round(plan_lon[i], 4) for i in idx],
+  'plan_alt': [None if plan_alt[i] is None else round(plan_alt[i], 0) for i in idx],
   'start': {'lon': lonu[0], 'lat': lat[0], 'alt': alt[0], 'rng': rng[0]},
   'end': {'lon': lonu[-1], 'lat': lat[-1], 'alt': alt[-1], 'rng': rng[-1]},
 }

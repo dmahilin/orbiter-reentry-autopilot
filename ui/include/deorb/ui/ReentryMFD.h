@@ -73,12 +73,18 @@ class ReentryMFD : public MFD2 {
   // because an MFD has no dialogs, and because choosing a runway is something a
   // pilot does while looking at the plan view and the energy - not in a modal
   // box that hides both.
-  enum class Page { Status = 0, Plan = 1, Site = 2 };
+  enum class Page { Status = 0, Plan = 1, Route = 2, Site = 3 };
 
   void drawStatusBlock(oapi::Sketchpad *skp, int &line);
   void drawDragProfile(oapi::Sketchpad *skp, int top,
                        const deorb::guidance::IGuidance *g, double radius);
   void drawPlanView(oapi::Sketchpad *skp);
+
+  // The whole route on one small screen: the flight plan's boundary positions
+  // joined along great circles, the vehicle where it actually is, the runway
+  // where it actually is. Nothing here computes guidance; it reads the plan the
+  // autopilot already built and draws it.
+  void drawRoutePage(oapi::Sketchpad *skp);
   void drawSitePage(oapi::Sketchpad *skp);
   void writeLine(oapi::Sketchpad *skp, int line, const char *label, const char *value);
 

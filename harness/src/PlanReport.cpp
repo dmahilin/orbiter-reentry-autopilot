@@ -204,10 +204,13 @@ int main(int argc, char **argv) {
   std::printf("  \"boundaries\": [\n");
   for (std::size_t i = 0; i < flightPlan.boundaries.size(); ++i) {
     const deorb::plan::BoundaryState &b = flightPlan.boundaries[i];
-    std::printf("    {\"name\": \"%s\", \"range\": %.1f, \"height\": %.1f, \"speed\": %.1f, "
-                "\"cross\": %.1f, \"energy\": %.1f}%s\n",
-                deorb::plan::milestoneName(b.milestone), b.rangeToGo, b.height, b.speed,
-                b.crossTrack, b.energyHeight, i + 1 < flightPlan.boundaries.size() ? "," : "");
+    std::printf("    {\"name\": \"%s\", \"range\": %.1f, \"height\": %.1f, "
+                "\"speed\": %.1f, \"cross\": %.1f, \"energy\": %.1f, "
+                "\"lat\": %.5f, \"lon\": %.5f, \"hdg\": %.2f}%s\n",
+                deorb::plan::milestoneName(b.milestone), b.rangeToGo, b.height,
+                b.speed, b.crossTrack, b.energyHeight,
+                b.lat / kDeg, b.lon / kDeg, b.heading / kDeg,
+                i + 1 < flightPlan.boundaries.size() ? "," : "");
   }
   std::printf("  ],\n");
 

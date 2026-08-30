@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The planned trajectory</title>
+<style>
+  :root{--bg:#0b0e12;--panel:#121820;--edge:#1d2531;--ink:#e4eaf2;--dim:#8493a6;
+        --sea:#101821;--plan:#4d9de0;--mark:#f2c14e;--rwy:#7ed957;--rev:#ff5c47;}
+  *{box-sizing:border-box} html,body{margin:0}
+  body{background:var(--bg);color:var(--ink);font:14px/1.55 "Segoe UI",system-ui,sans-serif}
+  header{padding:24px 30px 10px}
+  h1{margin:0;font-size:20px;font-weight:600}
+  header p{margin:8px 0 0;color:var(--dim);max-width:92ch}
+  .strip{display:flex;gap:30px;flex-wrap:wrap;padding:14px 30px}
+  .strip b{display:block;font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
+  .strip span{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.4px}
+  .panel{margin:12px 30px 24px;background:var(--panel);border:1px solid var(--edge);
+         border-radius:10px;padding:15px 17px 12px}
+  .panel h2{margin:0 0 10px;font-size:12px;font-weight:600;letter-spacing:.5px;
+            text-transform:uppercase;color:var(--dim)}
+  canvas{width:100%;display:block;border-radius:6px}
+  .scroll{overflow-x:auto}
+  table{border-collapse:collapse;font-size:12.5px;width:100%;min-width:720px}
+  th,td{text-align:right;padding:5px 9px;border-bottom:1px solid var(--edge);
+        font-variant-numeric:tabular-nums}
+  th:first-child,td:first-child{text-align:left}
+  th{color:var(--dim);font-weight:600}
+  .key{display:flex;gap:18px;flex-wrap:wrap;font-size:12px;color:var(--dim);margin-top:10px}
+  .key i{display:inline-block;width:20px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+</style>
+</head>
+<body>
+<header><h1>The planned trajectory</h1>
+<p>What the autopilot intends to fly, before anything is flown. Every boundary
+   now states a position as well as a range, a height, a speed and a lateral
+   offset &mdash; which is what makes it a trajectory rather than a set of
+   scalars for four control channels to regulate separately.</p></header>
+<div class="strip" id="numbers"></div>
+
+<div class="panel">
+  <h2>Ground track, Mercator</h2>
+  <canvas id="map" height="560"></canvas>
+  <div class="key">
+    <span><i style="background:var(--plan)"></i>planned track</span>
+    <span><i style="background:var(--mark)"></i>boundary</span>
+    <span><i style="background:var(--rev)"></i>bank reversal</span>
+    <span><i style="background:var(--rwy)"></i>runway</span></div>
+</div>
+
+<div class="panel">
+  <h2>The last twenty kilometres, in the runway frame</h2>
+  <canvas id="near" height="520"></canvas>
+  <div class="key">
+    <span><i style="background:var(--plan)"></i>planned track</span>
+    <span><i style="background:var(--mark)"></i>boundary</span>
+    <span><i style="background:var(--rwy)"></i>runway, to scale</span></div>
+</div>
+
+<div class="panel">
+  <h2>Vertical plane &mdash; height against range still to fly</h2>
+  <canvas id="vert" height="320"></canvas>
+</div>
+
+<div class="panel">
+  <h2>Lateral plane &mdash; offset from the approach against range still to fly</h2>
+  <canvas id="lat" height="300"></canvas>
+</div>
+
+<div class="panel">
+  <h2>The boundaries</h2>
+  <div class="scroll"><div id="tbl"></div></div>
+</div>
+
+<script>
+const D = __DATA__;
+const B = D.boundaries, TR = D.track;
+
+document.getElementById('numbers').innerHTML = [
+  ['entry interface', (B[0].range/1000).toFixed(0) + ' km', 'of ground track to fly'],
+  ['from', (B[0].height/1000).toFixed(0) + ' km', 'at ' + B[0].speed.toFixed(0) + ' m/s'],
+  ['terminal interface', (B.find(b=>b.name==='CORRIDOR')||{range:0}).range.toFixed(0) + ' m',
+   'from the threshold'],
+  ['reversals at', D.reversals.map(v=>v.toFixed(0)).join(' and ') + ' m/s', 'the lateral schedule'],
+  ['runway', D.runway.designator + '', 'heading ' + D.runway.hdg.toFixed(0) + ' deg'],
+  ['plan closes', D.closed ? 'yes' : 'NO', '']
+].map(c => '<div><span>'+c[0]+'</span><b>'+c[1]+'</b><span>'+c[2]+'</span></div>').join('');
+
+function mercY(la){
+  const c = Math.max(-85, Math.min(85, la));
+  return Math.log(Math.tan(Math.PI/4 + c*Math.PI/360)) * 180/Math.PI;
+}
+function pen(id){
+  const cv=document.getElementById(id); if(!cv) return null;
+  const r=devicePixelRatio||1, w=cv.clientWidth, h=cv.height;
+  cv.width=w*r; cv.height=h*r; cv.style.height=h+'px';
+  const g=cv.getContext('2d'); g.scale(r,r);
+  return {g:g, b:{l:66,r:w-18,t:16,b:h-36}};
+}
+function axes(g,b,xa,xb,ya,yb,xl,yl,f){
+  f=f||(v=>v.toFixed(0));
+  g.font='11px system-ui'; g.lineWidth=1;
+  for(let i=0;i<=5;i++){
+    const y=b.t+(b.b-b.t)*i/5;
+    g.strokeStyle='#1b2634'; g.beginPath(); g.moveTo(b.l,y); g.lineTo(b.r,y); g.stroke();
+    g.fillStyle='#8493a6'; g.textAlign='right'; g.textBaseline='middle';
+    g.fillText(f(ya+(yb-ya)*i/5), b.l-7, y);
+  }
+  for(let i=0;i<=5;i++){
+    const x=b.l+(b.r-b.l)*i/5;
+    g.strokeStyle='#1b2634'; g.beginPath(); g.moveTo(x,b.t); g.lineTo(x,b.b); g.stroke();
+    g.fillStyle='#8493a6'; g.textAlign='center'; g.textBaseline='top';
+    g.fillText((xa+(xb-xa)*i/5).toFixed(0), x, b.b+6);
+  }
+  g.fillStyle='#8493a6'; g.textAlign='center'; g.fillText(xl,(b.l+b.r)/2,b.b+20);
+  g.save(); g.translate(15,(b.t+b.b)/2); g.rotate(-Math.PI/2);
+  g.textBaseline='top'; g.fillText(yl,0,0); g.restore();
+}
+
+// ---- the map -----------------------------------------------------------------
+(function(){
+  const p=pen('map'); if(!p) return; const g=p.g, b=p.b;
+  const lon=[], latm=[];
+  let prev=null;
+  TR.forEach(s=>{ let lo=s.lon; if(prev!==null){ while(lo-prev>180) lo-=360;
+    while(prev-lo>180) lo+=360; } prev=lo; lon.push(lo); latm.push(mercY(s.lat)); });
+  let rl=D.runway.lon; while(rl-prev>180) rl-=360; while(prev-rl>180) rl+=360;
+  lon.push(rl); latm.push(mercY(D.runway.lat));
+  let x0=Math.min.apply(null,lon), x1=Math.max.apply(null,lon);
+  let y0=Math.min.apply(null,latm), y1=Math.max.apply(null,latm);
+  const pad=Math.max(x1-x0,y1-y0)*0.07||1; x0-=pad; x1+=pad; y0-=pad; y1+=pad;
+  const s=Math.min((b.r-b.l)/(x1-x0),(b.b-b.t)/(y1-y0));
+  const ox=(b.l+b.r)/2-((x0+x1)/2)*s, oy=(b.t+b.b)/2+((y0+y1)/2)*s;
+  const P=(lo,la)=>[ox+lo*s, oy-mercY(la)*s];
+  g.fillStyle='#101821'; g.fillRect(b.l,b.t,b.r-b.l,b.b-b.t);
+  axes(g,b,x0,x1,(y1),(y0),'longitude, deg','latitude, deg (Mercator)');
+
+  g.save(); g.beginPath(); g.rect(b.l,b.t,b.r-b.l,b.b-b.t); g.clip();
+  g.strokeStyle='#4d9de0'; g.lineWidth=2.4; g.beginPath();
+  for(let i=0;i<TR.length;i++){ const q=P(lon[i],TR[i].lat);
+    i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]); }
+  g.stroke();
+
+  // where the plan reverses
+  g.font='11px system-ui';
+  for(let i=1;i<TR.length;i++){
+    if(TR[i].sign===TR[i-1].sign) continue;
+    const q=P(lon[i],TR[i].lat);
+    g.strokeStyle='#ff5c47'; g.lineWidth=2;
+    g.beginPath(); g.arc(q[0],q[1],7,0,7); g.stroke();
+    g.fillStyle='#ff9a8b'; g.textAlign='left'; g.textBaseline='bottom';
+    g.fillText('reversal, ' + TR[i].v.toFixed(0) + ' m/s', q[0]+10, q[1]-6);
+  }
+
+  // the boundaries
+  B.forEach(bd=>{
+    let lo=bd.lon; while(lo-prev>180) lo-=360; while(prev-lo>180) lo+=360;
+    const q=P(lo,bd.lat);
+    if(q[0]<b.l-40||q[0]>b.r+40) return;
+    g.fillStyle='#f2c14e'; g.beginPath(); g.arc(q[0],q[1],5,0,7); g.fill();
+    g.strokeStyle='#0b0e12'; g.lineWidth=1.4; g.stroke();
+    g.fillStyle='#e4eaf2'; g.textAlign='left'; g.textBaseline='top';
+    g.fillText(bd.name, q[0]+9, q[1]+5);
+  });
+
+  const r=P(rl,D.runway.lat);
+  g.strokeStyle='#7ed957'; g.lineWidth=2;
+  g.beginPath(); g.arc(r[0],r[1],9,0,7); g.stroke();
+  g.beginPath(); g.moveTo(r[0]-14,r[1]); g.lineTo(r[0]+14,r[1]);
+  g.moveTo(r[0],r[1]-14); g.lineTo(r[0],r[1]+14); g.stroke();
+  g.fillStyle='#7ed957'; g.textAlign='left'; g.textBaseline='middle';
+  g.font='12px system-ui'; g.fillText('RUNWAY ' + D.runway.designator, r[0]+18, r[1]);
+  g.restore();
+})();
+
+// ---- the last twenty kilometres, in the runway frame ------------------------
+//
+// Along and across the centreline in metres, isotropic, with the runway drawn
+// at its own size. The Mercator panel above is useless at this scale: twenty
+// kilometres is two tenths of a degree.
+(function(){
+  const p=pen('near'); if(!p) return; const g=p.g, b=p.b;
+  const HALF = 50.0, LEN = 4434.0;     // runway 6 at Habana, from its base file
+  const HW = 20000.0;                  // the window, twenty kilometres each way
+
+  // Along and across, from range still to fly and the offset. Positive along is
+  // past the threshold, which is where the runway lies.
+  const pts = TR.filter(s => s.r * 1000.0 < HW).map(s => ({
+      x: -s.r * 1000.0, y: s.y * 1000.0, h: s.h, v: s.v }));
+  const bs = B.filter(bd => Math.abs(bd.range) < HW).map(bd => ({
+      x: -bd.range, y: bd.cross, name: bd.name }));
+
+  let x0 = -HW, x1 = HW * 0.25, y0 = -HW * 0.5, y1 = HW * 0.5;
+  pts.concat(bs).forEach(q => {
+    x0 = Math.min(x0, q.x - 500); x1 = Math.max(x1, q.x + 500);
+    y0 = Math.min(y0, q.y - 500); y1 = Math.max(y1, q.y + 500); });
+  const s0 = Math.min((b.r-b.l)/(x1-x0), (b.b-b.t)/(y1-y0));
+  const ox = (b.l+b.r)/2 - ((x0+x1)/2)*s0, oy = (b.t+b.b)/2 + ((y0+y1)/2)*s0;
+  const Q = (x,y) => [ox + x*s0, oy - y*s0];
+  const halfW = (b.r-b.l)/(2*s0), halfH = (b.b-b.t)/(2*s0);
+  const mx = (x0+x1)/2, my = (y0+y1)/2;
+  axes(g,b,(mx-halfW)/1000,(mx+halfW)/1000,(my+halfH)/1000,(my-halfH)/1000,
+       'along the centreline from the threshold, km','across, km',v=>v.toFixed(1));
+
+  g.save(); g.beginPath(); g.rect(b.l,b.t,b.r-b.l,b.b-b.t); g.clip();
+
+  const a = Q(0, HALF), c = Q(LEN, -HALF);
+  g.fillStyle = '#243040'; g.fillRect(a[0], a[1], c[0]-a[0], c[1]-a[1]);
+  g.strokeStyle = '#7ed957'; g.lineWidth = 1.4;
+  g.strokeRect(a[0], a[1], c[0]-a[0], c[1]-a[1]);
+  g.strokeStyle = '#46586c'; g.setLineDash([8,8]);
+  const m0 = Q(-HW,0), m1 = Q(LEN,0);
+  g.beginPath(); g.moveTo(m0[0],m0[1]); g.lineTo(m1[0],m1[1]); g.stroke();
+  g.setLineDash([]);
+
+  g.strokeStyle = '#4d9de0'; g.lineWidth = 2.4; g.beginPath();
+  pts.forEach((q,i)=>{ const r=Q(q.x,q.y); i?g.lineTo(r[0],r[1]):g.moveTo(r[0],r[1]); });
+  g.stroke();
+
+  g.font = '11.5px system-ui';
+  bs.forEach(bd => {
+    const r = Q(bd.x, bd.y);
+    g.fillStyle = '#f2c14e'; g.beginPath(); g.arc(r[0],r[1],5,0,7); g.fill();
+    g.strokeStyle = '#0b0e12'; g.lineWidth = 1.4; g.stroke();
+    g.fillStyle = '#e4eaf2'; g.textAlign='left'; g.textBaseline='bottom';
+    g.fillText(bd.name, r[0]+9, r[1]-5);
+  });
+  const th = Q(0,0);
+  g.fillStyle='#7ed957'; g.beginPath(); g.arc(th[0],th[1],4,0,7); g.fill();
+  g.fillStyle='#7ed957'; g.textAlign='right'; g.textBaseline='top';
+  g.fillText('threshold', th[0]-8, th[1]+6);
+  g.restore();
+})();
+
+// ---- vertical ----------------------------------------------------------------
+(function(){
+  const p=pen('vert'); if(!p) return; const g=p.g, b=p.b;
+  const x1=Math.max.apply(null,TR.map(s=>s.r));
+  const y1=Math.max.apply(null,TR.map(s=>s.h))*1.08;
+  const Q=(r,h)=>[b.r-(r/x1)*(b.r-b.l), b.b-(h/y1)*(b.b-b.t)];
+  axes(g,b,x1,0,y1/1000,0,'range still to fly, km','height, km');
+  g.strokeStyle='#4d9de0'; g.lineWidth=2.2; g.beginPath();
+  TR.forEach((s,i)=>{ const q=Q(s.r,s.h); i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]); });
+  g.stroke();
+  g.font='11px system-ui';
+  B.forEach(bd=>{ const q=Q(bd.range/1000, bd.height);
+    if(q[0]<b.l||q[0]>b.r) return;
+    g.fillStyle='#f2c14e'; g.beginPath(); g.arc(q[0],q[1],4.5,0,7); g.fill();
+    g.fillStyle='#e4eaf2'; g.textAlign='left'; g.textBaseline='bottom';
+    g.fillText(bd.name, q[0]+8, q[1]-5); });
+})();
+
+// ---- lateral -----------------------------------------------------------------
+(function(){
+  const p=pen('lat'); if(!p) return; const g=p.g, b=p.b;
+  const x1=Math.max.apply(null,TR.map(s=>s.r));
+  let lo=Math.min.apply(null,TR.map(s=>s.y)), hi=Math.max.apply(null,TR.map(s=>s.y));
+  const pad=(hi-lo)*0.1||1; lo-=pad; hi+=pad;
+  const Q=(r,y)=>[b.r-(r/x1)*(b.r-b.l), b.b-(y-lo)/(hi-lo)*(b.b-b.t)];
+  axes(g,b,x1,0,hi,lo,'range still to fly, km','offset from the approach, km');
+  const zy=Q(0,0)[1];
+  g.strokeStyle='#39465a'; g.setLineDash([4,4]);
+  g.beginPath(); g.moveTo(b.l,zy); g.lineTo(b.r,zy); g.stroke(); g.setLineDash([]);
+  g.strokeStyle='#4d9de0'; g.lineWidth=2.2; g.beginPath();
+  TR.forEach((s,i)=>{ const q=Q(s.r,s.y); i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]); });
+  g.stroke();
+  g.font='11px system-ui';
+  for(let i=1;i<TR.length;i++){
+    if(TR[i].sign===TR[i-1].sign) continue;
+    const q=Q(TR[i].r,TR[i].y);
+    g.strokeStyle='#ff5c47'; g.lineWidth=2;
+    g.beginPath(); g.arc(q[0],q[1],6,0,7); g.stroke();
+    g.fillStyle='#ff9a8b'; g.textAlign='left'; g.textBaseline='bottom';
+    g.fillText(TR[i].v.toFixed(0)+' m/s', q[0]+9, q[1]-5);
+  }
+})();
+
+// ---- table -------------------------------------------------------------------
+(function(){
+  let s='<table><tr><th>boundary</th><th>range, km</th><th>height, m</th>'
+       +'<th>speed, m/s</th><th>offset, km</th><th>latitude</th><th>longitude</th>'
+       +'<th>heading, deg</th></tr>';
+  B.forEach(b=>{ s+='<tr><td>'+b.name+'</td><td>'+(b.range/1000).toFixed(1)+'</td><td>'
+    +b.height.toFixed(0)+'</td><td>'+b.speed.toFixed(0)+'</td><td>'
+    +(b.cross/1000).toFixed(1)+'</td><td>'+b.lat.toFixed(4)+'</td><td>'
+    +b.lon.toFixed(4)+'</td><td>'+b.hdg.toFixed(1)+'</td></tr>'; });
+  document.getElementById('tbl').innerHTML=s+'</table>';
+})();
+</script>
+</body>
+</html>
