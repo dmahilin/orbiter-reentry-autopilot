@@ -439,6 +439,7 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
       else if (key == "taem_velocity") g.taemVelocity = v;
       else if (key == "drag_gain") g.dragGain = v;
       else if (key == "altrate_gain") g.altRateGain = v;
+      else if (key == "lateral_corridor") g.lateralCorridor = v;
       else if (key == "azimuth_deadband_high_deg") g.azimuthDeadbandHigh = v * kDegToRad;
       else if (key == "azimuth_deadband_low_deg") g.azimuthDeadbandLow = v * kDegToRad;
       else if (key == "azimuth_deadband_high_velocity") g.azimuthDeadbandHighV = v;

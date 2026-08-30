@@ -209,7 +209,7 @@ bool solveReversals(const guidance::DragProfile &reference, double v0, double vE
 EntryChain buildEntryChain(guidance::DragProfile reference, const VehicleProfile &vehicle,
                            double mass, double entryAoa, double mach, double speed, double radius,
                            double terminalRange, double crossrangeTarget,
-                           double forceHigh, double forceLow) {
+                           double lateralCorridor, double forceHigh, double forceLow) {
   EntryChain chain;
 
   // Set the condition explicitly. Inheriting it is the defect described in the
@@ -264,7 +264,13 @@ EntryChain buildEntryChain(guidance::DragProfile reference, const VehicleProfile
   double reversalHigh = 0.0;
   double reversalLow = 0.0;
   bool scheduled = false;
-  if (forceHigh > 0.0 && forceLow > 0.0) {
+  // A corridor means the plan's ground track is the line, and there is no
+  // excursion to solve for. See the header: this is the plan agreeing with the
+  // law rather than a simplification of it.
+  const bool holdALine = lateralCorridor > 0.0;
+  if (holdALine) {
+    scheduled = false;
+  } else if (forceHigh > 0.0 && forceLow > 0.0) {
     reversalHigh = forceHigh;
     reversalLow = forceLow;
     scheduled = true;
@@ -273,10 +279,10 @@ EntryChain buildEntryChain(guidance::DragProfile reference, const VehicleProfile
                                crossrangeTarget, kSteps, reversalHigh, reversalLow);
   }
   const double reversalSpeed = scheduled ? reversalHigh : 0.5 * (speed + vEnd);
-  chain.reversalSpeeds.push_back(reversalSpeed);
+  if (!holdALine) chain.reversalSpeeds.push_back(reversalSpeed);
   if (scheduled) {
     chain.reversalSpeeds.push_back(reversalLow);
-  } else {
+  } else if (!holdALine) {
     // No pair inside the rectangle reaches it. Stated rather than approximated:
     // the offset asked for is outside what this profile can fly to, and a plan
     // that says so is worth more than one that aims at it and misses.
@@ -306,7 +312,7 @@ EntryChain buildEntryChain(guidance::DragProfile reference, const VehicleProfile
     // detail: shifting it by one step leaves a residual heading at the terminal
     // interface and puts the crossrange out by more than the metre this step is
     // gated on. Measured, by getting it wrong first.
-    if (i > 0 && d > 0.0 && v > 0.0) {
+    if (!holdALine && i > 0 && d > 0.0 && v > 0.0) {
       const double ld = reference.liftToDragAt(v);
       const double sign = scheduled ? (v > reversalHigh ? firstSign : (v > reversalLow ? -firstSign : firstSign))
                               : (v > reversalSpeed ? firstSign : -firstSign);
@@ -320,8 +326,11 @@ EntryChain buildEntryChain(guidance::DragProfile reference, const VehicleProfile
     s.height = reference.referenceAltitude(v, radius);
     s.heading = heading;
     s.crossTrack = cross;
-    s.bankSign = scheduled ? (v > reversalHigh ? firstSign : (v > reversalLow ? -firstSign : firstSign))
-                              : (v > reversalSpeed ? firstSign : -firstSign);
+    s.bankSign = holdALine
+                     ? 0.0
+                     : (scheduled ? (v > reversalHigh ? firstSign
+                                                      : (v > reversalLow ? -firstSign : firstSign))
+                                  : (v > reversalSpeed ? firstSign : -firstSign));
     chain.samples.push_back(s);
   }
 

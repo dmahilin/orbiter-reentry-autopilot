@@ -45,18 +45,22 @@ struct FlightPlan {
   // In flown order, so boundaries[i].rangeToGo decreases with i.
   std::vector<BoundaryState> boundaries;
 
-  // Where the plan intends to reverse the bank, by velocity. These are the
-  // lateral schedule. Today the flown guidance decides its reversals from an
-  // azimuth deadband that knows nothing about them, and the entry spends its
-  // whole range authority drifting sideways before the S-turn has done
-  // anything - which is the defect this field exists to make fixable.
+  // Where the plan intends to reverse the bank, by velocity.
+  //
+  // EMPTY whenever there is an aim, which is every plan that closed. The flown
+  // lateral law holds a corridor around the line to the aim and takes its
+  // reversals from position, so a schedule of speeds is not what it is given
+  // and not what it flies. These survive for the no-aim fallback, where the
+  // entry chain still solves an excursion because there is no line to hold.
+  //
+  // The schedule was flown. On the shipped set it improved the short entry from
+  // 22.5 km of miss to 1.1 km and turned the long ones from hundreds of
+  // kilometres into thousands, by choosing a 1515 km excursion that nothing
+  // corrected because nothing was measuring where the vehicle actually was.
   std::vector<double> reversalSpeeds;
 
-  // Which way the schedule banks before its first reversal, +1 or -1.
-  //
-  // Carried because the schedule is not symmetric: it was solved for one side,
-  // and flown from the other it is its own mirror image and delivers the offset
-  // with the wrong sign. The speeds alone do not say which.
+  // Which way the schedule banks before its first reversal, +1 or -1. Same
+  // scope as the speeds above: the fallback only.
   int reversalFirstSign = 1;
 
   // True when the chain closes: every segment can be flown from the arrival

@@ -48,6 +48,18 @@ struct GuidanceParams {
   // Lateral logic. Bank sign flips when the azimuth error leaves a deadband
   // that narrows as the vehicle slows. Kept strictly separate from the bank
   // magnitude loop above.
+  // Half width of the lateral corridor the entry weaves down, either side of
+  // the line to the aim point [m]. Zero falls back to the azimuth deadband.
+  //
+  // CANDIDATE. The value it starts at is a geometric estimate and not a
+  // measurement: at 50 km, with a lateral turn radius of about 6250 km at entry
+  // speeds, the half period of the weave is 2*sqrt(2*A*R), which is about five
+  // reversals over an entry; the heading never leaves the line by more than
+  // sqrt(2A/R) = 7.2 degrees, and the extra ground track is 0.3 per cent. It is
+  // to be fixed by flying 30, 50 and 100 km and counting reversals, extra path
+  // and the miss at the window.
+  double lateralCorridor = 0.0;  // key: lateral_corridor [m]
+
   double azimuthDeadbandHigh = 0.0;  // key: azimuth_deadband_high_deg
   double azimuthDeadbandLow = 0.0;   // key: azimuth_deadband_low_deg
   double azimuthDeadbandHighV = 0.0; // key: azimuth_deadband_high_velocity [m/s]

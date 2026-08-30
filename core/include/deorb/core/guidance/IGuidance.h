@@ -55,6 +55,13 @@ struct Diagnostics {
   int bankSign = 1;                    // +1 or -1, set by the lateral loop
   bool lateralReversalPending = false;
 
+  // Where the vehicle is across the line the plan asked it to hold, and how
+  // wide that corridor is. Both zero when no line was given and the deadband is
+  // flying. Positive is to the LEFT of the line's course, which is the sign
+  // convention nav::crossTrackToLine states.
+  double aimCrossTrack = 0.0;    // [m]
+  double aimCorridor = 0.0;      // half width [m]
+
   // Whether the range demand is flyable at all, and by how much it is not.
   //
   // rangeError above is the tracking error of a loop that still has authority.
@@ -101,21 +108,38 @@ class IGuidance {
   // control can aim to arrive with that much still to fly.
   virtual void setTerminalRange(double range) = 0;
 
-  // The speeds at which the plan reverses the bank, fastest first.
+  // The line the entry is to hold, and how far either side of it it may stray.
   //
-  // Until this existed the flown guidance chose its reversals from an azimuth
-  // deadband that knew nothing about where the plan wanted the vehicle to be,
-  // and the two disagreed by the width of the entry. Measured 2026-08-29 on a
-  // 10700 km run: the vehicle entered 954 km off the approach plane, the
-  // deadband law corrected that to 932 km on the OTHER side - a swing of 1886
-  // km - and then spent the rest of the entry flying back at 30 to 57 degrees
-  // to the target. At 57 degrees only 54 per cent of the ground speed closes
-  // range, and 575 km of the 615 km undershoot was ground track flown sideways.
+  // The line is the great circle through the plan's aim point on the plan's aim
+  // heading - that is, the planned ground track from where the vehicle was when
+  // the plan was made to where the entry has to end. halfWidth is the corridor:
+  // the bank sign flips at its edges and holds between them, so the vehicle
+  // weaves down the line instead of chasing a heading.
   //
-  // An empty schedule means there is no plan, and the deadband stays as the
+  // This is the third lateral law this project has flown, and the first with a
+  // destination in it. The other two are worth recording because each failed in
+  // a way this one is built not to.
+  //
+  // The AZIMUTH DEADBAND reversed on the heading error to the runway, so it
+  // corrected only what had already gone wrong. Measured 2026-08-29 on a 10700
+  // km run: the vehicle entered 954 km off the approach plane, the deadband
+  // took that to 932 km on the OTHER side - a swing of 1886 km - and then flew
+  // home at 30 to 57 degrees to the target. At 57 degrees only 54 per cent of
+  // the ground speed closes range, and 575 km of the 615 km undershoot was
+  // ground track flown sideways.
+  //
+  // The SOLVED REVERSAL SCHEDULE replaced it with two speeds to flip at,
+  // computed by the plan. It was blind: speed says nothing about where the
+  // vehicle is, so nothing corrected a reversal that came out wrong. Flown, it
+  // chose an excursion of 1515 km off the great circle and turned the long
+  // entries from hundreds of kilometres of miss into thousands. It is deleted
+  // rather than kept beside this one, because two lateral laws is how a vehicle
+  // ends up holding neither.
+  //
+  // A halfWidth of zero means no plan, and then the deadband stays as the
   // fallback. That is deliberate: a strategy asked to fly without a plan should
   // fly the way it always did rather than not at all.
-  virtual void setReversalSchedule(const std::vector<double> &speeds, int firstSign) = 0;
+  virtual void setAimLine(double lat, double lon, double bearing, double halfWidth) = 0;
 
   // What this strategy can reach from the given state: the range window and the
   // crossrange it can take out. The deorbit burn aims into this and nothing

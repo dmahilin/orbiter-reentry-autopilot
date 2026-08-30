@@ -70,6 +70,7 @@ profile_aggressiveness = 0.2
 taem_velocity = 700.0
 drag_gain = 0.01
 altrate_gain = 0.0005
+lateral_corridor = 50000.0
 azimuth_deadband_high_deg = 15.0
 azimuth_deadband_low_deg = 5.0
 azimuth_deadband_high_velocity = 6000.0

@@ -106,10 +106,15 @@ FlightPlan buildFlightPlan(const PlanRequest &request) {
     // what a plan aiming straight down the extended centreline wants; the
     // schedule cannot yet deliver an arbitrary magnitude, so what it produces is
     // the full reach on the side asked for. Step 10 makes it schedulable.
+    // The lateral corridor goes in, so the chain lays the plan out along the
+    // line the flown law will hold rather than along an excursion nothing will
+    // fly. Without it the plan and the flight disagree laterally by thousands
+    // of kilometres and every plan_dcross recorded against them is noise.
     const EntryChain entry = buildEntryChain(
         request.reference, request.vehicle, request.state.mass, request.vehicle.entryAoa,
         request.state.mach, request.state.groundSpeed, radius, terminalRange,
-        request.crossrangeTarget);
+        request.crossrangeTarget,
+        out.aim.valid ? request.vehicle.guidance.lateralCorridor : 0.0);
     if (!entry.closed) {
       out.refusal = entry.refusal;
       out.blockedAt = Milestone::EntryInterface;
@@ -144,20 +149,31 @@ FlightPlan buildFlightPlan(const PlanRequest &request) {
   // the deorbit of 2026-08-30: the vehicle finished 2646 km off the approach
   // plane having never disagreed with any single one of those scalars by much.
   //
-  // The construction, and its one assumption stated plainly.
+  // The construction, in two pieces, because the flight is in two pieces.
   //
-  // The plan is laid out along the ground track it will actually be flown on:
-  // from the threshold, back down the runway centreline, round the alignment
-  // cone, and then out along the great circle the entry arrives on. Boundaries
-  // inside the terminal area sit on that path by their range-to-go. Boundaries
-  // above it sit on the same great circle at their own range-to-go, offset
-  // sideways by their crossTrack.
+  // BELOW THE AIM the path is the terminal one: back from the threshold along
+  // the approach bearing, and boundaries sit on it by their range-to-go. That
+  // is a good description of a path that ends on a runway.
   //
-  // The assumption is that the entry's ground track is a great circle carrying
-  // a lateral offset, rather than the exact curve the reversals produce. It is
-  // the same assumption the crossrange integral in the entry chain already
-  // makes - it integrates an offset from a reference track, not a position -
-  // so this adds no new approximation, it only writes down where that track is.
+  // ABOVE THE AIM the path is the great circle from the vehicle to the aim
+  // point, and boundaries sit on it by how much range they have left over and
+  // above the aim's own track. This is the correction the aim made possible and
+  // that nothing could do before it.
+  //
+  // What it replaces was the runway centreline extended backwards for the whole
+  // length of the entry, with the lateral offset laid across it. Over a hundred
+  // kilometres that is a fair description of an approach. Over ten thousand it
+  // is a line to somewhere else entirely: on the deorbit planned from the
+  // recorded 100 km state it put the entry interface in the South Atlantic at
+  // 51.9 S 27.0 W while the vehicle was over the Pacific at 18.2 N 175.2 E.
+  // Every plan_dcross recorded against that line was measuring the distance to
+  // a fiction.
+  //
+  // The assumption that remains, stated: the entry's ground track is the great
+  // circle to the aim rather than the weave the corridor law flies around it.
+  // That is bounded by the corridor half width - 50 km against ranges of
+  // thousands - and it is bounded by construction rather than by hope, which is
+  // what the solved-excursion version was not.
   {
     const Target threshold = request.runway.target(out.runwayEnd);
     const double radius = request.planet.meanRadius;
@@ -176,6 +192,18 @@ FlightPlan buildFlightPlan(const PlanRequest &request) {
         continue;
       }
 
+      // Above the aim, the entry's own line: back from the aim point along the
+      // reciprocal of the heading the great circle from the vehicle makes
+      // there, by whatever range is left over and above the aim's track.
+      if (out.aim.valid && b.rangeToGo > out.aim.window.trackLength) {
+        const double fromAim = nav::wrapTwoPi(out.aim.heading + kPi);
+        nav::destination(out.aim.lat, out.aim.lon, fromAim,
+                         b.rangeToGo - out.aim.window.trackLength, radius, b.lat, b.lon);
+        b.heading = out.aim.heading;
+        b.stated = true;
+        continue;
+      }
+
       // Back along the approach by the range still to fly.
       double lat = 0.0;
       double lon = 0.0;
@@ -183,7 +211,8 @@ FlightPlan buildFlightPlan(const PlanRequest &request) {
 
       // Then across it by the lateral offset. Positive crossTrack is to the
       // left of the approach, which is the sign convention the entry chain
-      // integrates in.
+      // integrates in. With a corridor in force the offset is zero and this
+      // does nothing, which is correct: the line IS the plan.
       if (std::fabs(b.crossTrack) > 1.0) {
         const double across = nav::wrapTwoPi(back + 0.5 * kPi);
         nav::destination(lat, lon, across, b.crossTrack, radius, b.lat, b.lon);

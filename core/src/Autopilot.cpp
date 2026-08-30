@@ -270,22 +270,21 @@ bool Autopilot::engage(const VehicleState &state) {
         request.hacSide = provisional.hacSide;
         flightPlan_ = plan::buildFlightPlan(request);
 
-        // And the schedule goes to the guidance that flies it.
+        // And the line goes to the guidance that flies it.
         //
-        // This is the join the lateral channel never had. The plan solves two
-        // reversal speeds so the vehicle arrives on the offset it was asked for
-        // with its heading along the approach; the flown law reversed on an
-        // azimuth deadband that knew nothing about them.
+        // This is the join the lateral channel never had: a place to go and a
+        // width to hold it within, instead of a heading error to chase. The
+        // line is the great circle from here to the aim point, and the corridor
+        // is the profile's own lateral_corridor.
         //
-        // Handed over only when the plan CLOSED. A refused plan has no schedule
-        // worth flying - its reversal speeds are the closest the solver got, not
-        // a solution - and the deadband is a better answer than a wrong
-        // schedule.
-        if (flightPlan_.closed && !flightPlan_.reversalSpeeds.empty()) {
-          guidance_->setReversalSchedule(flightPlan_.reversalSpeeds,
-                                        flightPlan_.reversalFirstSign);
+        // Handed over only when the plan CLOSED and produced an aim. A refused
+        // plan has no destination worth holding, and the deadband is a better
+        // answer than a confident line to the wrong place.
+        if (flightPlan_.closed && flightPlan_.aim.valid) {
+          guidance_->setAimLine(flightPlan_.aim.lat, flightPlan_.aim.lon,
+                                flightPlan_.aim.heading, profile_.guidance.lateralCorridor);
         } else {
-          guidance_->setReversalSchedule({}, 1);
+          guidance_->setAimLine(0.0, 0.0, 0.0, 0.0);
         }
 
         // What the planner was actually handed, and what the same profile says

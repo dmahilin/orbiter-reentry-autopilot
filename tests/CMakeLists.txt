@@ -18,6 +18,7 @@ add_executable(deorb_tests
   EntryChainTests.cpp
   PlannerTests.cpp
   CaptureZoneTests.cpp
+  LateralCorridorTests.cpp
 )
 
 target_include_directories(deorb_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

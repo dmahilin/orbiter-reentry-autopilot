@@ -59,6 +59,19 @@ struct EntryChain {
 // terminal interface, signed. It sets when the bank reverses. Passing zero
 // gives the symmetric single-reversal schedule footprint already assumes.
 //
+// lateralCorridor, when positive, says the entry will be flown down a LINE
+// inside a corridor of that half width rather than along a solved excursion,
+// and the lateral channel then contributes nothing: the plan's ground track is
+// the great circle, the heading stays on it, and no reversal speeds come out.
+//
+// It is not an approximation added for convenience, it is the plan agreeing
+// with the law that will fly it. The corridor law weaves inside +-A with a
+// bounded heading excursion of sqrt(2A/R), which at A = 50 km and the entry's
+// lateral turn radius of about 6250 km is 7.2 degrees and costs 0.3 per cent
+// of extra ground track - below the authority the profile scale has to absorb
+// it, and far below the 2782 km excursion the solver was producing for a plan
+// whose vehicle would then fly nothing of the kind.
+//
 // The profile is taken BY VALUE and its flight condition is set here, not
 // inherited.
 //
@@ -71,6 +84,7 @@ struct EntryChain {
 EntryChain buildEntryChain(guidance::DragProfile reference, const VehicleProfile &vehicle,
                            double mass, double entryAoa, double mach, double speed, double radius,
                            double terminalRange, double crossrangeTarget,
+                           double lateralCorridor = 0.0,
                            // Forces a reversal pair instead of solving for one.
                            // Zero means solve, which is every flight use. It
                            // exists so the reachable set can be swept and

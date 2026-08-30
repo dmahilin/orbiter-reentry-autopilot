@@ -133,32 +133,47 @@ void DragProfileGuidance::updateBankSign(const VehicleState &state,
   // lateral loop hold a heading away from the target instead of nulling it, so
   // the vehicle flies further to cover the same range. Nothing here commands a
   // bank: the magnitude is still the range loop's alone.
-  // The plan's schedule when there is one, the deadband when there is not.
+  // The corridor around the plan's line when there is one, the deadband when
+  // there is not.
   //
-  // A schedule is a sequence of speeds, fastest first, and the sign flips at
-  // each: the vehicle banks one way down to the first, the other way down to
-  // the second, and back again after it.
+  // The vehicle weaves down a line of stated width: outside the left edge it
+  // banks right, outside the right edge it banks left, and between them the
+  // sign holds. Every reversal is therefore triggered by a POSITION, which is
+  // what makes each one correct the last. A law keyed on speed cannot do that -
+  // it flips where it was told to flip whether or not the previous flip worked,
+  // and the solved schedule that did exactly this chose a 1515 km excursion and
+  // wrecked both long entries.
   //
-  // Keyed on SPEED and not on the azimuth error, which is the whole change. The
-  // deadband law reverses once the error is already large, so it corrects what
-  // has happened; a schedule reverses where the plan says, so the error is not
-  // allowed to grow in the first place. Measured with the deadband on a 10700
-  // km run: 954 km of offset at entry became 932 km on the other side, a swing
-  // of 1886 km, and the way back was flown at up to 57 degrees to the target,
-  // which closes range at 54 per cent of ground speed.
+  // The line and the corridor come from the plan and there are no gains here.
+  // What decides the weave is the width alone: the vehicle leaves an edge, the
+  // reversal turns it round, it crosses to the other edge, and the half period
+  // is roughly 2*sqrt(2*A*R) for a lateral turn radius R. That is a geometric
+  // statement about the corridor, not a tuning, and it is why the width is the
+  // one number to measure.
   //
-  // An empty schedule means no plan, and then the deadband stays. A strategy
+  // A corridor of zero means no plan, and then the deadband stays. A strategy
   // asked to fly without a plan should fly the way it always did.
-  if (!reversalSchedule_.empty()) {
-    int flips = 0;
-    for (double at : reversalSchedule_) {
-      if (state.groundSpeed < at) ++flips;
+  if (aimCorridor_ > 0.0) {
+    const double radius = planet_.meanRadius > 0.0 ? planet_.meanRadius : state.radius;
+    const double across = nav::crossTrackToLine(state.lat, state.lon, aimLineLat_, aimLineLon_,
+                                                aimLineBearing_, radius);
+    diagnostics_.aimCrossTrack = across;
+    diagnostics_.aimCorridor = aimCorridor_;
+
+    // Positive is to the LEFT of the line's course, so a vehicle out there has
+    // to turn right to come back, and a positive bank sign turns it right.
+    if (across > aimCorridor_) {
+      bankSign_ = 1;
+    } else if (across < -aimCorridor_) {
+      bankSign_ = -1;
     }
-    bankSign_ = (flips % 2 == 0) ? scheduleFirstSign_ : -scheduleFirstSign_;
+
     diagnostics_.bankSign = bankSign_;
-    diagnostics_.lateralReversalPending = false;
+    diagnostics_.lateralReversalPending = std::fabs(across) > aimCorridor_;
     return;
   }
+  diagnostics_.aimCrossTrack = 0.0;
+  diagnostics_.aimCorridor = 0.0;
 
   const double deadband = std::max(params_.azimuthDeadband(state.groundSpeed), deadbandFloor);
 
