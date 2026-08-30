@@ -37,6 +37,29 @@ class ReentryMFD : public MFD2 {
   bool ConsumeKeyBuffered(DWORD key) override;
   bool Update(oapi::Sketchpad *skp) override;
 
+  // The scenario's own statement of where it is going.
+  //
+  // MFDAPI.h documents ReadStatus and WriteStatus as the way an MFD mode
+  // persists parameters through a scenario, and this uses them for the one
+  // parameter a scenario has no other way to state. Before it existed the
+  // target came from site.json, a file this MFD writes, so a shipped scenario
+  // flew to wherever the previous session had gone - measured 2026-08-29 on
+  // three flights in a row, all named for the Shuttle Landing Facility and all
+  // flown at Habana.
+  //
+  //   BEGIN_MFD Left
+  //     TYPE User
+  //     MODE Reentry AP
+  //     TARGET Shuttle Landing Facility
+  //     RUNWAY 15
+  //   END_MFD
+  //
+  // TARGET is matched as a substring of the name Orbiter gives the base, the
+  // same rule site.json uses. RUNWAY names the end and may be omitted, in which
+  // case the approach selection chooses.
+  void ReadStatus(FILEHANDLE scn) override;
+  void WriteStatus(FILEHANDLE scn) const override;
+
   static OAPI_MSGTYPE MsgProc(UINT msg, UINT mfd, WPARAM wparam, LPARAM lparam);
 
  private:

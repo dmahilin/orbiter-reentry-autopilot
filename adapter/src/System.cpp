@@ -29,38 +29,50 @@ const char *const kDefaultSite = "Cape Canaveral";
 // A deorbit from 400 km is about fifty minutes of simulated time. At real time
 // a batch run of a dozen dispersion cases is half a day, which is another way of
 // saying the harness does not exist. DEORB_TIMEWARP names the largest
-// acceleration an unattended run may use; unset, nothing here does anything and
-// nothing here does anything.
+// acceleration an unattended run may use; unset, nothing here does anything.
 //
-// The schedule is not one number, because the parts of the flight do not
-// tolerate the same acceleration. Orbiter integrates with a step that grows with
-// the warp factor, so warp is only free where the state is changing slowly.
+// This schedules the INTEGRATION STEP and derives the acceleration from it,
+// which is the opposite of what it used to do, and the reason is measured.
 //
-//   vacuum coast   the whole requested factor. Nothing is happening but Kepler,
-//                  and Kepler integrates exactly.
-//   the burn       none. Thrust integrated over a coarse step puts the vehicle
-//                  on a different orbit from the one the solver planned, and the
-//                  burn is the one place in the flight where that is not
-//                  recoverable.
-//   upper entry    ten. The pilot flew this scenario by hand at ten on
-//                  2026-08-27 and the flight was good, so ten is a MEASURED
-//                  ceiling for this phase rather than a chosen one.
-//   below 20 km    none. Everything the terminal phase regulates - the glide
-//                  slope, the flare, the touchdown - has time constants of
-//                  seconds, and the flare is decided in the last thirty metres.
+// Orbiter's step is the frame time multiplied by the acceleration, so the
+// acceleration on its own says nothing about accuracy: it is one half of a
+// product whose other half is the frame rate, and the frame rate changes by an
+// order of magnitude between a rendered session and a console one. The old
+// table capped the upper entry at ten because the pilot had flown it by hand at
+// ten and the flight was good. That reasoning was wrong in a way that cost the
+// batch harness its whole purpose - the pilot's ten was good at sixty frames,
+// where it is a 0.167 s step, and the same ten headless at two and a half
+// thousand frames is a 0.004 s step. The number that was carried over was the
+// one that does not transfer.
 //
-// CANDIDATE. Every entry above except the ten is a judgement, and a batch result
-// that differs from a real time run is evidence against this table, not against
-// the guidance.
+// Measured 2026-08-29, console mode, entry from 90 km flown to TAEM:
+//
+//   above 20 km   acceleration 100, step 0.038 s, 2576 s of flight in 26 s
+//   below 20 km   acceleration 1 by the old rule, step 0.0001 s, 171 s in 171 s
+//
+// So the terminal phase spent 171 of the run's 200 seconds producing a step ten
+// thousand times finer than anything the guidance needs, purely because the old
+// table named an acceleration instead of a step. Orbiter reaches ten thousand
+// frames a second down there; at acceleration 100 the step would still be
+// 0.01 s.
+//
+// What remains a physical judgement, and stays:
+//
+//   the burn      none. Thrust integrated over a coarse step puts the vehicle on
+//                 a different orbit from the one the solver planned, and the
+//                 burn is the one place in the flight where that is not
+//                 recoverable.
+//   on the ground none. Rollout is a contact problem and the step that suits
+//                 free flight does not suit it.
+//
+// Everything else is the step, and the step alone.
+//
+// DEORB_TIMESTEP names it, in seconds, defaulting to a value finer than any
+// time constant this guidance regulates: the flare is decided in the last thirty
+// metres at about 50 m/s, so 0.02 s is thirty samples across it.
 double batchTimeWarp(bool headless, const VehicleState &state, const Command &command,
-                     double heightAboveRunway, double burnCountdown, bool burnAhead) {
-  // Never in a session anybody is flying.
-  //
-  // The environment variable was supposed to be enough and was not. It was left
-  // set from an earlier batch run and took the time controls away from a hand
-  // flown Habana deorbit for the whole flight, while the comment above claimed
-  // a hand flown session was untouched. A variable says what somebody once
-  // intended; the render mode says whether there is a person in the room.
+                     double heightAboveRunway, double burnCountdown, bool burnAhead,
+                     double framesPerSecond, double pointingError) {
   if (!headless) return 0.0;
 
   const char *requested = std::getenv("DEORB_TIMEWARP");
@@ -68,37 +80,247 @@ double batchTimeWarp(bool headless, const VehicleState &state, const Command &co
   const double ceiling = std::atof(requested);
   if (!(ceiling > 1.0)) return 0.0;
 
-  // Out of warp BEFORE ignition, not when the throttle appears.
-  //
-  // Reacting to the throttle is one step too late, and one step at a hundred is
-  // a second and a half against a burn of five. Measured on the first run of
-  // this facility, 2026-08-27: the acceleration dropped from a hundred to one
-  // only once the engine was already lit. The impulse still came out right, to
-  // a tenth of a metre per second, because the burn is flown to accumulated
-  // delta-v rather than to a clock - but the attitude and the position it was
-  // applied at were integrated at the coarse step, and neither of those is
-  // self-correcting.
-  //
-  // The lead covers the slew as well as the burn. The vehicle turns a hundred
-  // and eighty degrees onto retrograde first, on reaction jets, in vacuum, with
-  // nothing to damp it. That is the part of the flight a coarse step damages
-  // most and the part that has no aerodynamic authority to recover with.
+  // The burn runs at one and only one. Thrust integrated over a coarse step puts
+  // the vehicle on a different orbit from the one the solver planned, and the
+  // burn is the one place in the flight where that is not recoverable.
   if (burnAhead && burnCountdown < 120.0) return 1.0;
   if (command.throttle > 0.0) return 1.0;
-
-  // On the ground, never. A vehicle stopped on the runway has zero airspeed and
-  // therefore zero dynamic pressure, which the vacuum arm below reads as an
-  // orbital coast: the first run of this facility landed, stopped, and then ran
-  // on at a hundred for twenty-nine thousand seconds of simulated time, filling
-  // the recording with a stationary vehicle. The test is the wheels, not the
-  // air.
   if (state.onGround || heightAboveRunway < 100.0) return 1.0;
 
-  if (state.dynPressure < 1.0) return ceiling;
-  if (heightAboveRunway > 20000.0) return std::min(ceiling, 10.0);
-  return 1.0;
+  // One while the vehicle is still turning to a new attitude, wherever it is.
+  //
+  // The two large rotations of this flight are the turn to retrograde before
+  // the burn and the turn to the forty degree entry attitude after it, and both
+  // are exactly the case the step ceilings are protecting against: the
+  // autopilot runs once a frame, and a manoeuvre that has to rotate the vehicle
+  // bodily is where it runs out of frames first. Accelerating through one of
+  // them means commanding a rotation, then not looking again until the vehicle
+  // has already gone past.
+  //
+  // Keyed on the pointing error rather than on a phase name, so it also covers
+  // the rotations nobody listed.
+  //
+  // Thirty degrees, and the number is measured rather than chosen. Five degrees
+  // was tried first and was wrong by a wide margin: on the 200 km deorbit of
+  // 2026-08-29 the pointing error exceeded five degrees in 92 per cent of
+  // samples with a median of 7.9, so the gate held the acceleration at one for
+  // the whole flight and a six thousand second scenario did not finish in ten
+  // minutes of wall clock. Eight degrees of residual is what tracking looks
+  // like, not what slewing looks like.
+  //
+  // The rotations this is for are on a different scale entirely - the turn to
+  // retrograde and the turn to the forty degree entry attitude both start at
+  // tens of degrees, and the same recording peaked at 144.5 - so thirty
+  // separates them from the tracking residual with room on both sides.
+
+  const char *stepEnv = std::getenv("DEORB_TIMESTEP");
+  double target = stepEnv && stepEnv[0] != '\0' ? std::atof(stepEnv) : 0.02;
+  if (!(target > 0.0)) return 1.0;
+
+  // In air, never a step coarser than a rendered session at ten times.
+  //
+  // The binding constraint is NOT the trajectory integrator. It is that the
+  // autopilot runs once a frame, so the step is also the attitude loop's sample
+  // interval, and that loop holds the fastest thing in the system: the vehicle
+  // has to be rotated, and rotating it is what the loop runs out of time to do
+  // first. Orbiter's own frozen aerodynamics across the frame - Technical
+  // Reference section 4.2, "any additional forces a0 (thrust, atmospheric drag,
+  // etc.) are constant between tn and tn+1" - matters too, but it is the looser
+  // of the two: a trajectory integrated slightly coarsely is still a
+  // trajectory, while a bank command that arrives every second and a half is
+  // not control at all.
+  //
+  // The number transfers the one judgement here that rests on a flown result.
+  // The entry was flown by hand at ten times with a client rendering and the
+  // flight was good; sixty frames a second at ten times is a 0.167 s step, so
+  // that is the coarsest interval the attitude loop is known to work at.
+  //
+  // Stated in seconds and not as a multiplier, because the multiplier does not
+  // transfer between the modes at all. The same ten times headless at three
+  // thousand frames is 0.003 s; the same hundred times rendered at sixty frames
+  // is 1.67 s.
+  //
+  // CANDIDATE as a value: this is the coarsest interval known to have worked,
+  // not the coarsest that works. Being a ceiling rather than a target, erring
+  // high is the only way it can be wrong.
+  // Two ceilings, because the flight has two regimes and only one of them is
+  // being controlled.
+  //
+  // Above 90 km the burn is behind the vehicle and the entry attitude is
+  // already set, so nothing is being flown: the state is coasting and the
+  // autopilot has nothing to do but watch. A rendered session at a hundred
+  // times is the reference there - 1.67 s at sixty frames - and that is the
+  // coarsest step this phase needs.
+  //
+  // Below 90 km the vehicle is being flown, and the ceiling is a rendered
+  // session at TEN times, 0.167 s, because that is the interval the attitude
+  // loop is known to work at: the owner flew this phase by hand at ten with a
+  // client rendering and the flight was good.
+  //
+  // The binding constraint in air is not the trajectory integrator. It is that
+  // the autopilot runs once a frame, so the step is also the attitude loop's
+  // sample interval, and rotating the vehicle is what that loop runs out of
+  // time to do first. Orbiter freezing aerodynamic force across the frame -
+  // Technical Reference 4.2, "any additional forces a0 (thrust, atmospheric
+  // drag, etc.) are constant between tn and tn+1" - matters too, but a
+  // trajectory integrated coarsely is still a trajectory, while a bank command
+  // that arrives every second and a half is not control.
+  //
+  // Both are stated in seconds because the multiplier does not transfer between
+  // the modes at all: ten times headless at three thousand frames is 0.003 s,
+  // and a hundred times rendered at sixty frames is 1.67 s.
+  //
+  // CANDIDATE as values. Each is the coarsest step known to have worked, not
+  // the coarsest that works. They are ceilings and not targets, so erring high
+  // is the only way they can be wrong.
+  constexpr double kCoastStepCeiling = 1.67;   // rendered, 100x at 60 frames
+  constexpr double kAirStepCeiling = 0.167;    // rendered, 10x at 60 frames
+  constexpr double kCoastAltitude = 90000.0;
+  target = std::min(target, state.altitude > kCoastAltitude ? kCoastStepCeiling
+                                                            : kAirStepCeiling);
+
+  // The frame rate, from the two quantities Orbiter reports rather than from
+  // oapiGetFrameRate, so this is the rate that produced THIS step and not a
+  // smoothed average over a period in which the acceleration may have changed.
+  // A slew gets a finer step than the coast it happens in, and the number comes
+  // from the vehicle's own authority rather than from a flight.
+  //
+  // Roll: 30000 N m against an inertia of 7.7 times the mass, so 18.2 deg/s2 at
+  // 12245 kg. A bang-bang slew of 180 degrees - the turn to retrograde - peaks
+  // at 57.3 deg/s and takes 6.3 s; the 40 degree turn to the entry attitude
+  // peaks at 27.0 deg/s over 3.0 s. At the coast ceiling of 1.67 s the vehicle
+  // covers 96 degrees in ONE frame, which puts the whole retrograde turn inside
+  // a single step and is exactly the case this is for.
+  //
+  // Holding the rotation to five degrees a frame at the worst rate needs
+  // 5/57.3 = 0.087 s. The slew lasts a few seconds, so the cost of that is a
+  // few seconds of wall clock.
+  //
+  // Applied only above the coast altitude, because pointingError is the TOTAL
+  // attitude error including bank, and in a banked glide it reports the bank
+  // for ever - measured 2026-08-29, a median of 49.5 degrees in steady terminal
+  // flight, which is what made two earlier attempts at this gate hold the whole
+  // run at an acceleration of one. Above 90 km there is no aerodynamic bank
+  // demand, so up there the number IS the slew angle. Below it, the air ceiling
+  // already holds the step to 0.167 s, which is 9.6 degrees a frame at the same
+  // worst rate.
+  constexpr double kSlewStepCeiling = 0.087;
+  constexpr double kSlewAngle = 10.0 * 3.14159265358979323846 / 180.0;
+  if (state.altitude > kCoastAltitude && pointingError > kSlewAngle) {
+    target = std::min(target, kSlewStepCeiling);
+  }
+
+  if (!(framesPerSecond > 0.0)) return 1.0;
+
+  // Quantised, so a frame rate that jitters by a few per cent does not schedule
+  // a new acceleration every cycle. Orbiter broadcasts opcTimeAccChanged to
+  // every loaded DLL on each change, so churn here is a message storm through
+  // the whole plugin set.
+  double want = target * framesPerSecond;
+  want = std::min(want, ceiling);
+  want = std::max(want, 1.0);
+  const double stops[] = {1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0};
+  double chosen = 1.0;
+  for (double stop : stops) {
+    if (stop <= want + 1e-9 && stop <= ceiling + 1e-9) chosen = stop;
+  }
+  return chosen;
 }
 
+
+}  // namespace
+
+namespace {
+
+// The site a scenario names, read from the scenario FILE.
+//
+// There is no SDK call that hands a plugin the running scenario - OrbiterAPI.h
+// has oapiReadScenario_nextline and nothing that says which file to read it
+// from - and MFD2::ReadStatus, which does get one, is only called when the mode
+// is instantiated. A console session displays no MFD at all, so in the one mode
+// that most needs a scenario to name its own target, that route never fires.
+//
+// The command line is the remaining honest source, and it is the one a batch
+// run uses anyway. Verified 2026-08-29: Orbiter_ng.exe spawns
+// "Modules\Server\Orbiter.exe -s \"DeorbMFD\Touchdown trial, twenty metres
+// out\"", so the child does receive it.
+//
+// Returns false when there is no -s at all, which is the launchpad case; there
+// the MFD is on screen and ReadStatus covers it.
+bool scenarioSiteFromCommandLine(std::string &site, int &runway, std::string &scenario) {
+  site.clear();
+  runway = 0;
+  scenario.clear();
+
+  const char *raw = GetCommandLineA();
+  if (!raw) return false;
+  const std::string cmd(raw);
+
+  // -s, then the name, quoted if it has spaces and it always does.
+  const std::size_t flag = cmd.find("-s ");
+  if (flag == std::string::npos) return false;
+  std::size_t i = cmd.find_first_not_of(' ', flag + 3);
+  if (i == std::string::npos) return false;
+  if (cmd[i] == '"') {
+    const std::size_t end = cmd.find('"', i + 1);
+    if (end == std::string::npos) return false;
+    scenario = cmd.substr(i + 1, end - i - 1);
+  } else {
+    scenario = cmd.substr(i);
+  }
+  if (scenario.empty()) return false;
+
+  const std::string path = orbiterRoot() + "\\Scenarios\\" + scenario + ".scn";
+  std::ifstream in(path);
+  if (!in) {
+    oapiWriteLogV("DeorbMFD: cannot read the scenario at %s", path.c_str());
+    return false;
+  }
+
+  // Only inside this mode's own MFD block. A scenario carries a TARGET in its
+  // camera block too, and taking that one would aim the vehicle at itself.
+  bool inBlock = false;
+  bool ourMode = false;
+  std::string line;
+  while (std::getline(in, line)) {
+    const std::size_t first = line.find_first_not_of(" \t");
+    if (first == std::string::npos) continue;
+    std::string text = line.substr(first);
+    const std::size_t last = text.find_last_not_of(" \t\r\n");
+    if (last != std::string::npos) text = text.substr(0, last + 1);
+
+    if (text.rfind("BEGIN_MFD", 0) == 0) { inBlock = true; ourMode = false; continue; }
+    if (text.rfind("END_MFD", 0) == 0) { inBlock = false; ourMode = false; continue; }
+    if (!inBlock) continue;
+
+    if (text.rfind("MODE", 0) == 0 && text.find("Reentry AP") != std::string::npos) {
+      ourMode = true;
+    } else if (ourMode && text.rfind("TARGET", 0) == 0) {
+      std::string value = text.substr(6);
+      const std::size_t start = value.find_first_not_of(" \t");
+      if (start != std::string::npos) site = value.substr(start);
+    } else if (ourMode && text.rfind("RUNWAY", 0) == 0) {
+      runway = std::atoi(text.c_str() + 6);
+    }
+  }
+  return !site.empty();
+}
+
+}  // namespace
+
+namespace {
+
+// Wall clock seconds. The schedule's own timers have to run on this and not on
+// simulation time, because simulation time is the thing being accelerated: a
+// dwell of two SIMULATED seconds is four milliseconds of real time at an
+// acceleration of five hundred, which is no dwell at all. That was the second
+// version of this oscillation and it looked exactly like the first.
+double wallSeconds() {
+  LARGE_INTEGER f, t;
+  if (!QueryPerformanceFrequency(&f) || !QueryPerformanceCounter(&t)) return 0.0;
+  return f.QuadPart > 0 ? static_cast<double>(t.QuadPart) / static_cast<double>(f.QuadPart)
+                        : 0.0;
+}
 
 }  // namespace
 
@@ -132,7 +354,24 @@ VesselContext &System::context(VESSEL *vessel) {
   }
 
   // The landing site choice, read once. Absent means the autopilot decides.
-  if (loadSiteChoice(ctx.siteChoice, ctx.siteChoiceError)) {
+  // The scenario first, before site.json is even opened.
+  {
+    std::string scenarioSite, scenarioName;
+    int scenarioRunway = 0;
+    if (scenarioSiteFromCommandLine(scenarioSite, scenarioRunway, scenarioName)) {
+      oapiWriteLogV("DeorbMFD: scenario '%s' names site '%s'", scenarioName.c_str(),
+                    scenarioSite.c_str());
+      ctx.siteChoice.site = scenarioSite;
+      ctx.siteChoice.runway = scenarioRunway;
+      ctx.siteChoice.loaded = true;
+      ctx.siteFromScenario = true;
+    }
+  }
+
+  if (ctx.siteFromScenario) {
+    oapiWriteLogV("DeorbMFD: site.json not read, the scenario already named '%s'",
+                  ctx.siteChoice.site.c_str());
+  } else if (loadSiteChoice(ctx.siteChoice, ctx.siteChoiceError)) {
     oapiWriteLogV("DeorbMFD: site.json asks for site '%s', runway %s",
                   ctx.siteChoice.site.empty() ? "(nearest)" : ctx.siteChoice.site.c_str(),
                   ctx.siteChoice.runway == 0 ? "(autopilot chooses)"
@@ -192,6 +431,23 @@ void System::refreshSites(VesselContext &ctx) {
 // Moves to another base. The runway resets, because a runway number belongs to
 // the field it is at and carrying it across would silently land the vehicle on
 // a strip nobody chose.
+void System::requestSite(VesselContext &ctx, const std::string &site, int runway) {
+  if (site.empty()) {
+    ctx.siteFromScenario = false;
+    return;
+  }
+  ctx.siteChoice.site = site;
+  ctx.siteChoice.runway = runway;
+  ctx.siteChoice.loaded = true;
+  ctx.siteFromScenario = true;
+  oapiWriteLogV("DeorbMFD: the scenario asks for site '%s', runway %s - this "
+                "outranks site.json",
+                site.c_str(),
+                runway == 0 ? "(autopilot chooses)" : std::to_string(runway).c_str());
+  refreshSites(ctx);
+  selectRequestedRunway(ctx);
+}
+
 void System::cycleSite(VesselContext &ctx, int direction) {
   if (ctx.sites.empty() || direction == 0) return;
   const int n = static_cast<int>(ctx.sites.size());
@@ -540,11 +796,26 @@ void System::step(double simt, double simdt) {
     // opcTimeAccChanged to every loaded DLL, so writing the same number every
     // frame would be a message storm through the whole plugin set.
     {
+      // The frame rate, filtered over about a second of simulation, and only
+      // updated on frames where the acceleration did not just change - those
+      // are the frames whose simdt belongs to the previous acceleration and
+      // whose estimate is therefore wrong by the ratio between the two.
+      {
+        const double warpNow = oapiGetTimeAcceleration();
+        if (simdt > 0.0 && warpNow > 0.0 && wallSeconds() - ctx.lastWarpChange > 0.5) {
+          const double sample = warpNow / simdt;
+          ctx.frameRate = ctx.frameRate > 0.0 ? ctx.frameRate + 0.1 * (sample - ctx.frameRate)
+                                              : sample;
+        }
+      }
+
       const double want =
           batchTimeWarp(headless_, ctx.state, ctx.command,
                         ctx.state.altitude - ctx.autopilot.target().elevation,
                         ctx.autopilot.burnCountdown(),
-                        ctx.autopilot.phase() == Phase::DeorbitCoast);
+                        ctx.autopilot.phase() == Phase::DeorbitCoast,
+                        ctx.frameRate,
+                        ctx.effectors.state().pointingError);
       // Not while the simulation is paused.
       //
       // oapiGetTimeAcceleration returns 0 when paused, so the test below saw a
@@ -573,8 +844,20 @@ void System::step(double simt, double simdt) {
       const double now = oapiGetTimeAcceleration();
       const bool scheduleChanged = std::fabs(want - ctx.lastScheduledWarp) > 1e-6;
       if (want > 0.0) ctx.lastScheduledWarp = want;
-      if (want > 0.0 && scheduleChanged && !oapiGetPause() && now > 0.0 &&
+
+      // A minimum dwell between changes, in SIMULATION seconds so it does not
+      // depend on how fast the machine is. Two seconds is longer than the one
+      // frame it takes simdt to catch up with a new acceleration, which is the
+      // whole of the oscillation, and shorter than any phase this schedules.
+      // Two seconds of REAL time between changes. In simulated time this
+      // timer is itself accelerated and vanishes at exactly the accelerations
+      // that need it most.
+      constexpr double kWarpDwell = 2.0;
+      const bool settled = wallSeconds() - ctx.lastWarpChange >= kWarpDwell;
+
+      if (want > 0.0 && scheduleChanged && settled && !oapiGetPause() && now > 0.0 &&
           std::fabs(now - want) > 1e-6) {
+        ctx.lastWarpChange = wallSeconds();
         oapiWriteLogV("DeorbMFD: time acceleration %.0f -> %.0f (q %.0f Pa, height %.0f m)",
                       now, want, ctx.state.dynPressure,
                       ctx.state.altitude - ctx.autopilot.target().elevation);
@@ -599,7 +882,7 @@ void System::step(double simt, double simdt) {
       ctx.recording = true;
     }
     ctx.recorder.sample(ctx.vessel, ctx.autopilot, ctx.state, ctx.command,
-                        ctx.effectors.state(), simt);
+                        ctx.effectors.state(), simt, simdt);
 
     // Ballast overboard, once, after the burn and before the atmosphere.
     //

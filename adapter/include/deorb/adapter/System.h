@@ -72,11 +72,28 @@ struct VesselContext {
   // kept, so the runway is NOT handed over and the selection is left with the
   // side only.
   nav::SiteChoice siteChoice;
+
+  // Set when a scenario named the site, so a later read of site.json cannot
+  // undo it and the log can say which of the two won.
+  bool siteFromScenario = false;
   bool runwayPinned = false;
 
   // What the batch time-warp schedule last asked for. It acts only when this
   // changes, so the pilot keeps the time controls between phase boundaries.
   double lastScheduledWarp = 0.0;
+
+  // The frame rate, filtered, and when the acceleration was last changed.
+  //
+  // Both exist because the schedule oscillated without them. The frame rate is
+  // estimated as acceleration divided by step, and immediately after a change
+  // those two come from different moments: oapiGetTimeAcceleration already
+  // returns the new value while simdt still belongs to the frame computed with
+  // the old one. The estimate is then wrong by the ratio of the two
+  // accelerations, the scheduler overcorrects, and the next frame overcorrects
+  // back. Observed 2026-08-29 in a 400 km coast: 200, 2, 5, 2, 200, 2, 5, 2,
+  // 200, every frame, with the vehicle doing nothing at all.
+  double frameRate = 0.0;        // [1/s], filtered
+  double lastWarpChange = -1e9;  // WALL clock of the last change [s]
   std::string siteChoiceError;
   std::string targetName;
   std::string siteError;
@@ -140,6 +157,22 @@ class System {
   // Nothing here writes a file. saveChoice does, and only when asked, because a
   // pilot cycling through eleven bases to look at them has not chosen ten of
   // them.
+  // The site a SCENARIO asks for, which outranks site.json.
+  //
+  // site.json is a persisted choice written by this MFD, and it was silently
+  // beating the scenario. Measured 2026-08-29: "Touchdown trial, twenty metres
+  // out" places the vehicle twenty metres from the Shuttle Landing Facility
+  // threshold and was flown at Habana 653 km away, where the approach selector
+  // correctly refused all four approaches for want of energy. The two flights
+  // before it went to Habana as well, both from scenarios named for the SLF.
+  //
+  // That breaks release principle 3 outright - load the shipped scenario, press
+  // one key, watch it land - because what the vehicle does depends on where the
+  // previous session went. A scenario that names its target must get it.
+  //
+  // Empty site clears the request and hands the decision back to site.json.
+  void requestSite(VesselContext &ctx, const std::string &site, int runway);
+
   void cycleSite(VesselContext &ctx, int direction);
   void cycleRunway(VesselContext &ctx, int direction);
   bool saveChoice(VesselContext &ctx, std::string &error);

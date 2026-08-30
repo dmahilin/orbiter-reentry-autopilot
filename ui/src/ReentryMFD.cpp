@@ -999,3 +999,55 @@ OAPI_MSGTYPE ReentryMFD::MsgProc(UINT msg, UINT mfd, WPARAM wparam, LPARAM lpara
   }
   return 0;
 }
+
+void ReentryMFD::ReadStatus(FILEHANDLE scn) {
+  // Read before anything is flown, so the site the scenario names is in place
+  // by the time the autopilot is engaged - by hand or by DEORB_AUTOENGAGE.
+  //
+  // oapiReadScenario_nextline hands back each line of this mode's block until
+  // the block ends. Lines this mode does not recognise are ignored rather than
+  // rejected, because a scenario written for a later version has to load in an
+  // earlier one.
+  std::string site;
+  int runway = 0;
+
+  char *line = nullptr;
+  while (oapiReadScenario_nextline(scn, line)) {
+    if (!line) continue;
+    std::string text(line);
+    const std::size_t first = text.find_first_not_of(" \t");
+    if (first == std::string::npos) continue;
+    text = text.substr(first);
+
+    if (text.rfind("TARGET", 0) == 0) {
+      std::string value = text.substr(6);
+      const std::size_t start = value.find_first_not_of(" \t");
+      if (start != std::string::npos) {
+        value = value.substr(start);
+        const std::size_t end = value.find_last_not_of(" \t\r\n");
+        site = end == std::string::npos ? value : value.substr(0, end + 1);
+      }
+    } else if (text.rfind("RUNWAY", 0) == 0) {
+      runway = std::atoi(text.c_str() + 6);
+    }
+  }
+
+  if (!site.empty()) {
+    deorb::adapter::System &system = deorb::adapter::System::instance();
+    system.requestSite(system.context(pV), site, runway);
+  }
+}
+
+void ReentryMFD::WriteStatus(FILEHANDLE scn) const {
+  // Written so that a scenario saved from a running session keeps its target,
+  // and so that a scenario edited by hand has an example of the syntax in every
+  // file this add-on has ever saved.
+  const deorb::adapter::VesselContext &ctx =
+      deorb::adapter::System::instance().context(pV);
+  if (ctx.targetName.empty()) return;
+  oapiWriteScenario_string(scn, const_cast<char *>("TARGET"),
+                           const_cast<char *>(ctx.targetName.c_str()));
+  if (ctx.siteChoice.runway != 0) {
+    oapiWriteScenario_int(scn, const_cast<char *>("RUNWAY"), ctx.siteChoice.runway);
+  }
+}
