@@ -659,6 +659,7 @@ Command Autopilot::update(const VehicleState &state, double dt) {
     zoneMember_ = zoneWindow_.open() && height >= zoneWindow_.heightLow &&
                   height <= zoneWindow_.heightHigh;
   }
+  if (guidance_) guidance_->setCaptureZone(zone_.ready(), zoneMember_);
 
   Command command;
   if (!engaged_) return command;
@@ -699,6 +700,24 @@ Command Autopilot::update(const VehicleState &state, double dt) {
 
   if (isEntryPhase(phase_)) {
     if (guidance_->handover(state, nav_)) {
+      // The handover fired below the interface speed with the vehicle outside
+      // the zone. That is the entry failing to deliver, and it is recorded here
+      // rather than left to be inferred from the wreckage: the terminal phase
+      // is about to be handed a state nobody promised it could fly.
+      if (zone_.ready() && !zoneMember_) {
+        char line[192];
+        std::snprintf(line, sizeof(line),
+                      "handover failsafe: %.0f m/s, %.0f m, window %s",
+                      state.groundSpeed, state.altitude - target_.elevation,
+                      zoneWindow_.open() ? "missed" : "shut");
+        approachReport_.emplace_back(line);
+        if (zoneWindow_.open()) {
+          std::snprintf(line, sizeof(line), "  the zone here was %.0f to %.0f m",
+                        zoneWindow_.heightLow, zoneWindow_.heightHigh);
+          approachReport_.emplace_back(line);
+        }
+      }
+
       // Choose before resetting, not after. reset() takes the target and falls
       // back to the sign of the lateral offset for the circle side, so a
       // selection made one cycle later would be correcting a guess the terminal

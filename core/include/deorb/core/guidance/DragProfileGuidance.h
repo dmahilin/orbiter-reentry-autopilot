@@ -42,6 +42,11 @@ class DragProfileGuidance : public IGuidance {
   void reset(const VehicleState &state, const nav::NavSolution &navSolution) override;
 
   void setTerminalRange(double range) override { terminalRange_ = range; }
+  void setCaptureZone(bool available, bool inside) override {
+    zoneAvailable_ = available;
+    inZone_ = inside;
+  }
+
   void setAimLine(double lat, double lon, double bearing, double halfWidth) override {
     aimLineLat_ = lat;
     aimLineLon_ = lon;
@@ -112,6 +117,11 @@ class DragProfileGuidance : public IGuidance {
   // The line the plan asked the entry to hold, and the corridor either side of
   // it. A zero corridor means no plan, and that is what the deadband fallback
   // keys on.
+  // Whether there is a capture zone, and whether the vehicle is in it. Fed in
+  // every cycle; the handover reads them and nothing else does.
+  bool zoneAvailable_ = false;
+  bool inZone_ = false;
+
   double aimLineLat_ = 0.0;
   double aimLineLon_ = 0.0;
   double aimLineBearing_ = 0.0;

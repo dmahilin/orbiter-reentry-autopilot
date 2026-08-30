@@ -1984,8 +1984,32 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     // BELOW the path with 237 m of surplus still on the books and the brake
     // still fully out. It never recovered and touched down 551 m short.
     const bool belowReference = heightAboveRunway < terminal_.referenceAltitude;
-    leg_ = (terminal_.energyHigh && !crossedOver && !belowReference) ? Leg::STurn
-                                                                    : Leg::Acquire;
+
+    // The S-turn is WITHDRAWN, by the project owner's decision of 2026-08-30.
+    // The code below it stays; only the selection is switched off.
+    //
+    // The reason is not that the manoeuvre is wrong. It is that until now the
+    // terminal phase was being handed states from anywhere between 800 and 3000
+    // km out, and the S-turn was the only instrument big enough to absorb the
+    // resulting surplus - so it was asked to do the work the entry should have
+    // done, and it was asked to do it on the basis of an energy comparison that
+    // was itself wrong. Twice it spent more energy than there was: on
+    // 2026-08-29 it was engaged correctly by its own rule and the vehicle still
+    // went into the sea.
+    //
+    // With the entry now required to arrive inside the capture zone, the
+    // surplus the terminal phase sees should be inside what the speedbrake and
+    // the spiral trim can absorb - MEASURED at 5670 m and 2117 m of radius
+    // travel respectively. If it is not, that is an entry failure and must be
+    // recorded as one rather than hidden by a manoeuvre that turns a delivery
+    // problem into a landing problem.
+    //
+    // It comes back when there is a measured case the cheap instruments cannot
+    // absorb AND the entry delivered inside the zone. Not before.
+    constexpr bool kSTurnEnabled = false;
+    leg_ = (kSTurnEnabled && terminal_.energyHigh && !crossedOver && !belowReference)
+               ? Leg::STurn
+               : Leg::Acquire;
     if (distanceToCentre < kTurnEntryMargin * turnRadius && !terminal_.energyHigh) {
       leg_ = Leg::HacTurn;
     }

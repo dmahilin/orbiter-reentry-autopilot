@@ -661,24 +661,41 @@ bool DragProfileGuidance::handover(const VehicleState &state,
                                    const nav::NavSolution &navSolution) const {
   if (!started_) return false;
 
-  // The nominal interface, unchanged, and still the condition that fires on
-  // every entry that works.
-  if (state.groundSpeed <= params_.taemVelocity) return true;
+  (void)navSolution;
 
-  // The entry has nothing left to give once the range still to fly is the range
-  // the terminal phase consumes. That is not an approximation of the interface,
-  // it is the definition of it: solveForRange has no demand left to solve for
-  // below it, and every further second under entry guidance flies the vehicle
-  // further from the field.
+  // Slow enough AND in the zone. Both, and the conjunction is the point.
   //
-  // It is ORed with the speed test and never ANDed. A range condition that has
-  // to be satisfied can fail to be satisfied for ever; one that can only fire
-  // earlier cannot deadlock, because the condition it is added to is untouched.
+  // What this replaces was "slow enough OR close enough", and the OR is what
+  // let the speed branch fire wherever the vehicle happened to be: measured on
+  // the shipped scenarios, at ranges between 800 and 3000 km from the runway,
+  // each time handing the terminal phase a state it could not fly and calling
+  // it an interface. A handover condition that cannot fail is not a condition.
   //
-  // Deliberately not symmetric. Arriving with range to spare is the low energy
-  // case, and handing over early there would only shorten a flight that is
-  // already short.
-  return navSolution.rangeToGo <= terminalRange_;
+  // The range test goes with it. It was this strategy's own definition of "the
+  // entry has nothing left to give", and the zone states that far better: it
+  // knows the path home from where the vehicle is, on the heading it is on, at
+  // the speed it is doing, and whether its height is one the terminal phase can
+  // work with. A range alone knows none of those.
+  if (state.groundSpeed <= params_.taemVelocity && (inZone_ || !zoneAvailable_)) return true;
+
+  // The failsafe, and it is not a second opinion about the interface.
+  //
+  // Below this the entry cannot fly any slower - the reference profile ends at
+  // the interface speed and there is no demand left to regulate - so staying in
+  // entry guidance achieves nothing while the vehicle goes on losing energy.
+  // Handing over late is not more conservative than handing over outside the
+  // zone; it is the same failure with less height left to deal with it.
+  //
+  // Whoever owns the zone can see this fire, because it can only fire while the
+  // membership it fed in was false. It is logged there rather than recorded
+  // here, so that this stays a question and not a place that keeps notes.
+  //
+  // CANDIDATE at 0.85. A backstop rather than a tuning: the flight it fires on
+  // has already failed to be delivered where it was promised, and the number
+  // only decides how much of the remaining energy the terminal phase gets to
+  // try with.
+  constexpr double kFailsafeFraction = 0.85;
+  return state.groundSpeed <= kFailsafeFraction * params_.taemVelocity;
 }
 
 }  // namespace guidance

@@ -1043,6 +1043,7 @@ void ReentryMFD::drawRoutePage(oapi::Sketchpad *skp) {
   };
   for (const deorb::plan::BoundaryState &b : plan.boundaries) take(b.lat, b.lon);
   take(ctx.state.lat, ctx.state.lon);
+  if (plan.aim.valid) take(plan.aim.lat, plan.aim.lon);
 
   const double spanX = std::max(maxX - minX, 1e-4);
   const double spanY = std::max(maxY - minY, 1e-4);
@@ -1099,6 +1100,33 @@ void ReentryMFD::drawRoutePage(oapi::Sketchpad *skp) {
     skp->Rectangle(x - 2, y - 2, x + 2, y + 2);
   }
 
+  // The aim, and the corridor either side of it.
+  //
+  // The aim is the whole reason the rest of this page has a shape: it is where
+  // the entry has to end, and everything above it on the map is the line to it.
+  // The two dashes are the corridor edges the lateral law reverses at, drawn at
+  // the aim and square to the line, so a glance says how much of the width the
+  // vehicle is using.
+  if (plan.aim.valid) {
+    const int ax = px(plan.aim.lat, plan.aim.lon);
+    const int ay = py(plan.aim.lat);
+    skp->Ellipse(ax - 4, ay - 4, ax + 4, ay + 4);
+    skp->Text(ax + 6, ay - lineHeight_, "AIM", 3);
+
+    const double corridor = ctx.autopilot.profile().guidance.lateralCorridor;
+    if (corridor > 0.0) {
+      // Across the line, in the same equirectangular units the map is drawn in.
+      const double across = plan.aim.heading + 0.5 * kPi;
+      double eLat = 0.0, eLon = 0.0;
+      deorb::nav::destination(plan.aim.lat, plan.aim.lon, across, corridor,
+                              ctx.autopilot.planet().meanRadius, eLat, eLon);
+      const int ex = px(eLat, eLon) - ax;
+      const int ey = py(eLat) - ay;
+      skp->Line(ax + ex, ay + ey, ax + ex / 2, ay + ey / 2);
+      skp->Line(ax - ex, ay - ey, ax - ex / 2, ay - ey / 2);
+    }
+  }
+
   // The runway: the plan's last boundary sits on it.
   {
     const deorb::plan::BoundaryState &end = plan.boundaries.back();
@@ -1124,9 +1152,32 @@ void ReentryMFD::drawRoutePage(oapi::Sketchpad *skp) {
   char text[64];
   std::snprintf(text, sizeof(text), "range %.0f km", ctx.autopilot.navSolution().rangeToGo / 1000.0);
   skp->Text(left, bottom + lineHeight_ / 4, text, static_cast<int>(std::strlen(text)));
-  std::snprintf(text, sizeof(text), "cross %.0f km",
-                ctx.autopilot.navSolution().crossrange / 1000.0);
+  const deorb::guidance::Diagnostics *gd =
+      ctx.autopilot.guidanceStrategy() ? &ctx.autopilot.guidanceStrategy()->diagnostics() : nullptr;
+  if (gd && gd->aimCorridor > 0.0) {
+    // Across the LINE, not across the runway centreline. They are different
+    // questions and only this one is the thing the lateral law is holding.
+    std::snprintf(text, sizeof(text), "line %+.0f/%.0f km", gd->aimCrossTrack / 1000.0,
+                  gd->aimCorridor / 1000.0);
+  } else {
+    std::snprintf(text, sizeof(text), "cross %.0f km",
+                  ctx.autopilot.navSolution().crossrange / 1000.0);
+  }
   skp->Text(left + (right - left) / 2, bottom + lineHeight_ / 4, text,
+            static_cast<int>(std::strlen(text)));
+
+  // Where the vehicle stands against the capture zone, right now. IN or OUT and
+  // the window it is being judged against, because a bare verdict cannot be
+  // argued with.
+  if (ctx.autopilot.zoneWindow().open()) {
+    std::snprintf(text, sizeof(text), "zone %s %.0f-%.0f km",
+                  ctx.autopilot.inCaptureZone() ? "IN " : "OUT",
+                  ctx.autopilot.zoneWindow().heightLow / 1000.0,
+                  ctx.autopilot.zoneWindow().heightHigh / 1000.0);
+  } else {
+    std::snprintf(text, sizeof(text), "zone SHUT");
+  }
+  skp->Text(left, bottom + lineHeight_ + lineHeight_ / 4, text,
             static_cast<int>(std::strlen(text)));
 }
 

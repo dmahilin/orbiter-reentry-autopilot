@@ -141,6 +141,14 @@ class IGuidance {
   // fly the way it always did rather than not at all.
   virtual void setAimLine(double lat, double lon, double bearing, double halfWidth) = 0;
 
+  // Whether the vehicle is inside the capture zone, fed in each cycle by
+  // whoever owns the zone.
+  //
+  // available says whether there is a zone to be inside of at all. A flight
+  // with no runway loaded has no zone, and then the handover falls back to the
+  // speed alone rather than waiting for a condition that can never be met.
+  virtual void setCaptureZone(bool available, bool inside) = 0;
+
   // What this strategy can reach from the given state: the range window and the
   // crossrange it can take out. The deorbit burn aims into this and nothing
   // else, which is what keeps the burn from having to know anything about
