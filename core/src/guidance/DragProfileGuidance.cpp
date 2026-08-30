@@ -298,6 +298,27 @@ Command DragProfileGuidance::update(const VehicleState &state,
   // attitude loop a standing error it can never remove, which is exactly the
   // condition an integrator is worst in, and it leaves the drag loop believing
   // it has asked for drag it will never get.
+  // And then spent DOWNWARDS, if the bank has nothing left.
+  //
+  // The two levers pull opposite ways and cannot both be served: raising the
+  // attitude shortens the track, lowering it buys bank authority and lengthens
+  // the track. Authority wins, and the reason is not a preference. Without a
+  // bank the lateral channel does not exist at all - measured on the Habana
+  // entry, eleven hundred seconds of exactly zero bank and 396 km of offset
+  // that nothing could take out - while the range loop still has the profile
+  // scale, which is its own lever and untouched by this.
+  //
+  // Above the profile's hold Mach this does nothing whatever. The attitude
+  // there is thermal protection and is not the guidance's to spend, so the bank
+  // is allowed to sit on its stop and the cost is paid deliberately.
+  {
+    const double g = nav::gravity(planet_, radius);
+    const double centrifugal = radius > 0.0 ? speed * speed / radius : 0.0;
+    const double demandNow = g - centrifugal + reference_.altitudeAccel(speed, radius);
+    command.aoa = reference_.aoaForBankAuthority(demandNow, speed, radius, command.aoa,
+                                                 state.mass, state.mach);
+  }
+
   const double reachable =
       reference_.reachableAoa(state.aoa, command.aoa, state.dynPressure);
   diagnostics_.aoaCeiling = reachable;

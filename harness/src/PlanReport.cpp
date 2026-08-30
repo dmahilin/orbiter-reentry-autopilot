@@ -183,9 +183,23 @@ int main(int argc, char **argv) {
   const double detour = deorb::plan::approachDetour(runway, opt.end, opt.side, request.hac,
                                                     state.lat, state.lon, planet.meanRadius,
                                                     turnAngle);
+  // The entry sweep, built with the SAME arguments the plan used, and not with
+  // arguments of this tool's own choosing.
+  //
+  // It used to end at hac.finalDistance + detour and to solve a lateral
+  // excursion, while the plan beside it ended at the aim's ground track and
+  // held a corridor. The two then printed different range-to-go at every speed
+  // and different crossranges - 35273 m against 117804, and 3174 km of offset
+  // against nothing - in one document, under headings that gave no hint they
+  // were about different trajectories. A report is worth less than nothing when
+  // it disagrees with the thing it reports on.
+  const double planTerminalRange = flightPlan.aim.valid
+                                       ? flightPlan.aim.window.trackLength
+                                       : request.hac.finalDistance + detour;
   const deorb::plan::EntryChain entry = deorb::plan::buildEntryChain(
       request.reference, vehicle, state.mass, vehicle.entryAoa, state.mach, state.groundSpeed,
-      state.radius, request.hac.finalDistance + detour, request.crossrangeTarget);
+      state.radius, planTerminalRange, request.crossrangeTarget,
+      flightPlan.aim.valid ? vehicle.guidance.lateralCorridor : 0.0);
 
   std::printf("{\n");
   std::printf("  \"runway\": {\"name\": \"%s\", \"designator\": %d, \"length\": %.0f, "

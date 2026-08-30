@@ -60,7 +60,7 @@ struct VesselContext {
   int siteIndex = 0;
 
   std::vector<nav::Runway> runways;
-  bool approachReported = false;  // the candidate log is written once
+  std::size_t approachReported = 0;  // how many report lines have reached the log
   int runwayIndex = 0;   // which runway at the base
   int runwayEnd = 0;     // which end of it, so which landing direction
 

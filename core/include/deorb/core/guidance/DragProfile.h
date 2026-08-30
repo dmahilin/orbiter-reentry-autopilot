@@ -222,6 +222,35 @@ class DragProfile {
   double aoaForRange(double demand, double fromSpeed, double radius, double scheduledAoa,
                      double mass, double mach, double groundSpeed);
 
+  // The largest attitude that still leaves the bank channel some authority.
+  //
+  // aoaForRange only ever RAISES the attitude: it is an energy lever, spent to
+  // shorten the track. This is the opposite lever and it is spent on control.
+  // The vertical channel commands cos(bank) = required lift-to-drag over
+  // available, and clamps it at one; once clamped the bank sits at wings level,
+  // there is nothing left to move in either direction, and the lateral channel
+  // has stopped existing. Lowering the attitude raises the available
+  // lift-to-drag and unclamps it.
+  //
+  // MEASURED on the Habana entry of 2026-08-30: at forty degrees the reference
+  // demanded 2.02 against 1.84 available, and the bank was exactly zero from
+  // Mach 18.6 all the way to Mach 2.1 - eleven hundred seconds with no lateral
+  // control of any kind, during which the vehicle accumulated 396 km of offset
+  // that nothing was able to take out.
+  //
+  // Searched by SCAN and not by bisection, which is the difference from
+  // aoaForRange. The drag coefficient of this vehicle is not monotone in
+  // attitude - it peaks near twenty degrees, where the lift coefficient does -
+  // so the ratio being tested has an interior maximum and a bisection would
+  // converge on the wrong side of it.
+  //
+  // Returns scheduledAoa unchanged when the attitude may not be spent, which is
+  // above the profile's hold Mach, or when the schedule already has authority.
+  // Mutates the flight condition, as aoaForRange does, and leaves it at the
+  // attitude returned.
+  double aoaForBankAuthority(double verticalDemand, double speed, double radius,
+                             double scheduledAoa, double mass, double mach);
+
   // Range flown between two velocities under the reference, from
   // dR/dV = -V/D. Integrated numerically because the equilibrium glide segment
   // has no closed form once the radius varies.

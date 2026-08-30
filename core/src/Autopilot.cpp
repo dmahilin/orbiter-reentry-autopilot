@@ -238,90 +238,8 @@ bool Autopilot::engage(const VehicleState &state) {
 
   nav_ = nav::solve(state, target_, planet_);
 
-  // The whole flight, planned once, read by nothing.
-  //
-  // This is the step that makes the planner falsifiable before it is allowed to
-  // steer. It runs at engagement, it is recorded beside what the vehicle then
-  // actually does, and every disagreement between the two is evidence. The
-  // approach-during-entry attempt earlier today had no such stage and cost four
-  // grid runs to establish that its premise was wrong.
-  //
-  // The approach here is PROVISIONAL. The commitment is still made at the
-  // handover by selectApproach; this asks the selector for its current opinion
-  // purely so the plan has a ground track to be measured along, and takes no
-  // lock. When step 9 moves the commitment, this call and that one become one.
-  flightPlan_ = plan::FlightPlan{};
-  if (haveRunway_ && guidance_->dragProfile() != nullptr) {
-    const terminal::HacGeometry hac = terminal_->hacGeometry();
-    if (hac.valid()) {
-      selector_.configure(profile_, planet_, hac);
-      std::vector<terminal::ApproachOption> options;
-      const terminal::ApproachOption provisional =
-          selector_.select(runway_, state, wind_, &options, preferredEnd_);
-      if (provisional.target.valid) {
-        plan::PlanRequest request;
-        request.state = state;
-        request.planet = planet_;
-        request.vehicle = profile_;
-        request.hac = hac;
-        request.reference = *guidance_->dragProfile();
-        request.runway = runway_;
-        request.runwayEnd = provisional.runwayEnd;
-        request.hacSide = provisional.hacSide;
-        flightPlan_ = plan::buildFlightPlan(request);
-
-        // And the line goes to the guidance that flies it.
-        //
-        // This is the join the lateral channel never had: a place to go and a
-        // width to hold it within, instead of a heading error to chase. The
-        // line is the great circle from here to the aim point, and the corridor
-        // is the profile's own lateral_corridor.
-        //
-        // Handed over only when the plan CLOSED and produced an aim. A refused
-        // plan has no destination worth holding, and the deadband is a better
-        // answer than a confident line to the wrong place.
-        if (flightPlan_.closed && flightPlan_.aim.valid) {
-          guidance_->setAimLine(flightPlan_.aim.lat, flightPlan_.aim.lon,
-                                flightPlan_.aim.heading, profile_.guidance.lateralCorridor);
-        } else {
-          guidance_->setAimLine(0.0, 0.0, 0.0, 0.0);
-        }
-
-        // What the planner was actually handed, and what the same profile says
-        // about itself. Two lines, because the plan reports an entry range a
-        // third of the shortest the profile claims it can fly, and the two
-        // candidate explanations - wrong inputs, or a wrong integral - are told
-        // apart by exactly this.
-        {
-          guidance::DragProfile probe = *guidance_->dragProfile();
-          probe.setFlightCondition(state.mass, profile_.entryAoa,
-                                   state.mach > 0.0 ? state.mach : 20.0,
-                                   state.groundSpeed);
-          const guidance::Footprint fp = probe.footprint(state.groundSpeed, state.radius);
-          char line[256];
-          std::snprintf(line, sizeof(line),
-                        "plan inputs: mass %.0f kg, aoa %.1f deg, mach %.2f, speed %.0f m/s, "
-                        "radius %.0f m, scale %.3f",
-                        state.mass, profile_.entryAoa * 180.0 / 3.14159265358979323846,
-                        state.mach, state.groundSpeed, state.radius, probe.scale());
-          approachReport_.emplace_back(line);
-          std::snprintf(line, sizeof(line),
-                        "plan footprint: short %.0f km, nominal %.0f km, long %.0f km",
-                        fp.minRange / 1000.0, fp.nominalRange / 1000.0, fp.maxRange / 1000.0);
-          approachReport_.emplace_back(line);
-
-          for (const plan::BoundaryState &b : flightPlan_.boundaries) {
-            std::snprintf(line, sizeof(line),
-                          "  %-12s range %9.1f km  height %8.0f m  speed %6.0f m/s  "
-                          "cross %8.1f km",
-                          plan::milestoneName(b.milestone), b.rangeToGo / 1000.0, b.height,
-                          b.speed, b.crossTrack / 1000.0);
-            approachReport_.emplace_back(line);
-          }
-        }
-      }
-    }
-  }
+  planAnchoredAtEntry_ = false;
+  buildPlan(state);
 
   // The burn, if there is a budget for one. Without it the vehicle is taken to
   // be already on its entry trajectory, which is the case the entry-only
@@ -639,6 +557,108 @@ void Autopilot::disengage() {
   status_ = "DISENGAGED";
 }
 
+void Autopilot::buildPlan(const VehicleState &state) {
+  // The whole flight, planned once per trajectory the vehicle is actually on.
+  //
+  // This is the step that makes the planner falsifiable before it is allowed to
+  // steer. It is recorded beside what the vehicle then does, and every
+  // disagreement between the two is evidence.
+  //
+  // The approach here is PROVISIONAL. The commitment is still made at the
+  // handover by selectApproach; this asks the selector for its current opinion
+  // purely so the plan has a ground track to be measured along, and takes no
+  // lock.
+  //
+  // Called TWICE on a flight that comes down from orbit, and that is not the
+  // re-planning the capture-zone design deliberately does without. The first
+  // call, at engagement, plans from an ORBIT: it shows a landing exists and
+  // gives the burn something to aim at. The second, the instant the burn ends,
+  // plans from the ENTRY TRAJECTORY the burn has just created - which is the
+  // first moment at which there is an entry to plan at all.
+  //
+  // Without the second call the lateral channel is handed a line the vehicle
+  // cannot fly. The aim line is the great circle from wherever the plan was
+  // made to the aim point; made in orbit, that is not the ground track, because
+  // between engagement and the interface the vehicle follows its orbit for
+  // thousands of kilometres. MEASURED on the Habana deorbit of 2026-08-30 with
+  // the plan made only at engagement: 2601 km off the runway, the corridor law
+  // having banked one way for the whole entry against a crosstrack it had no
+  // way of closing.
+  flightPlan_ = plan::FlightPlan{};
+  if (haveRunway_ && guidance_->dragProfile() != nullptr) {
+    const terminal::HacGeometry hac = terminal_->hacGeometry();
+    if (hac.valid()) {
+      selector_.configure(profile_, planet_, hac);
+      std::vector<terminal::ApproachOption> options;
+      const terminal::ApproachOption provisional =
+          selector_.select(runway_, state, wind_, &options, preferredEnd_);
+      if (provisional.target.valid) {
+        plan::PlanRequest request;
+        request.state = state;
+        request.planet = planet_;
+        request.vehicle = profile_;
+        request.hac = hac;
+        request.reference = *guidance_->dragProfile();
+        request.runway = runway_;
+        request.runwayEnd = provisional.runwayEnd;
+        request.hacSide = provisional.hacSide;
+        flightPlan_ = plan::buildFlightPlan(request);
+
+        // And the line goes to the guidance that flies it.
+        //
+        // This is the join the lateral channel never had: a place to go and a
+        // width to hold it within, instead of a heading error to chase. The
+        // line is the great circle from here to the aim point, and the corridor
+        // is the profile's own lateral_corridor.
+        //
+        // Handed over only when the plan CLOSED and produced an aim. A refused
+        // plan has no destination worth holding, and the deadband is a better
+        // answer than a confident line to the wrong place.
+        if (flightPlan_.closed && flightPlan_.aim.valid) {
+          guidance_->setAimLine(flightPlan_.aim.lat, flightPlan_.aim.lon,
+                                flightPlan_.aim.heading, profile_.guidance.lateralCorridor);
+        } else {
+          guidance_->setAimLine(0.0, 0.0, 0.0, 0.0);
+        }
+
+        // What the planner was actually handed, and what the same profile says
+        // about itself. Two lines, because the plan reports an entry range a
+        // third of the shortest the profile claims it can fly, and the two
+        // candidate explanations - wrong inputs, or a wrong integral - are told
+        // apart by exactly this.
+        {
+          guidance::DragProfile probe = *guidance_->dragProfile();
+          probe.setFlightCondition(state.mass, profile_.entryAoa,
+                                   state.mach > 0.0 ? state.mach : 20.0,
+                                   state.groundSpeed);
+          const guidance::Footprint fp = probe.footprint(state.groundSpeed, state.radius);
+          char line[256];
+          std::snprintf(line, sizeof(line),
+                        "plan inputs: mass %.0f kg, aoa %.1f deg, mach %.2f, speed %.0f m/s, "
+                        "radius %.0f m, scale %.3f",
+                        state.mass, profile_.entryAoa * 180.0 / 3.14159265358979323846,
+                        state.mach, state.groundSpeed, state.radius, probe.scale());
+          approachReport_.emplace_back(line);
+          std::snprintf(line, sizeof(line),
+                        "plan footprint: short %.0f km, nominal %.0f km, long %.0f km",
+                        fp.minRange / 1000.0, fp.nominalRange / 1000.0, fp.maxRange / 1000.0);
+          approachReport_.emplace_back(line);
+
+          for (const plan::BoundaryState &b : flightPlan_.boundaries) {
+            std::snprintf(line, sizeof(line),
+                          "  %-12s range %9.1f km  height %8.0f m  speed %6.0f m/s  "
+                          "cross %8.1f km",
+                          plan::milestoneName(b.milestone), b.rangeToGo / 1000.0, b.height,
+                          b.speed, b.crossTrack / 1000.0);
+            approachReport_.emplace_back(line);
+          }
+        }
+      }
+    }
+  }
+
+}
+
 Command Autopilot::update(const VehicleState &state, double dt) {
   nav_ = nav::solve(state, target_, planet_);
 
@@ -692,6 +712,7 @@ Command Autopilot::update(const VehicleState &state, double dt) {
   // handover the entry-only scenario starts from.
   if (isDeorbitPhase(phase_)) {
     if (updateDeorbit(state, dt, command)) return command;
+
     guidance_->reset(state, nav_);
     phase_ = guidance_->phase();
     status_ = "ENGAGED";
@@ -699,6 +720,31 @@ Command Autopilot::update(const VehicleState &state, double dt) {
   }
 
   if (isEntryPhase(phase_)) {
+    // The plan is made again the moment the entry actually begins, and once.
+    //
+    // "When the burn ends" is not that moment. On the Habana deorbit the burn
+    // finishes at t = 302 s and the vehicle then coasts 1960 s down a transfer
+    // ellipse - fourteen thousand kilometres of ground track - before it feels
+    // any air. A plan made at the end of the burn therefore anchors the line
+    // the lateral channel holds fourteen thousand kilometres behind where the
+    // entry starts, and the crosstrack to that line has no useful sign.
+    //
+    // MEASURED with the anchor there: the bank sign never reversed once. It sat
+    // at +30 degrees for the whole of equilibrium glide and transition, the
+    // crossrange ran from +152 km to +4910 km, and the vehicle reached 2 km of
+    // altitude 5000 km from the runway. The corridor law was holding a line
+    // faithfully; the line was in the wrong place.
+    //
+    // Preentry is where the vehicle is on its entry trajectory and has not yet
+    // begun steering - no air, nothing to hold, so nothing is disturbed by
+    // planning here. It is the one moment that is both after the trajectory is
+    // fixed and before any of it has been flown.
+    if (!planAnchoredAtEntry_ && phase_ != Phase::Preentry) {
+      planAnchoredAtEntry_ = true;
+      approachReport_.emplace_back("the entry has begun; planning from the interface");
+      buildPlan(state);
+    }
+
     if (guidance_->handover(state, nav_)) {
       // The handover fired below the interface speed with the vehicle outside
       // the zone. That is the entry failing to deliver, and it is recorded here

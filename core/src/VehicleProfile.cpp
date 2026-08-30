@@ -217,6 +217,8 @@ bool VehicleProfile::validate(std::vector<std::string> &missing) const {
   requireFinite("reference_area", referenceArea, missing);
   requireFinite("entry_aoa_deg", entryAoa, missing);
   requireFinite("entry_aoa_end_mach", entryAoaEndMach, missing);
+  requireFinite("entry_aoa_hold_mach", entryAoaHoldMach, missing);
+  requireFinite("entry_bank_authority_deg", entryBankAuthority, missing);
   requireFinite("taem_aoa_deg", taemAoa, missing);
   requireFinite("max_dynamic_pressure", maxDynPressure, missing);
   requireFinite("hold_dyn_pressure_at_entry_aoa", holdDynPressure, missing);
@@ -459,6 +461,8 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
     if (key == "reference_area") profile.referenceArea = v;
     else if (key == "entry_aoa_deg") profile.entryAoa = v * kDegToRad;
     else if (key == "entry_aoa_end_mach") profile.entryAoaEndMach = v;
+    else if (key == "entry_aoa_hold_mach") profile.entryAoaHoldMach = v;
+    else if (key == "entry_bank_authority_deg") profile.entryBankAuthority = v * kDegToRad;
     else if (key == "taem_aoa_deg") profile.taemAoa = v * kDegToRad;
     else if (key == "max_dynamic_pressure") profile.maxDynPressure = v;
     else if (key == "min_dynamic_pressure") profile.minDynPressure = v;

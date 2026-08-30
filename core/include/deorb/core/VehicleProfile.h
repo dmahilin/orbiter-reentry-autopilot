@@ -121,6 +121,30 @@ struct VehicleProfile {
   // Entry attitude schedule
   double entryAoa = 0.0;         // key: entry_aoa_deg
   double entryAoaEndMach = 0.0;  // key: entry_aoa_end_mach
+
+  // The Mach above which the entry attitude may NOT be reduced, for any reason.
+  //
+  // A hard floor and not a schedule. The angle of attack on entry is the
+  // thermal protection attitude, and nothing in this project models heat, so
+  // the limit is stated by the operator rather than computed. Above this Mach
+  // the bank is the only lever the guidance has, and it may sit on its
+  // wings-level stop with no lateral authority at all - that is the price of
+  // the attitude, and it is paid deliberately.
+  double entryAoaHoldMach = 0.0;  // key: entry_aoa_hold_mach
+
+  // How much bank authority the attitude is spent to buy, below that Mach.
+  //
+  // CANDIDATE. The vertical channel commands cos(bank) = required L/D over
+  // available L/D and clamps it at one; once clamped there is no bank left to
+  // move in either direction and the lateral channel stops existing. This says
+  // how far from that stop the reference should be kept, and the attitude comes
+  // down only as far as buying it requires.
+  //
+  // MEASURED on the Habana entry of 2026-08-30: at 40 degrees the reference
+  // demanded a vertical lift-to-drag of 2.02 against 1.84 available, and the
+  // bank sat at exactly zero from Mach 18.6 to Mach 2.1. Thirty-four degrees at
+  // Mach 11 gives 2.35 against a demand of 1.98, which is 33 degrees of bank.
+  double entryBankAuthority = 0.0;  // key: entry_bank_authority_deg [rad]
   double taemAoa = 0.0;          // key: taem_aoa_deg
 
   // Structural envelope

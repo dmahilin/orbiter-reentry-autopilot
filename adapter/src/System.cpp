@@ -928,15 +928,21 @@ void System::step(double simt, double simdt) {
       }
     }
 
-    // The approach candidates, once, at the moment the choice is actually made.
-    // It happens at the terminal handover rather than at engage, so logging it
-    // from engage prints nothing.
-    if (!ctx.approachReported && !ctx.autopilot.approachReport().empty()) {
-      for (const std::string &line : ctx.autopilot.approachReport()) {
-        oapiWriteLogV("DeorbMFD: approach %s", line.c_str());
-      }
-      ctx.approachReported = true;
+    // The approach report, as it is written rather than once.
+    //
+    // A flag said "already logged" and was set the first time the report was
+    // non-empty, which is at engage, when the plan puts its boundaries in.
+    // Everything appended after that - the approach candidates at the handover,
+    // which the comment here used to claim were the whole point, and the
+    // handover failsafe line added on 2026-08-30 - was never logged at all.
+    // The failsafe fired on a real flight that day and left no trace.
+    //
+    // A count instead of a flag: whatever is new goes out, whenever it appears.
+    const std::vector<std::string> &report = ctx.autopilot.approachReport();
+    for (std::size_t i = ctx.approachReported; i < report.size(); ++i) {
+      oapiWriteLogV("DeorbMFD: approach %s", report[i].c_str());
     }
+    ctx.approachReported = report.size();
 
     // Snap to the commanded attitude once, on the first engaged step, when the
     // harness asks for it.

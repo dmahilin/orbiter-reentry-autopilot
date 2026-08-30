@@ -149,6 +149,18 @@ class Autopilot {
   VehicleProfile profile_;
   nav::NavSolution nav_;
 
+  // Builds the flight plan from a state, hands its aim line to the guidance,
+  // and appends what it decided to the approach report. Called at engagement,
+  // and again the moment a deorbit burn ends - see the definition for why the
+  // second call is not the re-planning this design deliberately does without.
+  void buildPlan(const VehicleState &state);
+
+  // Whether the plan has been remade at the entry interface. A flight that
+  // engages already inside the atmosphere sets it on its first entry cycle and
+  // plans once more from there, which costs one search and changes nothing,
+  // rather than carrying a special case for it.
+  bool planAnchoredAtEntry_ = false;
+
   // The zone, configured once at engagement because it is a property of the
   // runway and the vehicle and nothing that happens in flight changes it.
   plan::CaptureZone zone_;

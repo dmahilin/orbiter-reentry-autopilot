@@ -469,6 +469,55 @@ double DragProfile::aoaForRange(double demand, double fromSpeed, double radius,
   return hi;
 }
 
+double DragProfile::aoaForBankAuthority(double verticalDemand, double speed, double radius,
+                                        double scheduledAoa, double mass, double mach) {
+  // The hard floor first. Above it the attitude is not the guidance's to spend
+  // whatever the bank is doing, because it is thermal protection and this
+  // project has no model of heat to argue with.
+  if (!(vehicle_.entryAoaHoldMach > 0.0) || mach >= vehicle_.entryAoaHoldMach) {
+    setFlightCondition(mass, scheduledAoa, mach, speed);
+    return scheduledAoa;
+  }
+  if (!(vehicle_.entryBankAuthority > 0.0) || !(verticalDemand > 0.0)) {
+    setFlightCondition(mass, scheduledAoa, mach, speed);
+    return scheduledAoa;
+  }
+
+  const double wanted = std::cos(vehicle_.entryBankAuthority);
+
+  // Does this attitude leave the wanted bank in hand?
+  const auto authority = [&](double aoa) {
+    setFlightCondition(mass, aoa, mach, speed);
+    const double d = drag(speed, radius);
+    if (!(d > 0.0)) return 1e9;
+    const double available = vehicle_.aero.liftToDrag(mach, aoa);
+    if (!(available > 0.0)) return 1e9;
+    return (verticalDemand / d) / available;
+  };
+
+  if (authority(scheduledAoa) <= wanted) {
+    setFlightCondition(mass, scheduledAoa, mach, speed);
+    return scheduledAoa;
+  }
+
+  // Downwards in one degree steps, keeping the FIRST attitude that works: the
+  // highest one, so the least thermal protection is given up.
+  const double floorAoa = std::min(vehicle_.taemAoa, scheduledAoa);
+  const double step = 1.0 * 3.14159265358979323846 / 180.0;
+  for (double aoa = scheduledAoa - step; aoa > floorAoa; aoa -= step) {
+    if (authority(aoa) <= wanted) {
+      setFlightCondition(mass, aoa, mach, speed);
+      return aoa;
+    }
+  }
+
+  // Nothing in range buys it. Then the lowest attitude allowed is still the
+  // best of them, because it has the most lift-to-drag - and saying so is
+  // better than leaving the attitude high and the bank pinned.
+  setFlightCondition(mass, floorAoa, mach, speed);
+  return floorAoa;
+}
+
 double DragProfile::rangeIntegral(double scale, double fromSpeed, double toSpeed,
                                   double radius) const {
   if (scale <= 0.0 || fromSpeed <= toSpeed) return 0.0;
