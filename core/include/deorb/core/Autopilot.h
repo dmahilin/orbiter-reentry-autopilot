@@ -19,6 +19,7 @@
 #include "deorb/core/nav/Nav.h"
 #include "deorb/core/nav/Runway.h"
 #include "deorb/core/nav/Wind.h"
+#include "deorb/core/plan/CaptureZone.h"
 #include "deorb/core/plan/Planner.h"
 #include "deorb/core/terminal/ApproachSelector.h"
 #include "deorb/core/terminal/ITerminal.h"
@@ -130,11 +131,29 @@ class Autopilot {
   // that its premise was wrong.
   const plan::FlightPlan &flightPlan() const { return flightPlan_; }
 
+  // Where the vehicle stands relative to the capture zone, right now.
+  //
+  // Recomputed every cycle from the CURRENT position, heading and speed, which
+  // costs 6.3 us - unlike choosing the aim, which sweeps ninety thousand cells
+  // and takes 574 ms and is therefore done once at engagement.
+  //
+  // This is a measurement and not yet a decision: step 6 makes the handover
+  // fire on it. Recorded from the first flight so that when the handover does
+  // move onto it there is already a history of what it would have said.
+  const plan::CaptureWindow &zoneWindow() const { return zoneWindow_; }
+  bool inCaptureZone() const { return zoneMember_; }
+
  private:
   PlanetModel planet_;
   Target target_;
   VehicleProfile profile_;
   nav::NavSolution nav_;
+
+  // The zone, configured once at engagement because it is a property of the
+  // runway and the vehicle and nothing that happens in flight changes it.
+  plan::CaptureZone zone_;
+  plan::CaptureWindow zoneWindow_;
+  bool zoneMember_ = false;
 
   std::unique_ptr<guidance::IGuidance> guidance_;
   std::unique_ptr<terminal::ITerminal> terminal_;

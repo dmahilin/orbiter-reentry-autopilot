@@ -225,6 +225,17 @@ bool Autopilot::engage(const VehicleState &state) {
   guidance_->setTerminalRange(terminal_->consumedRange());
   terminalInterfaceAltitude_ = 0.0;
 
+  // The capture zone: where the entry is allowed to end. Configured once,
+  // because it is a property of the runway, the vehicle and the limits, and
+  // nothing that happens during the flight changes any of the three.
+  zone_ = plan::CaptureZone{};
+  zoneWindow_ = plan::CaptureWindow{};
+  zoneMember_ = false;
+  if (haveRunway_) {
+    const terminal::HacGeometry hac = terminal_->hacGeometry();
+    if (hac.valid()) zone_.configure(profile_, planet_, hac, runway_);
+  }
+
   nav_ = nav::solve(state, target_, planet_);
 
   // The whole flight, planned once, read by nothing.
@@ -631,6 +642,24 @@ void Autopilot::disengage() {
 
 Command Autopilot::update(const VehicleState &state, double dt) {
   nav_ = nav::solve(state, target_, planet_);
+
+  // Where the vehicle stands relative to the capture zone, from the state it is
+  // actually in. Measured every cycle at 6.3 us, which is affordable in a way
+  // that choosing the aim - ninety thousand cells, 574 ms - is not.
+  //
+  // Evaluated with no preferred threshold: the question a membership test asks
+  // is whether the terminal phase can land from here by ANY approach, and at
+  // handover that phase makes its own selection.
+  //
+  // Nothing acts on this yet. It is published and recorded so that when the
+  // handover does move onto it in the next step, there is already a record of
+  // what it would have said on flights already flown.
+  if (zone_.ready() && state.groundSpeed > 0.0) {
+    zoneWindow_ = zone_.windowAt(state.lat, state.lon, state.heading, state.groundSpeed);
+    const double height = state.altitude - target_.elevation;
+    zoneMember_ = zoneWindow_.open() && height >= zoneWindow_.heightLow &&
+                  height <= zoneWindow_.heightHigh;
+  }
 
   Command command;
   if (!engaged_) return command;

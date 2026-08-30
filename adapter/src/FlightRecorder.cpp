@@ -215,7 +215,18 @@ void FlightRecorder::start(const std::string &vesselName) {
                // above, the energy split before that. The two differ by
                // tens of kilometres at long range, so a sample that does
                // not say which was in force cannot be read.
-               "mass,lift,wing_load,captured,simdt,wall,plan_to_go,plan_dh,plan_dv,plan_dcross,ang_rate\n");
+               //
+               // The capture zone, every sample. zone_lo and zone_hi are the
+               // heights at the vehicle's own position, on its own heading, at
+               // its own speed, from which the terminal phase could still land;
+               // zone_in says whether it is between them. An empty window - no
+               // height here works at all - writes both bounds as zero.
+               //
+               // Recorded from before anything acts on it, so that when the
+               // handover moves onto zone_in there is a history of what it
+               // would have said on flights already flown.
+               "mass,lift,wing_load,captured,simdt,wall,plan_to_go,plan_dh,plan_dv,plan_dcross,"
+               "ang_rate,zone_lo,zone_hi,zone_in\n");
   oapiWriteLogV("DeorbMFD: flight recorder writing %s", path_.c_str());
 }
 
@@ -335,7 +346,7 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                "%.0f,%.0f,%.0f,%.2f,"
                "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,"
                "%.3f,%d,%d,%d,%d,%.4f,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,"
-               "%.4f,%.0f,%.0f,%.1f,%d,%.5f,%.3f,%.1f,%.1f,%.1f,%.1f,%.5f\n",
+               "%.4f,%.0f,%.0f,%.1f,%d,%.5f,%.3f,%.1f,%.1f,%.1f,%.1f,%.5f,%.0f,%.0f,%d\n",
                simt, state.lat * kRadToDeg, state.lon * kRadToDeg, state.altitude,
                // The datum, and the height that is actually regulated.
                //
@@ -438,7 +449,10 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                           : 0.0,
                planTarget ? state.groundSpeed - planTarget->speed : 0.0,
                planTarget ? nav.crossrange - planTarget->crossTrack : 0.0,
-               effectors.angularRate * kRadToDeg);
+               effectors.angularRate * kRadToDeg,
+               autopilot.zoneWindow().open() ? autopilot.zoneWindow().heightLow : 0.0,
+               autopilot.zoneWindow().open() ? autopilot.zoneWindow().heightHigh : 0.0,
+               autopilot.inCaptureZone() ? 1 : 0);
 }
 
 }  // namespace adapter
