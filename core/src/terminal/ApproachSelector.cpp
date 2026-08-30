@@ -48,6 +48,16 @@ double glideSlopeAltitude(const HacGeometry &hac, double range) {
   return referenceHeight(hac, range);
 }
 
+double corridorHalfWidth(const VehicleProfile &profile, const PlanetModel &planet,
+                         const HacGeometry &hac, double range) {
+  const double brakeCd =
+      profile.referenceArea > 0.0 ? profile.speedbrakeDragArea / profile.referenceArea : 0.0;
+  const double sound = planet.speedOfSoundSL > 0.0 ? planet.speedOfSoundSL : 340.0;
+  const double cdClean = profile.aero.drag(hac.approachSpeed / sound, profile.taemAoa);
+  const double spendFraction = cdClean > 0.0 ? brakeCd / (cdClean + brakeCd) : 0.2;
+  return std::max(spendFraction * range * std::tan(hac.outerGlideSlope), 1.0);
+}
+
 double groundTrackRange(const Target &target, int hacSide, const HacGeometry &hac, double lat,
                         double lon, double planetRadius, double &turnAngle,
                         double &turnRadius) {
@@ -145,15 +155,10 @@ ApproachOption ApproachSelector::evaluate(const nav::Runway &runway, int end, in
 
   // Corridor half width: what the approach can still spend, which is the extra
   // drag of the speedbrake over the run home. Symmetric for scoring, though the
-  // consequences of the two sides are not.
-  const double brakeCd = vehicle_.referenceArea > 0.0
-                             ? vehicle_.speedbrakeDragArea / vehicle_.referenceArea
-                             : 0.0;
-  const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 340.0;
-  const double cdClean = vehicle_.aero.drag(hac_.approachSpeed / sound, vehicle_.taemAoa);
-  const double spendFraction = cdClean > 0.0 ? brakeCd / (cdClean + brakeCd) : 0.2;
-  option.corridorHalfWidth =
-      std::max(spendFraction * option.requiredRange * std::tan(hac_.outerGlideSlope), 1.0);
+  // consequences of the two sides are not. The arithmetic is the free function
+  // above, because the capture zone prices the same corridor and there must be
+  // one definition of it.
+  option.corridorHalfWidth = corridorHalfWidth(vehicle_, planet_, hac_, option.requiredRange);
 
   // Feasibility. Low is fatal: an unpowered vehicle cannot make energy. High is
   // survivable only while the turn can still absorb it, and the turn shrinks as

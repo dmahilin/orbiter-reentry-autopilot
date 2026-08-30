@@ -59,6 +59,21 @@ void velocityToFlightPath(double lat, double lon, const Vec3 &velocity,
 // Local gravitational acceleration at radius r.
 double gravity(const PlanetModel &planet, double radius);
 
+// Signed distance from a point to an ORIENTED great circle: the one through
+// (lineLat, lineLon) leaving it on course lineBearing.
+//
+// Positive means the point lies to the LEFT of that course, which is the same
+// as saying the line lies to the RIGHT of the point - the sense NavSolution
+// already uses for crossrange, where positive means the target is to the right.
+// So a lateral law can read either quantity and steer the same way.
+//
+// This is a different question from NavSolution::crossrange, which measures the
+// target against the vehicle's OWN heading and therefore moves whenever the
+// vehicle turns. The line here is fixed by the plan, so the distance to it is a
+// position error and a controller can close it.
+double crossTrackToLine(double lat, double lon, double lineLat, double lineLon,
+                        double lineBearing, double radius);
+
 NavSolution solve(const VehicleState &state, const Target &target, const PlanetModel &planet);
 
 }  // namespace nav

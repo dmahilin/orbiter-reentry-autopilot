@@ -17,6 +17,7 @@ add_executable(deorb_tests
   TerminalChainTests.cpp
   EntryChainTests.cpp
   PlannerTests.cpp
+  CaptureZoneTests.cpp
 )
 
 target_include_directories(deorb_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -26,6 +27,7 @@ target_link_libraries(deorb_tests PRIVATE deorb::core deorb::sim3dof)
 # a copy that can drift away from it.
 target_compile_definitions(deorb_tests PRIVATE
   DEORB_DELTAGLIDER_PROFILE="${CMAKE_SOURCE_DIR}/config/vehicles/DeltaGlider.cfg"
+  DEORB_EARTH_ATMOSPHERE="${CMAKE_SOURCE_DIR}/config/planets/Earth.atm"
 )
 
 set_target_properties(deorb_tests PROPERTIES FOLDER tests)

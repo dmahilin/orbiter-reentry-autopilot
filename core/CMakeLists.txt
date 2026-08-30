@@ -20,6 +20,7 @@ add_library(deorb_core STATIC
   include/deorb/core/nav/SiteChoice.h
   include/deorb/core/nav/Wind.h
   include/deorb/core/plan/Boundary.h
+  include/deorb/core/plan/CaptureZone.h
   include/deorb/core/plan/Constraints.h
   include/deorb/core/plan/EntryChain.h
   include/deorb/core/plan/FlightPlan.h
@@ -33,6 +34,7 @@ add_library(deorb_core STATIC
   src/GuidanceParams.cpp
   src/Phase.cpp
   src/Types.cpp
+  src/plan/CaptureZone.cpp
   src/plan/Constraints.cpp
   src/plan/EntryChain.cpp
   src/plan/FlightPlan.cpp

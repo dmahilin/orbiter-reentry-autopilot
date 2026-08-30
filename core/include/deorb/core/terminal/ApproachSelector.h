@@ -46,6 +46,19 @@ double groundTrackRange(const Target &target, int hacSide, const HacGeometry &ha
 // Reference altitude at a ground track range, the two-segment glide slope.
 double glideSlopeAltitude(const HacGeometry &hac, double range);
 
+// Half width of the energy corridor at a ground track range: what the approach
+// can still spend on the way home, which is the extra drag of the speedbrake as
+// a fraction of the total, times the height that fraction of the path is worth
+// on the reference slope.
+//
+// A free function because two parties price the same corridor and neither may
+// write it out again. The approach selection uses it to score four candidates;
+// the capture zone uses it to state the height band the terminal phase can
+// absorb, and a zone that priced the corridor differently from the code that
+// flies it would declare states reachable that the flying code then rejects.
+double corridorHalfWidth(const VehicleProfile &profile, const PlanetModel &planet,
+                         const HacGeometry &hac, double range);
+
 struct ApproachOption {
   int runwayEnd = 0;  // which threshold to land on
   int hacSide = 1;    // +1 places the alignment circle right of the centreline

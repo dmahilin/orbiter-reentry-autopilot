@@ -266,3 +266,43 @@ TEST(LayeredWindInterpolatesAndHoldsAtTheEnds) {
   CHECK_NEAR(wind.at(0.0, 0.0, -100.0).east, 5.0, 1e-9);
   CHECK_NEAR(wind.at(0.0, 0.0, 40000.0).east, 25.0, 1e-9);
 }
+
+TEST(CrossTrackToLineIsPositiveToTheLeft) {
+  const double r = earth().meanRadius;
+
+  // A line leaving the origin due north. A point to the WEST of it is to the
+  // left of that course, which the sign convention calls positive.
+  const double west = nav::crossTrackToLine(0.0, -0.01, 0.0, 0.0, 0.0, r);
+  CHECK(west > 0.0);
+  const double east = nav::crossTrackToLine(0.0, 0.01, 0.0, 0.0, 0.0, r);
+  CHECK(east < 0.0);
+
+  // Antisymmetric about the line, and equal in magnitude for mirrored points.
+  CHECK_NEAR(west, -east, 1e-6);
+
+  // Magnitude: a point one hundredth of a radian off a meridian sits that
+  // angle times the radius away from it, and greatCircleRange agrees.
+  const double expected = nav::greatCircleRange(0.0, 0.0, 0.0, 0.01, r);
+  CHECK_NEAR(std::fabs(east), expected, 1.0);
+
+  // On the line itself, at the start and far along it, the distance is zero.
+  CHECK_NEAR(nav::crossTrackToLine(0.0, 0.0, 0.0, 0.0, 0.0, r), 0.0, 1e-6);
+  CHECK_NEAR(nav::crossTrackToLine(0.4, 0.0, 0.0, 0.0, 0.0, r), 0.0, 1e-6);
+}
+
+TEST(CrossTrackToLineFollowsTheCourseNotThePoints) {
+  const double r = earth().meanRadius;
+
+  // Reversing the course reverses the sign: the same point is now on the other
+  // hand of the same circle.
+  const double north = nav::crossTrackToLine(0.0, -0.01, 0.0, 0.0, 0.0, r);
+  const double south = nav::crossTrackToLine(0.0, -0.01, 0.0, 0.0, kPi, r);
+  CHECK_NEAR(north, -south, 1e-6);
+
+  // A line on a slant, checked against a point placed by destination() one
+  // hundred kilometres to its left: ninety degrees anticlockwise of the course.
+  const double bearing = 1.0;  // [rad]
+  double lat = 0.0, lon = 0.0;
+  nav::destination(0.2, 0.3, nav::wrapTwoPi(bearing - 0.5 * kPi), 100000.0, r, lat, lon);
+  CHECK_NEAR(nav::crossTrackToLine(lat, lon, 0.2, 0.3, bearing, r), 100000.0, 5.0);
+}

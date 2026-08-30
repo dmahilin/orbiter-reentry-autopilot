@@ -126,6 +126,23 @@ double gravity(const PlanetModel &planet, double radius) {
   return planet.mu / (radius * radius);
 }
 
+double crossTrackToLine(double lat, double lon, double lineLat, double lineLon,
+                        double lineBearing, double radius) {
+  if (radius <= 0.0) return 0.0;
+
+  // The great circle is the plane through the centre containing the line's
+  // start and its initial track direction; its unit normal names the plane.
+  // The sine of the angular distance from any point to the circle is the
+  // point's component along that normal, which is exact at every range rather
+  // than only for small offsets.
+  const HorizonFrame f = horizonFrame(lineLat, lineLon);
+  const Vec3 track = f.north * std::cos(lineBearing) + f.east * std::sin(lineBearing);
+  const Vec3 normal = unit(cross(f.up, track));
+
+  const Vec3 point = sphericalToCartesian(lat, lon, 1.0);
+  return radius * std::asin(std::clamp(dot(point, normal), -1.0, 1.0));
+}
+
 NavSolution solve(const VehicleState &state, const Target &target, const PlanetModel &planet) {
   NavSolution s;
 
