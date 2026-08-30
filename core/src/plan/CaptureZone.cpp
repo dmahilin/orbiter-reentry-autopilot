@@ -159,7 +159,8 @@ void CaptureZone::pressureBand(double speed, double &lowest, double &highest) co
   if (highest < lowest) highest = lowest;
 }
 
-CaptureWindow CaptureZone::windowAt(double lat, double lon, double heading, double speed) const {
+CaptureWindow CaptureZone::windowAt(double lat, double lon, double heading, double speed,
+                                   int preferredEnd) const {
   CaptureWindow w;
   if (!ready_ || !(speed > 0.0)) return w;
 
@@ -174,6 +175,7 @@ CaptureWindow CaptureZone::windowAt(double lat, double lon, double heading, doub
   double best = 0.0;
   for (int i = 0; i < 4; ++i) {
     const Approach &a = approaches_[i];
+    if (preferredEnd >= 0 && a.end != preferredEnd) continue;
 
     for (int d1 = -1; d1 <= 1; d1 += 2) {
       // The turn circle of the vehicle: its centre is a radius to the side it
@@ -270,7 +272,7 @@ bool CaptureZone::contains(double lat, double lon, double heading, double speed,
 }
 
 CaptureAim CaptureZone::bestAim(double vehicleLat, double vehicleLon, double speed,
-                                double halfExtent, int cells) const {
+                                double halfExtent, int cells, int preferredEnd) const {
   CaptureAim aim;
   if (!ready_ || cells < 2 || !(halfExtent > 0.0)) return aim;
 
@@ -298,7 +300,7 @@ CaptureAim CaptureZone::bestAim(double vehicleLat, double vehicleLon, double spe
           nav::wrapTwoPi(nav::greatCircleBearing(lat, lon, vehicleLat, vehicleLon) + kPi);
 
       const std::size_t i = static_cast<std::size_t>(row) * cells + col;
-      widths[i] = windowAt(lat, lon, heading, speed).width();
+      widths[i] = windowAt(lat, lon, heading, speed, preferredEnd).width();
       reach[i] = nav::greatCircleRange(vehicleLat, vehicleLon, lat, lon, radius);
       widest = std::max(widest, widths[i]);
     }
@@ -325,7 +327,7 @@ CaptureAim CaptureZone::bestAim(double vehicleLat, double vehicleLon, double spe
   fromPlane(x, y, aim.lat, aim.lon);
   aim.heading =
       nav::wrapTwoPi(nav::greatCircleBearing(aim.lat, aim.lon, vehicleLat, vehicleLon) + kPi);
-  aim.window = windowAt(aim.lat, aim.lon, aim.heading, speed);
+  aim.window = windowAt(aim.lat, aim.lon, aim.heading, speed, preferredEnd);
   aim.valid = aim.window.open();
   return aim;
 }

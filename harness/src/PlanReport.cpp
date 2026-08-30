@@ -201,6 +201,27 @@ int main(int argc, char **argv) {
                 flightPlan.refusal.name, flightPlan.refusal.margin, flightPlan.refusal.units);
   }
 
+  // The aim: where the plan says the entry has to end, and the height band that
+  // is inside the capture zone there. Everything in the chain is built
+  // backwards from it, so it is printed before the chain.
+  std::printf("  \"aim\": ");
+  if (!flightPlan.aim.valid) {
+    std::printf("null,\n");
+  } else {
+    const deorb::plan::CaptureWindow &w = flightPlan.aim.window;
+    std::printf("{\"lat\": %.5f, \"lon\": %.5f, \"hdg\": %.2f, "
+                "\"low\": %.0f, \"high\": %.0f, \"track_km\": %.2f,\n"
+                "    \"turn_deg\": %.1f, \"tangent_km\": %.2f, \"cone_deg\": %.1f, "
+                "\"turn\": \"%s\", \"end\": %d, \"side\": %d},\n",
+                flightPlan.aim.lat / kDeg, flightPlan.aim.lon / kDeg,
+                flightPlan.aim.heading / kDeg, w.heightLow, w.heightHigh,
+                w.trackLength / 1000.0, w.turnAngle / kDeg, w.tangentLength / 1000.0,
+                w.coneAngle / kDeg, w.turnDirection > 0 ? "left" : "right",
+                w.runwayEnd, w.hacSide);
+  }
+  std::printf("  \"approach\": {\"end\": %d, \"side\": %d},\n",
+              flightPlan.runwayEnd, flightPlan.hacSide);
+
   std::printf("  \"boundaries\": [\n");
   for (std::size_t i = 0; i < flightPlan.boundaries.size(); ++i) {
     const deorb::plan::BoundaryState &b = flightPlan.boundaries[i];

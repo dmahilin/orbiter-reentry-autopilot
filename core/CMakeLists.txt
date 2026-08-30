@@ -20,6 +20,7 @@ add_library(deorb_core STATIC
   include/deorb/core/nav/SiteChoice.h
   include/deorb/core/nav/Wind.h
   include/deorb/core/plan/Boundary.h
+  include/deorb/core/plan/CaptureWindow.h
   include/deorb/core/plan/CaptureZone.h
   include/deorb/core/plan/Constraints.h
   include/deorb/core/plan/EntryChain.h

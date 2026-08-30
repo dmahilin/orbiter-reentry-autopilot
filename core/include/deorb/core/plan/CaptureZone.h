@@ -42,47 +42,11 @@
 #include "deorb/core/Types.h"
 #include "deorb/core/VehicleProfile.h"
 #include "deorb/core/nav/Runway.h"
+#include "deorb/core/plan/CaptureWindow.h"
 #include "deorb/core/terminal/HacGeometry.h"
 
 namespace deorb {
 namespace plan {
-
-// The height band at one ground position, and the path that produced it.
-struct CaptureWindow {
-  double trackLength = 0.0;  // ground track from here to the threshold [m]
-  double required = 0.0;     // reference energy height at that track [m]
-  double corridor = 0.0;     // half width of the energy corridor [m]
-
-  double heightLow = 0.0;   // lowest height in the zone here [m]
-  double heightHigh = 0.0;  // highest [m]
-
-  // Which of the eight the track came from, and how it splits. Carried so a
-  // surprising answer can be read rather than guessed at.
-  int runwayEnd = 0;
-  int hacSide = 1;        // +1 puts the alignment circle right of the centreline
-  int turnDirection = 0;  // +1 turns left (anticlockwise), -1 turns right
-  double turnAngle = 0.0;      // the fitting arc [rad]
-  double tangentLength = 0.0;  // [m]
-  double coneAngle = 0.0;      // [rad]
-
-  bool pathExists = false;  // some candidate closed
-
-  // Open means the band has width: there is a height here from which the
-  // terminal phase can land. A path can exist and the window still be shut,
-  // which is the ordinary case far from the runway, where the energy needed
-  // exceeds anything the pressure limits allow the vehicle to carry.
-  bool open() const { return pathExists && heightHigh > heightLow; }
-  double width() const { return open() ? heightHigh - heightLow : 0.0; }
-};
-
-// A place to steer at, inside the zone.
-struct CaptureAim {
-  double lat = 0.0;      // [rad]
-  double lon = 0.0;      // [rad]
-  double heading = 0.0;  // the heading the window was evaluated at [rad]
-  CaptureWindow window;
-  bool valid = false;
-};
 
 class CaptureZone {
  public:
@@ -93,7 +57,19 @@ class CaptureZone {
 
   // The window at a ground position, for a vehicle there on this heading at
   // this ground speed.
-  CaptureWindow windowAt(double lat, double lon, double heading, double speed) const;
+  //
+  // preferredEnd names a threshold the answer must use, or -1 for any. It is
+  // there because a pilot who names a runway has named an END - 33 and 15 face
+  // opposite ways - and is entitled to keep it. They have not chosen which side
+  // of the alignment cone to fly, and that choice must never go with it: the
+  // side is worth tens of kilometres of path and is the terminal phase's only
+  // real lever against arriving with too much energy. ApproachSelector states
+  // the same rule and records the landing that was lost by breaking it.
+  //
+  // For a membership test leave it at -1: at handover the terminal phase makes
+  // its own selection, so the question there is whether ANY approach works.
+  CaptureWindow windowAt(double lat, double lon, double heading, double speed,
+                         int preferredEnd = -1) const;
 
   // Membership: is this whole state inside the zone. altitude is above the mean
   // radius, the same reference VehicleState uses.
@@ -127,8 +103,11 @@ class CaptureZone {
   //
   // halfExtent is the half width of the square of ground searched around the
   // runway [m]; cells is the number of samples along each side.
+  // preferredEnd is honoured the way it is everywhere else: wanted, not
+  // demanded. A caller wanting the fallback as well asks twice.
   CaptureAim bestAim(double vehicleLat, double vehicleLon, double speed,
-                     double halfExtent = 450000.0, int cells = 301) const;
+                     double halfExtent = 450000.0, int cells = 301,
+                     int preferredEnd = -1) const;
 
   // The turn radius a vehicle of this speed flies at the approach bank limit.
   double turnRadius(double speed) const;

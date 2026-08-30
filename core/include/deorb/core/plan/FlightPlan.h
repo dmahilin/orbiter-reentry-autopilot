@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "deorb/core/plan/Boundary.h"
+#include "deorb/core/plan/CaptureWindow.h"
 #include "deorb/core/plan/Constraints.h"
 
 namespace deorb {
@@ -27,6 +28,19 @@ struct FlightPlan {
   // by tens of kilometres.
   int runwayEnd = -1;
   int hacSide = 0;
+
+  // Where the entry is required to end: a place inside the capture zone, with
+  // the height band that is in the zone there.
+  //
+  // This is the destination the whole plan is built backwards from, and until
+  // it existed the plan had none. The entry chain now ends at aim.window
+  // .trackLength rather than at the alignment geometry's own final distance
+  // plus whatever detour the vehicle's CURRENT position happened to imply, and
+  // the lateral channel has a line to hold rather than a deadband to bounce in.
+  //
+  // Invalid means no state in the searched ground was in the zone at this
+  // speed, which is a refusal with a reason and not a plan.
+  CaptureAim aim;
 
   // In flown order, so boundaries[i].rangeToGo decreases with i.
   std::vector<BoundaryState> boundaries;

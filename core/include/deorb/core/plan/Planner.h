@@ -53,6 +53,17 @@ struct PlanRequest {
 
   // Lateral offset the plan should deliver at the terminal interface, signed.
   double crossrangeTarget = 0.0;
+
+  // How much ground the aim search covers, and how finely.
+  //
+  // Exposed because the search is the expensive part of planning and its cost
+  // is quadratic in the count: MEASURED at 574 ms for 301 cells over +-450 km,
+  // against 6.3 us for the single membership test the guidance runs each cycle.
+  // The defaults are the resolution the zone was validated at, 3 km a cell.
+  // A caller that plans often, or on a slower machine, buys speed by coarsening
+  // here and pays for it in where the aim lands.
+  double aimSearchHalfExtent = 450000.0;  // [m]
+  int aimSearchCells = 301;
 };
 
 // The whole chain, from wherever the request's state is to wheel stop.

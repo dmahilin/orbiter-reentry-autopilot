@@ -40,6 +40,13 @@ VehicleProfile vehicle() {
   v.maxLoadFactor = 3.0;
   v.maxDynPressure = 300000.0;
   v.guidance.taemVelocity = 700.0;
+  // Without these the capture zone cannot compute a turn radius or a pressure
+  // band, answers nothing, and every test below silently exercises the fallback
+  // join instead of the aim. They are the shipped DeltaGlider's own values.
+  v.approachBankLimit = 40.0 * kDeg;
+  v.minDynPressure = 3600.0;
+  v.speedbrakeDragArea = 4.0;
+  v.taemAoa = 10.0 * kDeg;
   v.guidance.minProfileScale = 0.5;
   v.guidance.maxProfileScale = 1.8;
   v.guidance.crossrangeMargin = 0.7;
@@ -160,18 +167,41 @@ TEST(TheSharedBoundariesAgreeWhereverThePlanWasAskedFor) {
 
 // Which approach is flown changes every range in the plan, which is why a plan
 // carries its approach and why one made without naming it is refused.
+//
+// The lever is the END and no longer the side. Once the plan is built backwards
+// from a point in the capture zone, the side belongs to the zone: it is the
+// cheapest of the eight paths home from where the entry ends, and pinning it
+// from outside is the mistake ApproachSelector documents at length and that
+// cost a landing on 2026-08-28. The end is still the caller's, and is honoured
+// wherever the zone can honour it.
 TEST(TheApproachChangesTheWholeRuler) {
   PlanRequest near = request(7550.0, 93000.0, 8200000.0);
   PlanRequest far = near;
-  far.hacSide = 1;
+  far.runwayEnd = 1;
 
   const FlightPlan a = buildFlightPlan(near);
   const FlightPlan b = buildFlightPlan(far);
   CHECK(a.closed && b.closed);
 
+  // The two plans go to different places. The aims are 54.3 km apart, and each
+  // is reached round a different side of the alignment cone - which the zone
+  // chose, one for each threshold, without being told.
+  CHECK(nav::greatCircleRange(a.aim.lat, a.aim.lon, b.aim.lat, b.aim.lon, kRadius) > 20000.0);
+  CHECK(a.aim.window.hacSide != b.aim.window.hacSide);
+
+  // What is NOT very different any more is the total range: 4303.5 km against
+  // 4305.3 km, 1.8 km apart, where the old join differed by tens of kilometres.
+  //
+  // That is the new design showing through rather than a weaker test. The plan
+  // is now built backwards from a point in the capture zone, and the zone
+  // offers each threshold its own point at its own critical track, so the
+  // difference between the two approaches is absorbed where it belongs -
+  // in WHERE the entry ends - instead of being carried all the way up the
+  // chain as an extra length of entry to fly.
   const double rangeA = a.boundaries.front().rangeToGo;
   const double rangeB = b.boundaries.front().rangeToGo;
-  CHECK(std::fabs(rangeA - rangeB) > 20000.0);
+  CHECK(std::fabs(rangeA - rangeB) > 1000.0);
+  CHECK(std::fabs(a.aim.window.trackLength - b.aim.window.trackLength) > 1000.0);
 
   CHECK(a.hacSide == -1);
   CHECK(b.hacSide == 1);
@@ -190,4 +220,53 @@ TEST(ThePlanCarriesItsReversalSchedule) {
   // And a plan with no entry left has no reversals to schedule.
   const FlightPlan low = buildFlightPlan(request(400.0, 12000.0, 40000.0));
   CHECK(low.reversalSpeeds.empty());
+}
+
+// The plan is built backwards from a place in the capture zone, and says so.
+//
+// This is the property the whole rework exists for. Before it, the two chains
+// joined at the alignment geometry's final distance plus whatever detour the
+// vehicle's CURRENT position implied - a number that describes neither where
+// the vehicle will be nor where it should be - and the entry's own arrival
+// height at that range disagreed with the terminal chain's by 31815 m.
+TEST(ThePlanEndsTheEntryInsideTheCaptureZone) {
+  const FlightPlan p = buildFlightPlan(request(7550.0, 93000.0, 8200000.0));
+  CHECK(p.closed);
+  CHECK(p.aim.valid);
+
+  // The join is the aim's own ground track, to the metre.
+  const BoundaryState *corridor = find(p, Milestone::CorridorEntry);
+  CHECK(corridor != nullptr);
+  CHECK_NEAR(corridor->rangeToGo, p.aim.window.trackLength, 1.0);
+
+  // And the two chains agree about the energy needed there TO THE BIT, because
+  // they evaluate one expression and not two. This is the property the project
+  // keeps having to defend: the last time the selection and the terminal phase
+  // each wrote out their own version of the reference path they disagreed by
+  // 9591.6 m and it cost a landing.
+  //
+  // Energy and not height, because a height is only meaningful with a speed
+  // beside it. The terminal chain states its corridor entry at its own
+  // reference dynamic pressure and the window states heights at the handover
+  // speed, so the two heights answer different questions. In the real
+  // configuration they do coincide - measured on the Cape plan from the
+  // recorded 100 km state, the corridor entry sits at 22161 m inside a window
+  // of 5977 to 31470 m.
+  CHECK_NEAR(corridor->energyHeight, p.aim.window.required, 1.0);
+
+  // The plan flies the approach the aim chose, not one it was handed.
+  CHECK(p.hacSide == p.aim.window.hacSide);
+  CHECK(p.runwayEnd == p.aim.window.runwayEnd);
+}
+
+// The named threshold is a preference and the zone honours it. The side is not
+// the caller's to name and the zone chooses it.
+TEST(TheAimKeepsTheThresholdTheCallerAskedFor) {
+  for (int end = 0; end < 2; ++end) {
+    PlanRequest r = request(7550.0, 93000.0, 8200000.0);
+    r.runwayEnd = end;
+    const FlightPlan p = buildFlightPlan(r);
+    CHECK(p.aim.valid);
+    CHECK(p.runwayEnd == end);
+  }
 }

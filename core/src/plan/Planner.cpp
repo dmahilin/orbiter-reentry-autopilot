@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "deorb/core/nav/Nav.h"
+#include "deorb/core/plan/CaptureZone.h"
 #include "deorb/core/plan/EntryChain.h"
 #include "deorb/core/plan/TerminalChain.h"
 
@@ -26,16 +27,63 @@ FlightPlan buildFlightPlan(const PlanRequest &request) {
     return out;
   }
 
-  // Backwards: the terminal chain first, because everything before it is sized
-  // by what it needs on arrival.
-  // The approach is resolved first, because the terminal chain's own interface
-  // sits on it: where that phase takes over depends on which of the four
-  // approaches it will fly.
+  // Where the entry has to END, decided before anything else, because the whole
+  // chain is built backwards from it.
+  //
+  // The capture zone answers it: the place inside the searched ground from
+  // which the terminal machinery can land, chosen from where the vehicle is
+  // now. Its ground track to the threshold is the range the two chains join at.
+  //
+  // Before this the join was the alignment geometry's own final distance plus
+  // the detour implied by the vehicle's CURRENT position - a number that says
+  // where the terminal phase would start if the vehicle flew straight at the
+  // runway from wherever it happens to be, which is neither where it will be
+  // nor where it should be. It is kept as the fallback for when no aim exists,
+  // because a plan built on a wrong join is still better than none while the
+  // refusal path is being built out in step 11.
+  //
+  // Which SIDE of the alignment cone the plan flies comes from the aim and not
+  // from the request, and the requested END is honoured wherever the zone can
+  // honour it.
+  //
+  // That split is not new here. ApproachSelector already states it: a pilot who
+  // names a runway has named an end and is entitled to keep it, but has not
+  // chosen a side, and pinning the side once cost a landing - the vehicle
+  // arrived with 29.4 km of surplus it could not spend and went into the ground
+  // 10 km short. The side is the terminal phase's only real lever against
+  // arriving high.
+  //
+  // What is new is WHERE the choice is made from. The request's approach was
+  // scored from the vehicle's present position, which on a deorbit is ten
+  // thousand kilometres away and cannot tell the four apart. The aim's is the
+  // cheapest path home from the place the entry actually ends.
   double turnAngle = 0.0;
   const double detour = approachDetour(request.runway, request.runwayEnd, request.hacSide,
                                        request.hac, request.state.lat, request.state.lon,
                                        request.planet.meanRadius, turnAngle);
-  const double terminalRange = request.hac.finalDistance + detour;
+  double terminalRange = request.hac.finalDistance + detour;
+
+  const double handoverSpeed = request.vehicle.guidance.taemVelocity;
+  {
+    CaptureZone zone;
+    zone.configure(request.vehicle, request.planet, request.hac, request.runway);
+    if (zone.ready()) {
+      out.aim = zone.bestAim(request.state.lat, request.state.lon, handoverSpeed,
+                             request.aimSearchHalfExtent, request.aimSearchCells,
+                             request.runwayEnd);
+      if (!out.aim.valid) {
+        // Nothing in the zone serves the named threshold. Landing the other way
+        // round is a disappointment; not landing is not.
+        out.aim = zone.bestAim(request.state.lat, request.state.lon, handoverSpeed,
+                               request.aimSearchHalfExtent, request.aimSearchCells);
+      }
+    }
+    if (out.aim.valid) {
+      terminalRange = out.aim.window.trackLength;
+      out.runwayEnd = out.aim.window.runwayEnd;
+      out.hacSide = out.aim.window.hacSide;
+    }
+  }
 
   const TerminalChain terminal =
       buildTerminalChain(request.hac, request.planet, request.rolloutDecel, terminalRange);
@@ -45,7 +93,7 @@ FlightPlan buildFlightPlan(const PlanRequest &request) {
     return out;
   }
 
-  const double vEnd = request.vehicle.guidance.taemVelocity;
+  const double vEnd = handoverSpeed;
   const double radius = request.state.radius > 0.0
                             ? request.state.radius
                             : request.planet.meanRadius + request.state.altitude;
@@ -111,7 +159,7 @@ FlightPlan buildFlightPlan(const PlanRequest &request) {
   // makes - it integrates an offset from a reference track, not a position -
   // so this adds no new approximation, it only writes down where that track is.
   {
-    const Target threshold = request.runway.target(request.runwayEnd);
+    const Target threshold = request.runway.target(out.runwayEnd);
     const double radius = request.planet.meanRadius;
 
     // The approach bearing: the direction the vehicle flies ON final. Walking
