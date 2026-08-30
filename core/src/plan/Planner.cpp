@@ -24,23 +24,22 @@ FlightPlan buildFlightPlan(const PlanRequest &request) {
 
   // Backwards: the terminal chain first, because everything before it is sized
   // by what it needs on arrival.
-  const TerminalChain terminal = buildTerminalChain(request.hac, request.planet, request.rolloutDecel);
-  if (!terminal.closed) {
-    out.refusal = terminal.refusal;
-    out.blockedAt = Milestone::WheelStop;
-    return out;
-  }
-
-  // What the terminal phase consumes, for THIS approach: the ground track from
-  // the vehicle around the chosen cone, less the part the entry has already
-  // been credited with. Measured as the detour plus the straight line to the
-  // start of the final segment, so the entry's ruler is the chosen approach's
-  // track rather than a constant.
+  // The approach is resolved first, because the terminal chain's own interface
+  // sits on it: where that phase takes over depends on which of the four
+  // approaches it will fly.
   double turnAngle = 0.0;
   const double detour = approachDetour(request.runway, request.runwayEnd, request.hacSide,
                                        request.hac, request.state.lat, request.state.lon,
                                        request.planet.meanRadius, turnAngle);
   const double terminalRange = request.hac.finalDistance + detour;
+
+  const TerminalChain terminal =
+      buildTerminalChain(request.hac, request.planet, request.rolloutDecel, terminalRange);
+  if (!terminal.closed) {
+    out.refusal = terminal.refusal;
+    out.blockedAt = Milestone::WheelStop;
+    return out;
+  }
 
   const double vEnd = request.vehicle.guidance.taemVelocity;
   const double radius = request.state.radius > 0.0

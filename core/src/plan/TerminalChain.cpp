@@ -91,7 +91,7 @@ double approachDetour(const nav::Runway &runway, int end, int hacSide,
 }
 
 TerminalChain buildTerminalChain(const terminal::HacGeometry &hac, const PlanetModel &planet,
-                                double decel) {
+                                double decel, double interfaceRange) {
   TerminalChain chain;
   if (!hac.valid()) {
     chain.refusal.name = "alignment geometry";
@@ -146,7 +146,13 @@ TerminalChain buildTerminalChain(const terminal::HacGeometry &hac, const PlanetM
   // Where the final straight begins, which is the tangency point of the
   // alignment turn. Everything before this is the turn; everything after is a
   // straight line to the threshold.
-  chain.boundaries.push_back(place(Milestone::CorridorEntry, hac, planet, hac.finalDistance));
+  // Placed where the terminal phase TAKES OVER, on the ground track it will
+  // actually fly, and not on finalDistance. Those two differ by the whole
+  // approach - 27 to 60 km at Habana depending on which of the four is chosen -
+  // and a boundary at finalDistance states that the vehicle arrives already on
+  // the centreline, which is true of exactly one approach out of four.
+  const double takeover = interfaceRange > hac.finalDistance ? interfaceRange : hac.finalDistance;
+  chain.boundaries.push_back(place(Milestone::CorridorEntry, hac, planet, takeover));
 
   chain.closed = true;
   return chain;

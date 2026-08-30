@@ -168,3 +168,59 @@ TEST(MoreTurnMeansMoreDetour) {
   CHECK(longTurn > shortTurn);
   CHECK(longDetour > shortDetour);
 }
+
+// The last boundary this chain owns is where the terminal phase TAKES OVER,
+// and that is not where the alignment cone meets the centreline.
+//
+// Before this argument existed the chain placed its corridor entry on
+// finalDistance, which describes a vehicle already lined up on the runway. A
+// plan built from it therefore had a boundary at 14 km, the entry chain's next
+// one at 2091 km, and nothing at all in the 2076 km between - the two chains
+// both knew the joining range and neither stated it.
+TEST(TheCorridorEntrySitsWhereTheTerminalPhaseTakesOver) {
+  const terminal::HacGeometry hac = habanaGeometry();
+
+  // A straight-in approach costs no detour, so the interface is finalDistance
+  // and the fallback has to give exactly that.
+  const TerminalChain straight = buildTerminalChain(hac, earth(), 9.40);
+  CHECK(straight.closed);
+  const BoundaryState &straightEntry = straight.boundaries.back();
+  CHECK(straightEntry.milestone == Milestone::CorridorEntry);
+  CHECK(std::fabs(straightEntry.rangeToGo - hac.finalDistance) < 1.0);
+
+  // An approach that has to fly round the cone takes over further out, by
+  // exactly the extra ground track and not by some fraction of it.
+  const double detour = 12345.0;
+  const TerminalChain around =
+      buildTerminalChain(hac, earth(), 9.40, hac.finalDistance + detour);
+  CHECK(around.closed);
+  const BoundaryState &aroundEntry = around.boundaries.back();
+  CHECK(aroundEntry.milestone == Milestone::CorridorEntry);
+  CHECK(std::fabs(aroundEntry.rangeToGo - (hac.finalDistance + detour)) < 1.0);
+
+  // Further out on the same glide slope means higher and faster, or the
+  // boundary is not on the path the rest of the chain describes.
+  CHECK(aroundEntry.height > straightEntry.height);
+  CHECK(aroundEntry.speed >= straightEntry.speed);
+  CHECK(aroundEntry.energyHeight > straightEntry.energyHeight);
+
+  // Everything the chain owns below the interface is unchanged by it: those
+  // boundaries are geometry, not approach.
+  CHECK(straight.boundaries.size() == around.boundaries.size());
+  for (std::size_t i = 0; i + 1 < straight.boundaries.size(); ++i) {
+    CHECK(std::fabs(straight.boundaries[i].rangeToGo - around.boundaries[i].rangeToGo) < 1e-6);
+    CHECK(std::fabs(straight.boundaries[i].height - around.boundaries[i].height) < 1e-6);
+  }
+}
+
+// A caller that asks for an interface inside the final straight is describing
+// something the terminal phase cannot do, and the chain holds finalDistance
+// rather than producing a plan whose first boundary is behind its second.
+TEST(AnInterfaceInsideTheFinalStraightFallsBackToIt) {
+  const terminal::HacGeometry hac = habanaGeometry();
+  for (const double asked : {0.0, -5000.0, hac.finalDistance * 0.5, hac.flareStart}) {
+    const TerminalChain c = buildTerminalChain(hac, earth(), 9.40, asked);
+    CHECK(c.closed);
+    CHECK(std::fabs(c.boundaries.back().rangeToGo - hac.finalDistance) < 1.0);
+  }
+}

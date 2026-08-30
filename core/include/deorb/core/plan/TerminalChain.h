@@ -35,8 +35,23 @@ struct TerminalChain {
 // Measured on the Habana landing of 2026-08-28: 129 m/s to a stop in 890 m, a
 // mean of 9.40 m/s2. Zero puts wheel stop one metre past touchdown, which keeps
 // the chain ordered and describes nothing.
+// interfaceRange is where the terminal phase TAKES OVER, measured along the
+// ground track it will actually fly - the straight leg to the alignment cone,
+// the cone itself, and the final straight. It is not finalDistance, which is
+// only the last of those three and is where the cone meets the centreline.
+//
+// It has to be passed in because it depends on the approach chosen, and the
+// approach is the caller's business: the four approaches at Habana differ by
+// 51 km of ground track from the same position. Zero or anything below
+// finalDistance falls back to finalDistance, which describes a vehicle already
+// lined up on the runway and is the right answer only for that case.
+//
+// This is the join. Both chains already knew this number - buildEntryChain is
+// integrated backwards to it and buildFlightPlan computes it - and neither
+// stated it, so the plan had a boundary at 14 km, a boundary at 2091 km, and
+// nothing at all in the 2076 km between them.
 TerminalChain buildTerminalChain(const terminal::HacGeometry &hac, const PlanetModel &planet,
-                                 double decel);
+                                 double decel, double interfaceRange = 0.0);
 
 // How much longer the ground track around the alignment cone is than the
 // straight line to the threshold, for one approach.
