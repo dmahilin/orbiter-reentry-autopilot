@@ -67,7 +67,13 @@ struct EntryChain {
 // this by copying and re-setting, and this is the same move.
 EntryChain buildEntryChain(guidance::DragProfile reference, const VehicleProfile &vehicle,
                            double mass, double entryAoa, double mach, double speed, double radius,
-                           double terminalRange, double crossrangeTarget);
+                           double terminalRange, double crossrangeTarget,
+                           // Forces a reversal pair instead of solving for one.
+                           // Zero means solve, which is every flight use. It
+                           // exists so the reachable set can be swept and
+                           // measured rather than inferred from which targets
+                           // the solver happens to succeed at.
+                           double forceHigh = 0.0, double forceLow = 0.0);
 
 }  // namespace plan
 }  // namespace deorb

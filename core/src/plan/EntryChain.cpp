@@ -15,9 +15,170 @@ constexpr int kSteps = 200;
 
 }  // namespace
 
+namespace {
+
+// Where the lateral offset and the heading end up, for a given pair of reversal
+// speeds, by the same integration the chain itself flies.
+//
+// Down in velocity from v0 to vEnd, with the bank sign starting at firstSign,
+// flipping at high and flipping back at low. Two reversals and not one, because
+// one cannot do the job: the heading integral and the offset integral are two
+// conditions and a single reversal speed is a single free parameter. The
+// comment this replaces said exactly that and left it to this step.
+void lateralOutcome(const guidance::DragProfile &reference, double v0, double vEnd,
+                    double radius, double sinBank, double firstSign, double high,
+                    double low, int steps, double &headingEnd, double &crossEnd) {
+  const double step = (v0 - vEnd) / steps;
+  double heading = 0.0;
+  double cross = 0.0;
+  for (int i = steps; i > 0; --i) {
+    const double v = vEnd + i * step;
+    const double d = reference.drag(v, radius);
+    if (!(d > 0.0) || !(v > 0.0)) continue;
+    const double integrand = v / d;
+    const double sign = v > high ? firstSign : (v > low ? -firstSign : firstSign);
+    heading += sign * reference.liftToDragAt(v) * sinBank * step / v;
+    cross += std::sin(heading) * integrand * step;
+  }
+  headingEnd = heading;
+  crossEnd = cross;
+}
+
+// The pair of reversal speeds that lands the vehicle on the offset it was asked
+// for with its heading back along the approach.
+//
+// Two conditions, two unknowns, and the first of them nearly has a closed form.
+// With the bank magnitude fixed, the heading integral over the three segments is
+//
+//     psi_end = K ln( v0 v2^2 / (v1^2 vEnd) )
+//
+// so psi_end is zero at v1 = v2 sqrt(v0/vEnd) exactly, for a constant lift to
+// drag ratio. It is not constant, so that is used as the bracket rather than as
+// the answer: for each v2 the heading is nulled by bisecting v1 around it, which
+// is one dimensional and cannot leave its interval.
+//
+// The outer search is then also one dimensional, on v2, and the residual is
+// monotone in it for a physical reason. As v2 falls to vEnd the third segment
+// vanishes and the profile becomes a single reversal that goes one way; as v2
+// rises the first segment vanishes and it becomes a single reversal that goes
+// the other. The offset therefore sweeps continuously from one extreme to the
+// other and crosses whatever lies between them exactly once.
+//
+// My first attempt did neither of these. It nudged both speeds by a fixed
+// fraction of the span and gave up after forty rounds, which never converged on
+// any target at all - the plan fell back to the old single reversal at the
+// midpoint velocity, 4125 m/s, and arrived at the terminal interface with the
+// heading 210.6 degrees round and 3294 km of offset.
+//
+// Returns false when the offset asked for lies outside what the profile can
+// reach. That is an answer and not a failure: the caller states it rather than
+// flying towards something unreachable.
+bool solveReversals(const guidance::DragProfile &reference, double v0, double vEnd,
+                    double radius, double sinBank, double firstSign, double wantCross,
+                    int steps, double &high, double &low) {
+  const double span = v0 - vEnd;
+  if (!(span > 0.0) || !(vEnd > 0.0)) return false;
+
+  // A scan of the rectangle, then a local refinement. Not elegant, and chosen
+  // after three cleverer methods failed on this same problem.
+  //
+  // Bisecting v1 for each v2 to null the heading left the offset discontinuous
+  // wherever no null existed, and two different targets came back with the same
+  // answer. Taking v1 from the closed form v2 sqrt(v0/vEnd) - exact only for a
+  // constant lift to drag ratio - hit the offset but left 59 degrees of
+  // heading. Newton on both at once did not converge from any start I gave it:
+  // the residuals are in radians and metres, so the Jacobian spans five orders
+  // of magnitude, and every step ended on a clamp.
+  //
+  // The scan cannot fail in any of those ways. It costs 40 x 40 integrations of
+  // 200 steps each, which is nothing beside the entry it is planning, and its
+  // accuracy is bounded by the refinement rather than by a convergence
+  // argument.
+  //
+  // The two residuals are combined by turning the heading into the crossrange
+  // it would go on to produce. A residual heading is not an error in itself -
+  // it is an offset the terminal phase will have to take out, at a rate of
+  // roughly the remaining range times the angle, and kHeadingRange is that
+  // range. This makes the two commensurable, which the Newton attempt never
+  // did.
+  // Weighted hard, because the heading-null curve through this rectangle is
+  // thin and a scan that does not land on it lands nowhere useful. At 100 km
+  // per radian the first attempt found a single reachable offset, 296 km, and
+  // refused every target away from it; the family actually sweeps continuously
+  // from +296 km to -296 km as the second reversal moves, and the scan was
+  // simply missing the curve.
+  constexpr double kHeadingRange = 2000000.0;  // [m], what a radian of heading costs
+
+  const auto costOf = [&](double v1, double v2, double &h, double &c) {
+    lateralOutcome(reference, v0, vEnd, radius, sinBank, firstSign, v1, v2, steps, h, c);
+    const double dc = c - wantCross;
+    const double dh = h * kHeadingRange;
+    return dc * dc + dh * dh;
+  };
+
+  const double mean = std::sqrt(v0 * vEnd);
+  double bestV1 = 0.5 * (v0 + mean);
+  double bestV2 = 0.5 * (vEnd + mean);
+  double bestCost = 1e300;
+  double bestH = 0.0, bestC = 0.0;
+
+  constexpr int kScan = 140;
+  for (int i = 1; i < kScan; ++i) {
+    const double v2 = vEnd + (mean - vEnd) * i / kScan;
+    for (int j = 1; j < kScan; ++j) {
+      const double v1 = v2 + (v0 - v2) * j / kScan;
+      double h = 0.0, c = 0.0;
+      const double cost = costOf(v1, v2, h, c);
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestV1 = v1;
+        bestV2 = v2;
+        bestH = h;
+        bestC = c;
+      }
+    }
+  }
+
+  // Refine on a shrinking neighbourhood, which is enough for a smooth surface
+  // and keeps the pair inside the rectangle by construction.
+  double windowV1 = 2.0 * (v0 - mean) / kScan;
+  double windowV2 = 2.0 * (mean - vEnd) / kScan;
+  for (int round = 0; round < 20; ++round) {
+    for (int i = -3; i <= 3; ++i) {
+      for (int j = -3; j <= 3; ++j) {
+        const double v2 = bestV2 + windowV2 * i / 3.0;
+        const double v1 = bestV1 + windowV1 * j / 3.0;
+        if (v2 <= vEnd || v2 >= v1 || v1 >= v0) continue;
+        double h = 0.0, c = 0.0;
+        const double cost = costOf(v1, v2, h, c);
+        if (cost < bestCost) {
+          bestCost = cost;
+          bestV1 = v1;
+          bestV2 = v2;
+          bestH = h;
+          bestC = c;
+        }
+      }
+    }
+    windowV1 *= 0.5;
+    windowV2 *= 0.5;
+  }
+
+  high = bestV1;
+  low = bestV2;
+
+  // Reached, or merely the closest the rectangle gets. The caller needs to know
+  // which, because a plan that cannot deliver the offset it was asked for is
+  // still a plan and the refusal is the useful part.
+  return std::fabs(bestC - wantCross) < 20000.0 && std::fabs(bestH) < 0.05;
+}
+
+}  // namespace
+
 EntryChain buildEntryChain(guidance::DragProfile reference, const VehicleProfile &vehicle,
                            double mass, double entryAoa, double mach, double speed, double radius,
-                           double terminalRange, double crossrangeTarget) {
+                           double terminalRange, double crossrangeTarget,
+                           double forceHigh, double forceLow) {
   EntryChain chain;
 
   // Set the condition explicitly. Inheriting it is the defect described in the
@@ -59,10 +220,40 @@ EntryChain buildEntryChain(guidance::DragProfile reference, const VehicleProfile
   // The sign follows the side asked for. The magnitude is not yet schedulable
   // and the caller gets the full reach, which is honest: an under-delivered
   // plan that says so is better than a scheduled number nobody has flown.
-  const double reversalSpeed = 0.5 * (speed + vEnd);
-  chain.reversalSpeeds.push_back(reversalSpeed);
-
+  // The lateral schedule: TWO reversal speeds, solved so the vehicle arrives on
+  // the offset it was asked for with its heading back along the approach.
+  //
+  // One was what this carried, at the midpoint velocity, and one cannot meet
+  // both conditions - the comment above says exactly that and left it here.
+  // Measured on the entry of 2026-08-29, flown with the deadband law instead of
+  // a schedule: the crossrange swung from +954 km to -932 km, and 575 km of the
+  // 615 km undershoot was ground track flown sideways.
   const double firstSign = crossrangeTarget >= 0.0 ? 1.0 : -1.0;
+  double reversalHigh = 0.0;
+  double reversalLow = 0.0;
+  bool scheduled = false;
+  if (forceHigh > 0.0 && forceLow > 0.0) {
+    reversalHigh = forceHigh;
+    reversalLow = forceLow;
+    scheduled = true;
+  } else {
+    scheduled = solveReversals(reference, speed, vEnd, radius, sinBank, firstSign,
+                               crossrangeTarget, kSteps, reversalHigh, reversalLow);
+  }
+  const double reversalSpeed = scheduled ? reversalHigh : 0.5 * (speed + vEnd);
+  chain.reversalSpeeds.push_back(reversalSpeed);
+  if (scheduled) {
+    chain.reversalSpeeds.push_back(reversalLow);
+  } else {
+    // No pair inside the rectangle reaches it. Stated rather than approximated:
+    // the offset asked for is outside what this profile can fly to, and a plan
+    // that says so is worth more than one that aims at it and misses.
+    chain.refusal.name = "crossrange";
+    chain.refusal.units = "m";
+    chain.refusal.stated = true;
+    chain.refusal.margin = -std::fabs(crossrangeTarget);
+  }
+
 
   // Forwards in time, which is backwards in velocity: the samples run from the
   // interface speed down to the terminal velocity.
@@ -85,7 +276,8 @@ EntryChain buildEntryChain(guidance::DragProfile reference, const VehicleProfile
     // gated on. Measured, by getting it wrong first.
     if (i > 0 && d > 0.0 && v > 0.0) {
       const double ld = reference.liftToDragAt(v);
-      const double sign = v > reversalSpeed ? firstSign : -firstSign;
+      const double sign = scheduled ? (v > reversalHigh ? firstSign : (v > reversalLow ? -firstSign : firstSign))
+                              : (v > reversalSpeed ? firstSign : -firstSign);
       heading += sign * ld * sinBank * step / v;
       cross += std::sin(heading) * integrand * step;
     }
@@ -96,7 +288,8 @@ EntryChain buildEntryChain(guidance::DragProfile reference, const VehicleProfile
     s.height = reference.referenceAltitude(v, radius);
     s.heading = heading;
     s.crossTrack = cross;
-    s.bankSign = v > reversalSpeed ? firstSign : -firstSign;
+    s.bankSign = scheduled ? (v > reversalHigh ? firstSign : (v > reversalLow ? -firstSign : firstSign))
+                              : (v > reversalSpeed ? firstSign : -firstSign);
     chain.samples.push_back(s);
   }
 

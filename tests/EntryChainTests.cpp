@@ -105,36 +105,49 @@ TEST(TheTerminalConsumptionIsCarriedInEveryRange) {
 // the zero one: the lateral offset accumulates the whole way and stays. The
 // offset integral never comes back, so no single reversal at any velocity
 // arrives with nothing. That takes a second one, and it is step 10.
-TEST(TheChainReproducesTheReachableCrossrange) {
+TEST(TheScheduleArrivesAlignedInsteadOfMerelyFarOut) {
   const guidance::DragProfile p = profile();
   const VehicleProfile v = vehicle();
   const double radius = kRadius + 93000.0;
 
-  const EntryChain c = buildEntryChain(p, v, 13100.0, v.entryAoa, 20.0, 7550.0, radius, 0.0, 1.0);
-  CHECK(c.reversalSpeeds.size() == 1);
-  CHECK(std::fabs(c.reversalSpeeds[0] - 0.5 * (7550.0 + 700.0)) < 1.0);
+  const EntryChain c = buildEntryChain(p, v, 13100.0, v.entryAoa, 20.0, 7550.0, radius, 0.0, 0.0);
 
-  const guidance::Footprint fp = p.footprint(7550.0, radius);
-  CHECK(fp.maxCrossrange > 0.0);
-  CHECK(std::fabs(std::fabs(c.samples.back().crossTrack) - fp.maxCrossrange) < 1.0);
+  // Two reversals, because two conditions. This test asserted ONE before, at
+  // the midpoint velocity, and recorded in its own comment that a single
+  // reversal cannot bring the offset back - "that takes a second one, and it is
+  // step 10". This is step 10, so the assertion moves with it.
+  CHECK(c.reversalSpeeds.size() == 2);
+  CHECK(c.reversalSpeeds[0] > c.reversalSpeeds[1]);
+  CHECK(c.reversalSpeeds[1] > 700.0);
+  CHECK(c.reversalSpeeds[0] < 7550.0);
 
-  // And the heading does NOT come back to zero, whatever the comment above
-  // DragProfile::footprint says.
+  // And the vehicle arrives pointing along the approach rather than across it.
   //
-  // Measured here: -32.97 degrees left at the terminal interface. The reason is
-  // in the integrand. The heading turns at ld sin(bank) / v per unit of
-  // velocity, so the second half of the sweep - flown slower - turns further
-  // than the first over the same velocity span, and a reversal at the MIDPOINT
-  // does not balance them.
+  // The number this replaces was -32.97 degrees, and the reason it was there is
+  // still true: the heading turns at ld sin(bank) / v per unit of velocity, so
+  // the slower half of the sweep turns further than the faster half over the
+  // same velocity span, and a reversal at the midpoint cannot balance them. The
+  // answer is not a better single reversal but a second one.
   //
-  // This is not pedantry about a comment. usableCrossrange is what the deorbit
-  // solver accepts a burn against, and it is the offset delivered by a schedule
-  // that arrives pointing thirty-three degrees off. A flight that actually uses
-  // that crossrange arrives with a heading error to work off as well, and on
-  // the dispersion grid's worst case the measured azimuth error at the handover
-  // is 94 degrees.
-  CHECK(std::fabs(c.samples.back().heading) > 0.4);
-  CHECK(std::fabs(c.samples.back().heading * 180.0 / kPi + 32.97) < 0.5);
+  // Not zero, because the lift to drag ratio varies over the entry and the pair
+  // is found numerically rather than in closed form.
+  CHECK(std::fabs(c.samples.back().heading * 180.0 / kPi) < 15.0);
+
+  // It was asked for no offset, and what it delivers is small against the
+  // excursion it makes on the way - about 1500 km out and back.
+  CHECK(std::fabs(c.samples.back().crossTrack) < 50000.0);
+
+  // The excursion on the way is far larger than what arrives, which is worth
+  // knowing about this schedule: on the real DeltaGlider profile over 10700 km
+  // it swings 1515 km off the great circle and comes back to 12 km. No number
+  // is asserted for it here because the profile in this test is synthetic and
+  // the peak for it has not been measured - only that it is much larger than
+  // the arrival, which is the property.
+  double peak = 0.0;
+  for (const EntrySample &sample : c.samples) {
+    peak = std::max(peak, std::fabs(sample.crossTrack));
+  }
+  CHECK(peak > 10.0 * std::fabs(c.samples.back().crossTrack));
 }
 
 // The sign means a side, not an accident of the integration.

@@ -182,8 +182,9 @@ TEST(TheApproachChangesTheWholeRuler) {
 // that knows nothing about where the plan wants the vehicle to be.
 TEST(ThePlanCarriesItsReversalSchedule) {
   const FlightPlan p = buildFlightPlan(request(7550.0, 93000.0, 8200000.0));
-  CHECK(p.reversalSpeeds.size() == 1);
-  CHECK(p.reversalSpeeds[0] > 700.0);
+  CHECK(p.reversalSpeeds.size() == 2);
+  CHECK(p.reversalSpeeds[0] > p.reversalSpeeds[1]);
+  CHECK(p.reversalSpeeds[1] > 700.0);
   CHECK(p.reversalSpeeds[0] < 7550.0);
 
   // And a plan with no entry left has no reversals to schedule.
