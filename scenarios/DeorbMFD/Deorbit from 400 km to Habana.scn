@@ -5,18 +5,17 @@ a DeltaGlider in a circular 400 km orbit, five minutes before the burn that puts
 it on runway 06 at Habana. Engage the autopilot and do nothing else until the
 wheels stop.</p>
 
-<p><b>You must tell it where to land.</b> The autopilot reads that from
-<code>Config\DeorbMFD\site.json</code>, and with no file it flies to Cape
-Canaveral - which from this orbit it cannot reach. Two ways to set it:</p>
-<ul>
-<li>Open the MFD, press <b>SIT</b>, then <b>SIT</b> again until Habana is
-highlighted, then <b>SAV</b>. Do it before engaging.</li>
-<li>Or write the file by hand:
-<code>{ "site": "Habana", "runway": 6 }</code></li>
-</ul>
-<p>The scenario cannot carry the choice itself. An Orbiter plugin is not handed
-the scenario it was started with, so there is nowhere for a scenario to put it,
-and inventing a side channel would be worse than saying so.</p>
+<p>The scenario carries its own target. The <code>TARGET Habana</code> line in
+the MFD block below is read at load and written back on save, so the landing
+site travels with the scenario and nothing has to be configured first. It used
+to be otherwise - the site came from <code>Config\DeorbMFD\site.json</code>,
+which silently outranked whatever the scenario said - and that is fixed.</p>
+
+<p>To fly it: press <b>E</b> on the MFD, or its <b>ENG</b> button, and do
+nothing else until the wheels stop. <b>P</b> cycles the MFD through its status,
+plan and route pages; the route page draws the planned ground track, the point
+in the capture zone the entry is steering at, and the corridor either side of
+the line to it.</p>
 
 <p>Habana is the interesting target rather than an arbitrary one. Orbiter gives
 it a single 4434 m strip at 23 degrees north, and the deorbit solver has to

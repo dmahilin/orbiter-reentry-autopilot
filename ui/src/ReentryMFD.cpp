@@ -72,8 +72,24 @@ char *ReentryMFD::ButtonLabel(int bt) {
                           const_cast<char *>("SAV"), const_cast<char *>("AUT"),
                           const_cast<char *>("BCK")};
 
+  // The zoom lives on the RIGHT column, which is buttons 6 and 7, and only on
+  // the two pages that draw a map.
+  //
+  // Buttons 3, 4 and 5 have to be labelled with an EMPTY string and not with a
+  // null. MFDAPI.h says a null means there is no button at all, and Orbiter
+  // stops reading the list at the first one - which is how PLN disappeared the
+  // last time something was added here, reported from the cockpit within the
+  // hour. The same trap, one column further along.
+  static char *blank = const_cast<char *>("");
+  static char *zoom[2] = {const_cast<char *>("ZM+"), const_cast<char *>("ZM-")};
+
   if (page_ == Page::Site) return bt < 5 ? site[bt] : nullptr;
-  return bt < 3 ? flying[bt] : nullptr;
+  if (bt < 3) return flying[bt];
+  if (page_ == Page::Plan || page_ == Page::Route) {
+    if (bt < 6) return blank;
+    if (bt < 8) return zoom[bt - 6];
+  }
+  return nullptr;
 }
 
 int ReentryMFD::ButtonMenu(const MFDBUTTONMENU **menu) const {
@@ -81,6 +97,17 @@ int ReentryMFD::ButtonMenu(const MFDBUTTONMENU **menu) const {
       {"Engage/disengage", nullptr, 'E'},
       {"Landing site", "select", 'S'},
       {"Plan view", "on/off", 'P'},
+  };
+  // The same three, plus the map's zoom on the right column.
+  static const MFDBUTTONMENU mapping[8] = {
+      {"Engage/disengage", nullptr, 'E'},
+      {"Landing site", "select", 'S'},
+      {"Plan view", "on/off", 'P'},
+      {nullptr, nullptr, 0},
+      {nullptr, nullptr, 0},
+      {nullptr, nullptr, 0},
+      {"Zoom in", nullptr, '='},
+      {"Zoom out", nullptr, '-'},
   };
   static const MFDBUTTONMENU site[5] = {
       {"Next site", nullptr, 'S'},
@@ -92,6 +119,10 @@ int ReentryMFD::ButtonMenu(const MFDBUTTONMENU **menu) const {
   if (page_ == Page::Site) {
     if (menu) *menu = site;
     return 5;
+  }
+  if (page_ == Page::Plan || page_ == Page::Route) {
+    if (menu) *menu = mapping;
+    return 8;
   }
   if (menu) *menu = flying;
   return 3;
@@ -132,6 +163,10 @@ bool ReentryMFD::ConsumeButton(int bt, int event) {
     InvalidateDisplay();
     return true;
   }
+  if ((bt == 6 || bt == 7) && (page_ == Page::Plan || page_ == Page::Route)) {
+    zoom(bt == 6 ? -1 : 1);
+    return true;
+  }
   return false;
 }
 
@@ -149,6 +184,16 @@ bool ReentryMFD::ConsumeKeyBuffered(DWORD key) {
 
   if (key == OAPI_KEY_E) {
     toggleEngage();
+    return true;
+  }
+  if ((page_ == Page::Plan || page_ == Page::Route) &&
+      (key == OAPI_KEY_EQUALS || key == OAPI_KEY_ADD)) {
+    zoom(-1);
+    return true;
+  }
+  if ((page_ == Page::Plan || page_ == Page::Route) &&
+      (key == OAPI_KEY_MINUS || key == OAPI_KEY_SUBTRACT)) {
+    zoom(1);
     return true;
   }
   if (key == OAPI_KEY_S) {
@@ -645,6 +690,79 @@ void ReentryMFD::drawDragProfile(oapi::Sketchpad *skp, int top,
   skp->Text(left, bottom, text, static_cast<int>(strlen(text)));
 }
 
+namespace {
+
+// The zoom ladder, as the width of ground the whole screen covers.
+//
+// Powers of two and a half so that two presses are roughly a decade and the
+// steps read as round numbers: 2 km fills the screen with a runway, 20000 km
+// with a hemisphere, and everything this vehicle does is somewhere between.
+const double kMapWidths[] = {2e3,   5e3,   1e4,   2e4,   5e4,   1e5,  2e5,
+                             5e5,   1e6,   2e6,   5e6,   1e7,   2e7};
+constexpr int kMapWidthCount = static_cast<int>(sizeof(kMapWidths) / sizeof(kMapWidths[0]));
+
+}  // namespace
+
+void ReentryMFD::MapFrame::project(double pointLat, double pointLon, int &x, int &y) const {
+  // Range and bearing from the vehicle, then rotated so that the vehicle's own
+  // heading points up the screen. Flat only over the square being drawn, which
+  // is what a map projection is.
+  const double range = deorb::nav::greatCircleRange(lat, lon, pointLat, pointLon, radius);
+  const double bearing = deorb::nav::greatCircleBearing(lat, lon, pointLat, pointLon);
+  const double relative = bearing - heading;
+  projectOffset(range * std::cos(relative), range * std::sin(relative), x, y);
+}
+
+void ReentryMFD::MapFrame::projectOffset(double ahead, double right, int &x, int &y) const {
+  x = centreX + static_cast<int>(right / metresPerPixel);
+  y = centreY - static_cast<int>(ahead / metresPerPixel);
+}
+
+ReentryMFD::MapFrame ReentryMFD::mapFrame(double acrossMetres) const {
+  deorb::adapter::VesselContext &ctx = deorb::adapter::System::instance().context(pV);
+  MapFrame f;
+  f.centreX = static_cast<int>(W) / 2;
+  // A third of the screen height up from the bottom, so two thirds of the glass
+  // is the ground still to be flown over.
+  f.centreY = static_cast<int>(H) - static_cast<int>(H) / 3;
+  f.lat = ctx.state.lat;
+  f.lon = ctx.state.lon;
+  f.heading = ctx.state.heading;
+  f.radius = ctx.autopilot.planet().meanRadius > 0.0 ? ctx.autopilot.planet().meanRadius
+                                                     : 6371000.0;
+  f.metresPerPixel = acrossMetres / std::max<double>(W, 1.0);
+  return f;
+}
+
+double ReentryMFD::mapWidth(double wantMetres) const {
+  if (zoomIndex_ >= 0) {
+    return kMapWidths[std::min(zoomIndex_, kMapWidthCount - 1)];
+  }
+  // Automatic: the smallest step that still contains what the page wants shown.
+  for (int i = 0; i < kMapWidthCount; ++i) {
+    if (kMapWidths[i] >= wantMetres) return kMapWidths[i];
+  }
+  return kMapWidths[kMapWidthCount - 1];
+}
+
+void ReentryMFD::zoom(int steps) {
+  if (zoomIndex_ < 0) {
+    // Leaving automatic. Start from whatever it had settled on, so the first
+    // press moves one step from what is on the screen rather than jumping.
+    zoomIndex_ = kMapWidthCount / 2;
+    deorb::adapter::VesselContext &ctx = deorb::adapter::System::instance().context(pV);
+    const double range = ctx.autopilot.navSolution().rangeToGo;
+    for (int i = 0; i < kMapWidthCount; ++i) {
+      if (kMapWidths[i] >= 2.5 * range) {
+        zoomIndex_ = i;
+        break;
+      }
+    }
+  }
+  zoomIndex_ = std::max(0, std::min(zoomIndex_ + steps, kMapWidthCount - 1));
+  InvalidateDisplay();
+}
+
 void ReentryMFD::drawPlanView(oapi::Sketchpad *skp) {
   deorb::adapter::VesselContext &ctx = deorb::adapter::System::instance().context(pV);
   const deorb::terminal::ITerminal *terminal = ctx.autopilot.terminalStrategy();
@@ -671,55 +789,44 @@ void ReentryMFD::drawPlanView(oapi::Sketchpad *skp) {
     return;
   }
 
-  // The frame is the runway's: x along the landing direction with the threshold
-  // at the origin, y to the right of it. An arriving vehicle has negative x.
-  // Drawn with x running up the screen so the picture matches the way the
-  // approach is flown and the way it is drawn in every approach plate.
+  // The moving map: the vehicle at the centre, up is where it is pointing.
   //
-  // Scale so that everything that matters fits: the vehicle, the whole
-  // alignment circle, and the final straight. Recomputed every frame rather
-  // than fixed, because this view is useful from a hundred kilometres out and
-  // again at two, and no single scale serves both.
-  double spanX = 1.0, spanY = 1.0, midX = 0.0, midY = 0.0;
-  {
-    const double xs[4] = {d.vehicleX, d.hacCentreX - d.hacRadius, d.hacCentreX + d.hacRadius,
-                          2500.0};
-    const double ys[4] = {d.vehicleY, d.hacCentreY - d.hacRadius, d.hacCentreY + d.hacRadius,
-                          0.0};
-    double minX = xs[0], maxX = xs[0], minY = ys[0], maxY = ys[0];
-    for (int i = 1; i < 4; ++i) {
-      minX = std::min(minX, xs[i]);
-      maxX = std::max(maxX, xs[i]);
-      minY = std::min(minY, ys[i]);
-      maxY = std::max(maxY, ys[i]);
-    }
-    spanX = std::max(maxX - minX, 1000.0) * 1.15;
-    spanY = std::max(maxY - minY, 1000.0) * 1.15;
+  // The terminal phase reports positions in the RUNWAY's frame - x along the
+  // landing direction, y to its right - so the offsets from the vehicle are
+  // rotated by the angle between the vehicle's heading and the runway's, and
+  // the map draws them like any other point.
+  //
+  // What this replaces auto-scaled to fit the vehicle, the whole alignment
+  // circle and the threshold, and centred on the middle of them. That is a
+  // chart, and a chart re-centres and re-scales under the pilot every frame:
+  // the same turn read differently at a hundred kilometres and at two, and
+  // nothing on the glass stayed where it had been.
+  const double runwayHeading = ctx.autopilot.target().heading;
+  const double relativeHeading = ctx.state.heading - runwayHeading;
+  const double cosRel = std::cos(relativeHeading);
+  const double sinRel = std::sin(relativeHeading);
 
-    // Centre on the middle of what is being drawn, not on the threshold.
-    //
-    // Anchoring the origin at the threshold and scaling to the span are two
-    // different statements, and holding both at once only agrees when the
-    // vehicle happens to be near the runway. At a hundred and forty kilometres
-    // out it put the vehicle off the top of the plot, so the page showed a path
-    // with nothing flying it.
-    midX = 0.5 * (minX + maxX);
-    midY = 0.5 * (minY + maxY);
-  }
+  // Enough ground to hold the vehicle, the whole alignment circle and the
+  // threshold, until the pilot takes the zoom over.
+  const double want = 2.4 * std::max(std::max(std::fabs(d.vehicleX), std::fabs(d.vehicleY)),
+                                     d.hacRadius + 2000.0);
+  const MapFrame map = mapFrame(mapWidth(want));
 
-  // One scale for both axes. A plan view with different scales on x and y turns
-  // a circle into an ellipse and a forty five degree intercept into something
-  // else, which defeats the purpose of drawing it at all.
-  const double pixelsPerMetre =
-      std::min((right - left) / spanY, (bottom - top) / spanX);
-  const int originX = (left + right) / 2;
-  const int originY = (top + bottom) / 2;
-
-  auto sx = [&](double y) {
-    return originX + static_cast<int>((y - midY) * pixelsPerMetre);
+  auto place = [&](double x, double y, int &px, int &py) {
+    // From the runway frame to the vehicle's: how far ahead of it and how far
+    // to its right the point lies.
+    const double dx = x - d.vehicleX;
+    const double dy = y - d.vehicleY;
+    map.projectOffset(dx * cosRel + dy * sinRel, -dx * sinRel + dy * cosRel, px, py);
   };
-  auto sy = [&](double x) {
-    return originY - static_cast<int>((x - midX) * pixelsPerMetre);
+  struct Pixel {
+    int x;
+    int y;
+  };
+  auto P = [&](double x, double y) {
+    Pixel p{0, 0};
+    place(x, y, p.x, p.y);
+    return p;
   };
 
   skp->SetTextColor(GetDefaultColour(2, 1));
@@ -757,9 +864,10 @@ void ReentryMFD::drawPlanView(oapi::Sketchpad *skp) {
   // Extended centreline, drawn across whatever the view currently covers, and
   // the runway itself as a short solid stub beyond the threshold.
   skp->SetPen(GetDefaultPen(2, 1));
-  skp->Line(sx(0.0), sy(midX - spanX), sx(0.0), sy(midX + spanX));
+  // The extended centreline, over enough runway axis to cross any map.
+  skp->Line(P(-400000.0, 0.0).x, P(-400000.0, 0.0).y, P(60000.0, 0.0).x, P(60000.0, 0.0).y);
   skp->SetPen(GetDefaultPen(2));
-  skp->Line(sx(0.0), sy(0.0), sx(0.0), sy(2500.0));
+  skp->Line(P(0.0, 0.0).x, P(0.0, 0.0).y, P(2500.0, 0.0).x, P(2500.0, 0.0).y);
 
   // The alignment SPIRAL, not a circle.
   //
@@ -786,7 +894,8 @@ void ReentryMFD::drawPlanView(oapi::Sketchpad *skp) {
                        (d.hacSide > 0 ? -psi : psi);
       const double x = d.hacCentreX + r * std::cos(a);
       const double y = d.hacCentreY + r * std::sin(a);
-      const int cx = sx(y), cy = sy(x);
+      const Pixel c = P(x, y);
+      const int cx = c.x, cy = c.y;
       if (i == 0) {
         skp->MoveTo(cx, cy);
       } else {
@@ -842,10 +951,8 @@ void ReentryMFD::drawPlanView(oapi::Sketchpad *skp) {
         for (int i = 0; i < steps; i += 2) {
           const double f0 = static_cast<double>(i) / steps;
           const double f1 = static_cast<double>(i + 1) / steps;
-          skp->Line(sx(d.vehicleY + (entryY - d.vehicleY) * f0),
-                    sy(d.vehicleX + (entryX - d.vehicleX) * f0),
-                    sx(d.vehicleY + (entryY - d.vehicleY) * f1),
-                    sy(d.vehicleX + (entryX - d.vehicleX) * f1));
+          skp->Line(P(d.vehicleX + (entryX - d.vehicleX) * f0, d.vehicleY + (entryY - d.vehicleY) * f0).x, P(d.vehicleX + (entryX - d.vehicleX) * f0, d.vehicleY + (entryY - d.vehicleY) * f0).y,
+                    P(d.vehicleX + (entryX - d.vehicleX) * f1, d.vehicleY + (entryY - d.vehicleY) * f1).x, P(d.vehicleX + (entryX - d.vehicleX) * f1, d.vehicleY + (entryY - d.vehicleY) * f1).y);
         }
 
         // And the turn itself, solid, because that IS the path.
@@ -877,15 +984,16 @@ void ReentryMFD::drawPlanView(oapi::Sketchpad *skp) {
             // centreline, because a reversal there costs more than the energy
             // it was spending.
             if (qy * d.hacSide <= 0.0 && py * d.hacSide > 0.0) crossed = true;
-            skp->Line(sx(py), sy(px), sx(qy), sy(qx));
+            skp->Line(P(px, py).x, P(px, py).y, P(qx, qy).x, P(qx, qy).y);
             px = qx;
             py = qy;
           }
           // Where it turns back.
-          skp->Ellipse(sx(py) - 3, sy(px) - 3, sx(py) + 3, sy(px) + 3);
+          const Pixel e = P(px, py);
+          skp->Ellipse(e.x - 3, e.y - 3, e.x + 3, e.y + 3);
         }
       } else {
-        skp->Line(sx(d.vehicleY), sy(d.vehicleX), sx(entryY), sy(entryX));
+        skp->Line(P(d.vehicleX, d.vehicleY).x, P(d.vehicleX, d.vehicleY).y, P(entryX, entryY).x, P(entryX, entryY).y);
       }
     }
 
@@ -896,26 +1004,29 @@ void ReentryMFD::drawPlanView(oapi::Sketchpad *skp) {
     // only place the path is tangent to it.
     const int steps = 40;
     const double a0 = -d.hacSide * (0.5 * 3.14159265358979323846);
-    int px = sx(entryY), py = sy(entryX);
+    Pixel entry = P(entryX, entryY);
+    int px = entry.x, py = entry.y;
     for (int i = steps; i >= 0; --i) {
       const double psi = d.turnAngle * i / steps;
       const double r = d.hacRolloutRadius + d.hacRadiusGain * psi;
       const double a = a0 + (d.hacSide > 0 ? -psi : psi);
       const double x = d.hacCentreX + r * std::cos(a);
       const double y = d.hacCentreY + r * std::sin(a);
-      const int nx = sx(y), ny = sy(x);
+      const Pixel n = P(x, y);
+      const int nx = n.x, ny = n.y;
       skp->Line(px, py, nx, ny);
       px = nx;
       py = ny;
     }
-    skp->Line(sx(rolloutY), sy(rolloutX), sx(0.0), sy(0.0));
+    skp->Line(P(rolloutX, rolloutY).x, P(rolloutX, rolloutY).y, P(0.0, 0.0).x, P(0.0, 0.0).y);
   }
 
   // The vehicle: a triangle pointing where it is actually heading, so the
   // difference between where it is going and where the path goes is visible
   // rather than inferred.
   {
-    const int vx = sx(d.vehicleY), vy = sy(d.vehicleX);
+    const Pixel v = P(d.vehicleX, d.vehicleY);
+    const int vx = v.x, vy = v.y;
     const double size = std::max(4.0, lineHeight_ * 0.45);
 
     // One forward vector, in screen coordinates, and one perpendicular to it.
@@ -945,7 +1056,9 @@ void ReentryMFD::drawPlanView(oapi::Sketchpad *skp) {
   // Scale and the two numbers that say whether the picture is the plan or a
   // departure from it.
   skp->SetTextColor(GetDefaultColour(2, 1));
-  std::snprintf(text, sizeof(text), "%.0f km across", spanY / 1000.0);
+  // The width of ground the screen covers, and whether the pilot set it.
+  std::snprintf(text, sizeof(text), "%.0f km across%s",
+                map.metresPerPixel * W / 1000.0, zoomIndex_ < 0 ? " auto" : "");
   skp->Text(left, static_cast<int>(H) - lineHeight_, text, static_cast<int>(strlen(text)));
 
   std::snprintf(text, sizeof(text), "TURN %.0f  PATH %.1f km", d.turnAngle * kRadToDeg,
@@ -1021,40 +1134,30 @@ void ReentryMFD::drawRoutePage(oapi::Sketchpad *skp) {
     return;
   }
 
-  // Everything drawn in an equirectangular frame around the route. Longitudes
-  // are unwrapped against the first boundary so a route across the date line
-  // stays one line.
-  const double lat0 = plan.boundaries.front().lat;
-  const double lon0 = plan.boundaries.front().lon;
-  const double cosLat = std::max(std::cos(lat0), 0.2);
-  const auto unwrap = [&](double lon) {
-    while (lon - lon0 > kPi) lon -= 2.0 * kPi;
-    while (lon0 - lon > kPi) lon += 2.0 * kPi;
-    return lon;
-  };
-
-  double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
-  const auto take = [&](double lat, double lon) {
-    const double x = unwrap(lon) * cosLat;
-    minX = std::min(minX, x);
-    maxX = std::max(maxX, x);
-    minY = std::min(minY, lat);
-    maxY = std::max(maxY, lat);
-  };
-  for (const deorb::plan::BoundaryState &b : plan.boundaries) take(b.lat, b.lon);
-  take(ctx.state.lat, ctx.state.lon);
-  if (plan.aim.valid) take(plan.aim.lat, plan.aim.lon);
-
-  const double spanX = std::max(maxX - minX, 1e-4);
-  const double spanY = std::max(maxY - minY, 1e-4);
-  const double scale = std::min((right - left) / spanX, (bottom - top) / spanY) * 0.9;
-  const double midX = 0.5 * (minX + maxX);
-  const double midY = 0.5 * (minY + maxY);
+  // The same moving map the plan view draws on: the vehicle at the centre, up
+  // is where it is pointing, and the scale is the pilot's once a zoom button is
+  // pressed.
+  //
+  // What this replaces was an equirectangular frame auto-fitted to whatever
+  // happened to be on the page - so the whole picture rescaled and re-centred
+  // every time a boundary passed behind the vehicle, and neither the runway nor
+  // the vehicle stayed anywhere on the glass.
+  double want = 4.0 * ctx.autopilot.navSolution().rangeToGo;
+  if (plan.aim.valid) {
+    want = std::max(want, 4.0 * deorb::nav::greatCircleRange(
+                                    ctx.state.lat, ctx.state.lon, plan.aim.lat, plan.aim.lon,
+                                    ctx.autopilot.planet().meanRadius));
+  }
+  const MapFrame map = mapFrame(mapWidth(std::max(want, 20000.0)));
   const auto px = [&](double lat, double lon) {
-    return static_cast<int>((left + right) / 2 + (unwrap(lon) * cosLat - midX) * scale);
+    int x = 0, y = 0;
+    map.project(lat, lon, x, y);
+    return x;
   };
-  const auto py = [&](double lat) {
-    return static_cast<int>((top + bottom) / 2 - (lat - midY) * scale);
+  const auto py = [&](double lat, double lon) {
+    int x = 0, y = 0;
+    map.project(lat, lon, x, y);
+    return y;
   };
 
   // The route: boundary positions joined along great circles, eight samples a
@@ -1087,7 +1190,7 @@ void ReentryMFD::drawRoutePage(oapi::Sketchpad *skp) {
       }
       const double lat = std::asin(vz / std::sqrt(vx * vx + vy * vy + vz * vz));
       const double lon = std::atan2(vy, vx);
-      skp->Line(px(prevLat, prevLon), py(prevLat), px(lat, lon), py(lat));
+      skp->Line(px(prevLat, prevLon), py(prevLat, prevLon), px(lat, lon), py(lat, lon));
       prevLat = lat;
       prevLon = lon;
     }
@@ -1096,7 +1199,7 @@ void ReentryMFD::drawRoutePage(oapi::Sketchpad *skp) {
   // Boundary marks.
   for (const deorb::plan::BoundaryState &b : plan.boundaries) {
     const int x = px(b.lat, b.lon);
-    const int y = py(b.lat);
+    const int y = py(b.lat, b.lon);
     skp->Rectangle(x - 2, y - 2, x + 2, y + 2);
   }
 
@@ -1109,7 +1212,7 @@ void ReentryMFD::drawRoutePage(oapi::Sketchpad *skp) {
   // vehicle is using.
   if (plan.aim.valid) {
     const int ax = px(plan.aim.lat, plan.aim.lon);
-    const int ay = py(plan.aim.lat);
+    const int ay = py(plan.aim.lat, plan.aim.lon);
     skp->Ellipse(ax - 4, ay - 4, ax + 4, ay + 4);
     skp->Text(ax + 6, ay - lineHeight_, "AIM", 3);
 
@@ -1121,7 +1224,7 @@ void ReentryMFD::drawRoutePage(oapi::Sketchpad *skp) {
       deorb::nav::destination(plan.aim.lat, plan.aim.lon, across, corridor,
                               ctx.autopilot.planet().meanRadius, eLat, eLon);
       const int ex = px(eLat, eLon) - ax;
-      const int ey = py(eLat) - ay;
+      const int ey = py(eLat, eLon) - ay;
       skp->Line(ax + ex, ay + ey, ax + ex / 2, ay + ey / 2);
       skp->Line(ax - ex, ay - ey, ax - ex / 2, ay - ey / 2);
     }
@@ -1131,7 +1234,7 @@ void ReentryMFD::drawRoutePage(oapi::Sketchpad *skp) {
   {
     const deorb::plan::BoundaryState &end = plan.boundaries.back();
     const int x = px(end.lat, end.lon);
-    const int y = py(end.lat);
+    const int y = py(end.lat, end.lon);
     skp->Line(x - 5, y, x + 5, y);
     skp->Line(x, y - 5, x, y + 5);
     skp->Text(x + 6, y - lineHeight_ / 2, "RWY", 3);
@@ -1140,7 +1243,7 @@ void ReentryMFD::drawRoutePage(oapi::Sketchpad *skp) {
   // The vehicle, with its heading.
   {
     const int x = px(ctx.state.lat, ctx.state.lon);
-    const int y = py(ctx.state.lat);
+    const int y = py(ctx.state.lat, ctx.state.lon);
     skp->Ellipse(x - 3, y - 3, x + 3, y + 3);
     const double h = ctx.state.heading;
     const int hx = x + static_cast<int>(12.0 * std::sin(h));

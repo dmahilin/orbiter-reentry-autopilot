@@ -86,6 +86,53 @@ class ReentryMFD : public MFD2 {
   // autopilot already built and draws it.
   void drawRoutePage(oapi::Sketchpad *skp);
   void drawSitePage(oapi::Sketchpad *skp);
+
+  // The frame both horizontal pages are drawn in.
+  //
+  // A moving map, not a chart. The vehicle is nailed to one point on the glass
+  // and the world moves under it; the map is turned so that UP IS WHERE THE
+  // VEHICLE IS POINTING. That is the orientation every other instrument in the
+  // cockpit uses, and it is the only one in which "left" on the screen means
+  // "left" out of the window.
+  //
+  // The vehicle's point sits a third of the screen height up from the bottom
+  // rather than in the middle, so two thirds of the glass shows what is ahead
+  // and one third what has been flown. A trajectory display is about where the
+  // vehicle is going.
+  //
+  // Both pages share it because they were two different frames before - the
+  // plan view drew in the runway's frame and the route page in an
+  // equirectangular one auto-scaled to fit - so the same turn read differently
+  // on the two of them.
+  struct MapFrame {
+    int centreX = 0;
+    int centreY = 0;
+    double metresPerPixel = 1.0;
+    double lat = 0.0;      // where the vehicle is [rad]
+    double lon = 0.0;
+    double heading = 0.0;  // what UP means on this map [rad]
+    double radius = 0.0;   // the sphere ranges are measured on [m]
+
+    // Screen position of a point on the ground.
+    void project(double pointLat, double pointLon, int &x, int &y) const;
+
+    // Screen position of a point given as metres ahead of and right of the
+    // vehicle, which is what the terminal phase's own frame gives directly.
+    void projectOffset(double ahead, double right, int &x, int &y) const;
+  };
+
+  MapFrame mapFrame(double acrossMetres) const;
+
+  // How wide the map is, across the full width of the screen.
+  //
+  // Manual once either zoom button is pressed, and AUTOMATIC until then: the
+  // first look at a page should contain the runway rather than an empty square
+  // of ocean, and the pilot should not have to hunt for the target before the
+  // display is worth anything. zoomIndex_ of -1 is that automatic state.
+  double mapWidth(double wantMetres) const;
+  void zoom(int steps);
+
+  int zoomIndex_ = -1;
   void writeLine(oapi::Sketchpad *skp, int line, const char *label, const char *value);
 
   // What the site page's five buttons do. Named rather than numbered, because
