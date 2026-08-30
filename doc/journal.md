@@ -562,3 +562,52 @@ the check was cheap: the predictor picks the correct tangent, the cone is not
 missing from the predicted range, and 1447 samples below 20 km were not
 "impossible" - they were a brick falling, which is what a scenario with no
 autopilot engaged does.
+
+## 2026-08-30 - the capture zone
+
+The day the project got its destination. Talked through with the owner from
+first principles, no code until the end.
+
+The TAEM handover point is not a point. It is a ZONE: the set of states -
+position, height, speed, heading - from which the terminal machinery can land
+the vehicle. A property of the runway and the vehicle, not of the flight. We
+named it the capture zone and built it up limit by limit, each one measured or
+sourced, drawn and inspected in Chrome at every step:
+
+First from two hand-carried slopes - rightly called crude. Then from the
+approach selector's own evaluate(), so the map cannot disagree with the code
+that flies. Then cut by the pressure limits: the 3600 Pa controllability floor
+caps the window top at every speed (at 700 m/s nothing above 31.5 km is
+controllable), and the 300 kPa structural ceiling barely matters - at 700 m/s
+at sea level the vehicle sits at 300.06 kPa, exactly ON its damage limit, which
+is why the zone reached the ground and why an operational ceiling with margin
+is now an open question for the owner. Then the heading: a state pointing away
+from the cone must pay for the turn, and the fitting is the common tangent of
+two ORIENTED circles - the turn circle at this speed's radius and the alignment
+cone. Drawn for one case: turning right cost 116.6 km, turning left 183.2 km,
+which is why both directions are always evaluated. The turn's own displacement
+- several radii - is why the tangent is not the one from the vehicle's point.
+
+The circularity the owner spotted - the zone needs a heading, the heading needs
+an aim point - dissolves without iteration: every candidate cell is evaluated
+with its own heading, the great-circle bearing from the vehicle AT that cell.
+
+From the real failed-deorbit state at 100 km (18.18 N, 175.19 E, 7472 m/s) the
+zone chose an aim 51 km west, 102 km north of the runway: window 5.9-31.5 km of
+height, 117.3 km of path, and the whole route - 10383 km - exists for the first
+time as one curve with a justified destination, drawn pannable and zoomable
+down to the runway. The height profile shows the next defect in advance: the
+entry reference delivers 700 m/s at about 37 km, above the window top. The
+descent does not yet aim at the window. That is the work.
+
+Decisions taken by the owner: the blind two-reversal schedule is dead (flown,
+it chose a 1515 km excursion and wrecked both long entries); the lateral
+channel becomes a weave of half-width A around the line to the aim point, sign
+flipping at the edges - position feedback, A = 50 km CANDIDATE, to be fixed by
+flights at 30/50/100; handover fires on zone membership, the range OR dies; the
+S-turn is withdrawn for now; heading, load factor in turns and the S-turn stay
+OUT of the zone until further notice.
+
+Also today: every plan boundary carries a position at last, the MFD grew a
+ROUTE page, and the requirement plus the step-by-step implementation plan with
+its validation numbers went into doc/capture-zone-plan.md.
