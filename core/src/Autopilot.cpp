@@ -17,6 +17,18 @@ namespace {
 // turn the vehicle retrograde and settle it there.
 constexpr double kIgnitionLead = 300.0;  // [s]
 
+// The acceleration at which the module is willing to do expensive work.
+//
+// One, and there is nothing to tune. At an acceleration of one a frame that
+// takes half a second of wall clock is half a second of simulated time, which
+// no part of this flight notices. At two hundred the same frame is a hundred
+// simulated seconds, and Orbiter's rotational integration does not survive it.
+constexpr double kQuietWarp = 1.0;
+
+// And the step already taken, which is the evidence that the acceleration was
+// in force for a whole frame rather than merely requested during one.
+constexpr double kQuietStep = 0.5;  // [s]
+
 // Pointing tolerance for the burn, from the burn search's own convergence.
 //
 // The search stops when the predicted range is within a thousandth of what it
@@ -89,7 +101,13 @@ void Autopilot::selectApproach(const VehicleState &state) {
   // outside failed repeatedly during 2026-08-25: three separate accounts of why
   // a particular end had been chosen were all wrong, because each rebuilt the
   // runway frame by hand and got it slightly different.
-  approachReport_.clear();
+  // APPENDED, never cleared. The consumer reads this by an index it keeps
+  // across frames - see the drain in System::step - so clearing it here left
+  // that index past the end and silenced the report for the rest of the
+  // flight. These four candidate lines, which are the whole reason the report
+  // exists, appear in none of the eight flight logs of 2026-08-31: grep for
+  // "side +" returns nothing. A flag was replaced by a count earlier precisely
+  // so that later appends would be logged, and this clear defeated it.
   for (const terminal::ApproachOption &o : approachOptions_) {
     char line[256];
     std::snprintf(line, sizeof(line),
@@ -700,6 +718,7 @@ void Autopilot::buildPlan(const VehicleState &state) {
 }
 
 Command Autopilot::update(const VehicleState &state, double dt) {
+  if (quietFramesHeld_ > 0) --quietFramesHeld_;
   nav_ = nav::solve(state, target_, planet_);
 
   // Where the vehicle stands relative to the capture zone, from the state it is
@@ -719,7 +738,17 @@ Command Autopilot::update(const VehicleState &state, double dt) {
     zoneMember_ = zoneWindow_.open() && height >= zoneWindow_.heightLow &&
                   height <= zoneWindow_.heightHigh;
   }
-  if (guidance_) guidance_->setCaptureZone(zone_.ready(), zoneMember_);
+  if (guidance_) {
+    // How far above the zone's height window the vehicle is, for the entry to
+    // steer out with the speedbrake. Zero unless a window is open and the
+    // vehicle is above its ceiling.
+    double excess = 0.0;
+    if (zone_.ready() && zoneWindow_.open()) {
+      const double height = state.altitude - target_.elevation;
+      excess = std::max(height - zoneWindow_.heightHigh, 0.0);
+    }
+    guidance_->setCaptureZone(zone_.ready(), zoneMember_, excess);
+  }
 
   Command command;
   if (!engaged_) return command;
@@ -780,9 +809,74 @@ Command Autopilot::update(const VehicleState &state, double dt) {
     // planning here. It is the one moment that is both after the trajectory is
     // fixed and before any of it has been flown.
     if (!planAnchoredAtEntry_ && phase_ != Phase::Preentry) {
-      planAnchoredAtEntry_ = true;
-      approachReport_.emplace_back("the entry has begun; planning from the interface");
-      buildPlan(state);
+      // ONLY ON A QUIET FRAME, and the flight this cost is worth writing down.
+      //
+      // buildPlan integrates the whole descent from the interface to wheel stop
+      // and prints it. That is about a quarter of a second of wall clock, and a
+      // quarter of a second at a time acceleration of one hundred is TWENTY-TWO
+      // SECONDS of simulated time in a single step - which is what the recorder
+      // measured on the Habana deorbit of 2026-08-31:
+      //
+      //     t=2547.41  PREENTRY   aoa 39.99  simdt  0.019 s
+      //     t=2547.57  TEMP CTRL  aoa 39.99  simdt 22.548 s   bank_err 68.9 deg
+      //     t=2570.12  TEMP CTRL  aoa -33.83               ang_rate 1.63
+      //     t=2571.24  TEMP CTRL  aoa -33.77               ang_rate  nan
+      //
+      // Orbiter's own rotational integration does not survive a step that size.
+      // GetAngularVel came back non-finite, every loop in this module inherited
+      // it, the effectors refused the command and went to zero, and the vehicle
+      // - by then at MINUS thirty-three degrees of angle of attack, so with its
+      // lift pointing down - fell from 91 km to the ground still at Mach 12,
+      // 6355 km short of Habana. The project owner's note on the aerodynamics
+      // is right and worth keeping: losing the entry attitude more often throws
+      // a vehicle UP, and this one went down because the attitude it fell into
+      // had negative lift. Either way it would have burned, which this
+      // simulation does not model.
+      //
+      // This is the second time expensive work inside one frame has cost a
+      // flight; the first was a 303 second step from the aim search at a warp
+      // of five hundred. The lesson did not generalise then, so it is stated
+      // generally now: the module asks for a quiet frame and waits for it.
+      // needsQuietFrame() is what the adapter's warp schedule reads.
+      //
+      // Gated on the ACCELERATION, not on the step. The first version of this
+      // gate tested dt and was useless twice over: the step that has already
+      // happened says nothing about the one this work will make long, and in a
+      // headless run frames arrive at thousands a second so the step is short
+      // at every acceleration. Measured with the dt gate in place, the module
+      // read 0.026 s, decided the frame was quiet, rebuilt the plan at an
+      // acceleration of two hundred, and the NEXT step was 42.9 seconds - worse
+      // than the 22.5 it was meant to prevent.
+      planRebuildPending_ = true;
+      // BOTH: the acceleration is one AND the step just taken was small.
+      //
+      // The acceleration alone is not enough, and the recording says why.
+      // Orbiter charges a frame at the acceleration it had when the frame
+      // STARTED, so lowering it in the middle of a frame does not protect that
+      // frame - the module simply does not see the step it caused. Measured on
+      // Habana, 2026-08-31, with the acceleration gate already in place:
+      //
+      //   t=2547.620  simdt 0.198  wall 18.682  aoa  40.0
+      //   t=2547.820  simdt 0.003  wall 18.802  aoa  40.0   <- the work
+      //   t=2571.890  simdt 0.129  wall 18.804  aoa -33.8
+      //
+      // 120 ms of wall clock in the working frame, and the simulated time then
+      // advanced 24.07 s - which is 0.120 s times the two hundred the frame had
+      // begun at, to three figures. The module's own simdt for that frame read
+      // 0.129 s and never showed it.
+      //
+      // Requiring the last step to be small as well proves the acceleration was
+      // already in force for a whole frame before the work begins. It costs one
+      // extra frame of waiting.
+      if (timeAcceleration_ <= kQuietWarp && dt <= kQuietStep) {
+        planAnchoredAtEntry_ = true;
+        planRebuildPending_ = false;
+        // Held for two more frames so the acceleration is given back on a frame
+        // that did nothing, not on this one.
+        quietFramesHeld_ = 2;
+        approachReport_.emplace_back("the entry has begun; planning from the interface");
+        buildPlan(state);
+      }
     }
 
     if (guidance_->handover(state, nav_)) {

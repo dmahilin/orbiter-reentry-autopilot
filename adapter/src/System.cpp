@@ -833,6 +833,10 @@ void System::step(double simt, double simdt) {
     // modelling the vehicle's pitching moment, which nobody has measured.
     ctx.state.pitchAuthority = ctx.effectors.state().pitchAuthority;
 
+    // The clock the module is being run at, before it decides anything. It
+    // uses this to refuse expensive work inside an accelerated frame; see the
+    // entry-start rebuild in Autopilot.
+    ctx.autopilot.setTimeAcceleration(oapiGetTimeAcceleration());
     ctx.command = ctx.autopilot.update(ctx.state, simdt);
 
     // Time acceleration for unattended runs. Applied after the command, because
@@ -857,8 +861,19 @@ void System::step(double simt, double simdt) {
         }
       }
 
+      // Out of acceleration while the module has expensive work waiting.
+      //
+      // The schedule below is written in terms of where the vehicle is; this is
+      // about what the MODULE is about to do inside one frame, which the
+      // schedule cannot see. On the Habana deorbit of 2026-08-31 the plan
+      // rebuild at the start of the entry took a quarter of a second of wall
+      // clock at an acceleration of one hundred - a single step of 22.5
+      // simulated seconds - and Orbiter's rotational integration did not
+      // survive it. The vehicle came out of that step at minus thirty-three
+      // degrees of angle of attack with a non-finite angular velocity and fell
+      // to the ground 6355 km short.
       const double want =
-          batchTimeWarp(headless_, ctx.state, ctx.command,
+          ctx.autopilot.needsQuietFrame() ? 1.0 : batchTimeWarp(headless_, ctx.state, ctx.command,
                         ctx.state.altitude - ctx.autopilot.target().elevation,
                         ctx.autopilot.burnCountdown(),
                         ctx.autopilot.phase() == Phase::DeorbitCoast,
@@ -891,7 +906,6 @@ void System::step(double simt, double simdt) {
       // the one command that must always belong to the person at the keyboard.
       const double now = oapiGetTimeAcceleration();
       const bool scheduleChanged = std::fabs(want - ctx.lastScheduledWarp) > 1e-6;
-      if (want > 0.0) ctx.lastScheduledWarp = want;
 
       // A minimum dwell between changes, in SIMULATION seconds so it does not
       // depend on how fast the machine is. Two seconds is longer than the one
@@ -903,8 +917,39 @@ void System::step(double simt, double simdt) {
       constexpr double kWarpDwell = 2.0;
       const bool settled = wallSeconds() - ctx.lastWarpChange >= kWarpDwell;
 
-      if (want > 0.0 && scheduleChanged && settled && !oapiGetPause() && now > 0.0 &&
-          std::fabs(now - want) > 1e-6) {
+      // A demand for a quiet frame is not a schedule preference and does not
+      // wait for the dwell. It exists because the module is about to do work
+      // that would otherwise take a step Orbiter cannot integrate.
+      //
+      // BOTH halves of that work, measured. The frame that killed three Habana
+      // entries cost 254.9 ms of wall clock and split almost exactly in two:
+      // 128 ms in the aim search inside buildPlan, and 127 ms writing the ten
+      // approach lines below. At an acceleration of 500 the whole frame is a
+      // simulated step of 126.9 s. Gating only the planner would leave 128 ms,
+      // which is still a 63.7 s step and still fatal, so the report drain is
+      // held here as well and the acceleration stays at one until both are
+      // done.
+      const bool reportPending =
+          ctx.approachReported < ctx.autopilot.approachReport().size();
+      const bool safety = ctx.autopilot.needsQuietFrame() || reportPending;
+
+      if (want > 0.0 && scheduleChanged && (settled || safety) && !oapiGetPause() &&
+          now > 0.0 && std::fabs(now - want) > 1e-6) {
+        // Remembered only once it has actually been applied.
+        //
+        // This used to be recorded every frame, whether or not the change went
+        // through, so a change that arrived inside the dwell was DROPPED and
+        // never retried - the schedule then believed it had got what it asked
+        // for and stopped asking. Measured on the Habana deorbit of
+        // 2026-08-31: the quiet-frame request landed two seconds after another
+        // change, was thrown away, and the flight ran the whole entry at an
+        // acceleration of five hundred with steps over a second. The angle of
+        // attack swung between 24 and 42 degrees because no attitude loop holds
+        // anything at that step, and the vehicle was lost.
+        //
+        // The pilot's own changes are still left alone: they move `now` without
+        // moving `want`, so scheduleChanged stays false and nothing here fires.
+        ctx.lastScheduledWarp = want;
         ctx.lastWarpChange = wallSeconds();
         oapiWriteLogV("DeorbMFD: time acceleration %.0f -> %.0f (q %.0f Pa, height %.0f m)",
                       now, want, ctx.state.dynPressure,
@@ -986,8 +1031,28 @@ void System::step(double simt, double simdt) {
     // The failsafe fired on a real flight that day and left no trace.
     //
     // A count instead of a flag: whatever is new goes out, whenever it appears.
+    // ONLY AT AN ACCELERATION OF ONE.
+    //
+    // oapiWriteLog costs about 11.7 ms a call on this install - measured over
+    // 825 intervals across eight flight logs, and OrbiterAPI.h says in as many
+    // words not to write to the log continuously from inside the simulation
+    // loop. Ten of them in one frame is 127 ms, and 127 ms at an acceleration
+    // of 500 is a simulated step of 63 seconds.
+    //
+    // Rate-limiting to one line a frame does not help and was measured not to:
+    // it turns one 127 ms tail into ten tails of 12.7 ms, which at 500 is ten
+    // consecutive steps of six seconds each. The step is the frame's WALL cost
+    // times the acceleration, so the only thing that helps is to write when the
+    // acceleration is one. The warp block above holds it there while anything
+    // is pending, so this waits at most one dwell.
     const std::vector<std::string> &report = ctx.autopilot.approachReport();
-    for (std::size_t i = ctx.approachReported; i < report.size(); ++i) {
+    // The acceleration AND the step just taken, for the reason set out at the
+    // plan gate in Autopilot: Orbiter charges a frame at the acceleration it
+    // had when the frame began, so a frame that lowers the acceleration and
+    // then writes ten log lines is still charged at the old one.
+    const bool quiet = oapiGetTimeAcceleration() <= 1.0 + 1e-6 && simdt <= 0.5;
+    for (std::size_t i = quiet ? ctx.approachReported : report.size();
+         i < report.size(); ++i) {
       oapiWriteLogV("DeorbMFD: approach %s", report[i].c_str());
     }
     ctx.approachReported = report.size();

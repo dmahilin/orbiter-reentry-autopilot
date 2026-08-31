@@ -62,6 +62,22 @@ class Autopilot {
 
   bool engaged() const { return engaged_; }
   Phase phase() const { return phase_; }
+
+  // The module has work waiting that is too expensive to do inside an
+  // accelerated frame. The adapter's warp schedule must come out of
+  // acceleration while this is true.
+  bool needsQuietFrame() const { return planRebuildPending_ || quietFramesHeld_ > 0; }
+
+  // What the simulation's clock is running at, told to the module by whoever
+  // owns that clock. One is real time.
+  //
+  // The module needs it for one thing only: to know whether a frame is safe to
+  // do expensive work in. The step length cannot answer that, because the step
+  // that has already happened says nothing about the one the work will make
+  // long - and in a headless run, where frames come at thousands a second, the
+  // step is short at every acceleration. This is a plain number, so the core
+  // stays free of the simulator.
+  void setTimeAcceleration(double warp) { timeAcceleration_ = warp; }
   const std::string &status() const { return status_; }
 
   // One guidance step. Returns a command with valid == false whenever the
@@ -160,6 +176,24 @@ class Autopilot {
   // plans once more from there, which costs one search and changes nothing,
   // rather than carrying a special case for it.
   bool planAnchoredAtEntry_ = false;
+
+  // Expensive work is waiting for a frame small enough to do it in. The warp
+  // schedule reads needsQuietFrame() and comes out of acceleration until this
+  // clears; see the comment at the entry-start rebuild for the flight that
+  // forced it.
+  bool planRebuildPending_ = false;
+
+  // Frames still to be held quiet AFTER the work is finished.
+  //
+  // Closing the way into an expensive frame is only half of it. Orbiter applies
+  // an acceleration change to the frame already in progress, so restoring the
+  // acceleration in the same frame that did the work charges that work's wall
+  // clock at the restored rate. Measured on Habana, 2026-08-31, with the
+  // entry gate already in place: the log reads 500 -> 1, then the work, then
+  // 1 -> 200 one hundred and thirty-one milliseconds later, and the simulated
+  // time jumped 26.27 s - which is 0.132 s times two hundred.
+  int quietFramesHeld_ = 0;
+  double timeAcceleration_ = 1.0;
 
   // The zone, configured once at engagement because it is a property of the
   // runway and the vehicle and nothing that happens in flight changes it.
