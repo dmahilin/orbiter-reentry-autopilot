@@ -11,6 +11,7 @@
 // with energy - and a table of numbers would pin an implementation instead.
 
 #include <cmath>
+#include <ctime>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -526,3 +527,4 @@ TEST(AReSolveThatFindsNothingSaysSoInsteadOfChangingThePlan) {
   CHECK(starved.coneSide == frozen.coneSide);
   CHECK(starved.firstTurn == frozen.firstTurn);
 }
+

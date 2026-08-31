@@ -220,6 +220,45 @@ braking) is unchanged.
 - The approach selector's end/side scoring structure, rebuilt on the
   energy band.
 
+## Cost, measured, and the threading question
+
+The owner asked whether the expensive planning could run on its own thread so
+it does not stall Orbiter's. Measured first, on 2026-09-01:
+
+    a full route build      0.37 ms
+    a join re-solve         0.19 ms
+
+At an acceleration of five hundred that is 0.19 s and 0.10 s of simulated time.
+The frame that killed three flights the day before was 128 ms, which is 64 s at
+the same acceleration. So the route needs no thread; it is three hundred times
+cheaper than the thing that did.
+
+That cost is what it is only because the drag profile's footprint was hoisted
+out of the candidate loop. It depends on the speed and the radius alone, and
+computing it per candidate meant three range integrals of two hundred steps
+each, six hundred and fifty times over.
+
+THE MODULE IS SINGLE THREADED. There is no std::thread, CreateThread, async or
+future anywhere in adapter, core, ui or module: everything runs in Orbiter's
+simulation thread inside the callbacks, which is why any long frame becomes a
+long integration step.
+
+WHERE A THREAD WOULD GENUINELY HELP is the aim search inside buildPlan, the
+other 128 ms. It is architecturally suitable - core knows nothing of Orbiter by
+design, so the work is a pure function of a copied state snapshot and touches
+no simulator API. The honest cost is that the answer arrives STALE: 128 ms at
+an acceleration of five hundred is 64 simulated seconds and a hundred
+kilometres of flight. That is acceptable for a PLAN, because the tracker
+measures the vehicle against it afresh every cycle, and unacceptable for a
+COMMAND. So: planning may be threaded, control may not.
+
+WHERE A THREAD IS NOT THE ANSWER is the logging, which was the other half of
+that frame. OrbiterAPI.h says in as many words not to write to the log
+continuously from inside the simulation loop, and this project already has a
+pattern with no measured cost at all - FlightRecorder's own fopen'd file, a
+hundred columns ten times a second, which never appears in the frame budget.
+The fix is to stop using oapiWriteLog in flight, not to move it to a thread.
+
 ## Implementation order
 
 1. `core/plan`: RouteBuilder - candidate construction (eight + degenerate
