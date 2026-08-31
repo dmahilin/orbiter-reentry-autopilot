@@ -13,6 +13,8 @@
 #include "TestFramework.h"
 #include "deorb/core/VehicleProfile.h"
 #include "deorb/core/plan/Route.h"
+#include "deorb/core/guidance/DragProfileGuidance.h"
+#include "deorb/core/nav/Nav.h"
 #include "deorb/core/terminal/RouteTracker.h"
 
 using namespace deorb;
@@ -317,4 +319,78 @@ TEST(APathThatPassesCloseToItselfDoesNotSendTheVehicleBackwards) {
       t.update(r, 15000.0, 2000.0, 270.0 * kDeg, 200.0);
   CHECK(home.leg == 2);
   CHECK(home.remaining < 0.5 * r.totalLength);
+}
+
+// The lever swap, checked on the guidance itself rather than on the pieces.
+//
+// Below the attitude hold Mach a route takes the bank, the attitude and the
+// brake; above it nothing changes, because up there the attitude is thermal
+// protection and bank is the drag loop's only lever. And with a route in force
+// the profile solves its scale against the ROUTE's length, turns included,
+// instead of a great circle that charges for none of them.
+TEST(TheLeverSwapHappensBelowTheHoldMachAndNowhereElse) {
+  VehicleProfile profile;
+  {
+    std::ifstream in(DEORB_DELTAGLIDER_PROFILE);
+    std::string error;
+    CHECK(loadVehicleProfile(in, profile, error));
+  }
+  PlanetModel planet = earth();
+  planet.surfaceDensity = 1.225;
+  planet.scaleHeight = 8500.0;
+  planet.speedOfSoundSL = 340.29;
+
+  guidance::DragProfileGuidance g;
+  std::string error;
+  CHECK(g.configure(profile, planet, error));
+  g.setTerminalRange(118000.0);
+
+  VehicleState s;
+  s.lat = 28.6 * kDeg;
+  s.lon = -80.7 * kDeg;
+  s.altitude = kRadius + 30000.0;
+  s.radius = s.altitude;
+  s.groundSpeed = 900.0;
+  s.airspeed = 900.0;
+  s.mass = 12000.0;
+  s.aoa = profile.entryAoa;
+  s.dragAccel = 2.0;
+  s.liftAccel = 2.0;
+  s.dynPressure = 3000.0;
+  s.heading = 45.0 * kDeg;
+
+  nav::NavSolution navSolution;
+  navSolution.rangeToGo = 200000.0;
+
+  Target target;
+  target.valid = true;
+  target.lat = 28.6 * kDeg;
+  target.lon = -80.68 * kDeg;
+
+  const double routeBank = 0.31;
+  g.setRouteCommand(true, routeBank, profile.taemAoa, 0.4, 150000.0);
+
+  // Below the hold Mach the route owns all three.
+  s.mach = profile.entryAoaHoldMach - 1.0;
+  Command below = g.update(s, navSolution, target, 0.1);
+  CHECK_NEAR(below.bank, routeBank, 1e-9);
+  CHECK_NEAR(below.aoa, profile.taemAoa, 1e-9);
+  CHECK_NEAR(below.speedbrake, 0.4, 1e-9);
+
+  // Above it the route is ignored: the attitude is thermal protection and the
+  // bank is the drag loop's.
+  s.mach = profile.entryAoaHoldMach + 2.0;
+  s.groundSpeed = 2800.0;
+  s.airspeed = 2800.0;
+  Command above = g.update(s, navSolution, target, 0.1);
+  CHECK_NEAR(above.aoa, profile.entryAoa, 1e-6);
+  CHECK(std::fabs(above.bank - routeBank) > 1e-6 || std::fabs(routeBank) < 1e-9);
+
+  // And with no route at all the behaviour below the hold Mach is the old one.
+  g.setRouteCommand(false, 0.0, 0.0, 0.0, 0.0);
+  s.mach = profile.entryAoaHoldMach - 1.0;
+  s.groundSpeed = 900.0;
+  s.airspeed = 900.0;
+  Command none = g.update(s, navSolution, target, 0.1);
+  CHECK(std::fabs(none.bank - routeBank) > 1e-6 || std::fabs(routeBank) < 1e-9);
 }

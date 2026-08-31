@@ -473,7 +473,15 @@ Command DragProfileGuidance::update(const VehicleState &state,
   // Range control. The terminal phase consumes ground range of its own between
   // the terminal interface and touchdown, so the entry aims to arrive with that
   // much still to fly rather than with none.
-  const double entryRangeToGo = navSolution.rangeToGo - terminalRange_;
+  // THE ROUTE'S OWN LENGTH when one is flying, and a great circle when not.
+  //
+  // The difference is every turn on the way home. A great circle range charges
+  // for none of them, so the profile scale was always solving for a path
+  // shorter than the one the vehicle would fly, and the shortfall arrived as a
+  // surprise at the end - which is where the entry kept meeting the ground
+  // short of the runway.
+  const double entryRangeToGo =
+      routeValid_ ? routeRange_ : navSolution.rangeToGo - terminalRange_;
 
   // Attitude as an energy control, solved here rather than scheduled. The
   // bisection leaves the flight condition set at the attitude it settled on, so
@@ -678,6 +686,32 @@ Command DragProfileGuidance::update(const VehicleState &state,
   const double ldCosCmd = ldCosRef + params_.dragGain * dragError +
                           integralGain * dragIntegral_ -
                           params_.altRateGain * altRateError;
+
+  // THE LEVER SWAP.
+  //
+  // Below the attitude hold Mach the attitude is free, so the energy is flown
+  // with it and with the speedbrake, and the bank is the route's alone. Above
+  // it nothing changes: the attitude is thermal protection - the owner's hard
+  // limit - and bank is the only lever the drag loop has.
+  //
+  // Taken before the bank is computed rather than after, so that everything
+  // below reads the commanded values and the diagnostics do not describe a
+  // bank the vehicle was never asked for.
+  const bool routeFlying =
+      routeValid_ && vehicle_.entryAoaHoldMach > 0.0 && state.mach < vehicle_.entryAoaHoldMach;
+  if (routeFlying) {
+    command.aoa = routeAoa_;
+    command.speedbrake = routeSpeedbrake_;
+    command.bank = routeBank_;
+    commandedBank_ = routeBank_;
+    diagnostics_.commandedBankMagnitude = std::fabs(routeBank_);
+    diagnostics_.bankSign = routeBank_ >= 0.0 ? 1 : -1;
+    // The reference is left describing the attitude actually commanded, so a
+    // range prediction taken after this describes the trajectory the vehicle
+    // will fly rather than one it might have flown.
+    reference_.setFlightCondition(state.mass, command.aoa, state.mach, state.groundSpeed);
+    return command;
+  }
 
   // Convert the vertical lift-to-drag demand into a bank angle using the
   // lift-to-drag ratio the vehicle actually has at this Mach and attitude.

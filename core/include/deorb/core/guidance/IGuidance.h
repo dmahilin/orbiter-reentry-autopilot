@@ -185,6 +185,25 @@ class IGuidance {
   // flyable with that much energy still aboard.
   virtual void setCaptureZone(bool available, bool inside, double heightExcess) = 0;
 
+  // THE ROUTE, when one is being flown, and the lever swap that comes with it.
+  //
+  // Agreed with the owner on 2026-08-31 and set out in doc/taem-route-plan.md.
+  // Above the attitude hold Mach the angle of attack is thermal protection and
+  // BANK is the drag loop's only lever, which is how this guidance has always
+  // worked. Below it the attitude is free, so the levers change hands: the
+  // energy goes to the attitude and the speedbrake, and the bank goes to the
+  // route and to nothing else.
+  //
+  // The strategy does not compute any of this. It is handed the answers - the
+  // bank the route tracker wants, the attitude and brake the route's energy
+  // channel wants, and how much of the ROUTE the entry still has to fly, turns
+  // included, which replaces a great circle range that never charged for them.
+  //
+  // valid false leaves every one of those choices where it has always been, so
+  // a strategy running without a route behaves exactly as before.
+  virtual void setRouteCommand(bool valid, double bank, double aoa, double speedbrake,
+                               double remainingEntryRange) = 0;
+
   // What this strategy can reach from the given state: the range window and the
   // crossrange it can take out. The deorbit burn aims into this and nothing
   // else, which is what keeps the burn from having to know anything about

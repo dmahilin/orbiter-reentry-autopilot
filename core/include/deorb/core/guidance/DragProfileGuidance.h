@@ -48,6 +48,15 @@ class DragProfileGuidance : public IGuidance {
     inZone_ = inside;
   }
 
+  void setRouteCommand(bool valid, double bank, double aoa, double speedbrake,
+                       double remainingEntryRange) override {
+    routeValid_ = valid;
+    routeBank_ = bank;
+    routeAoa_ = aoa;
+    routeSpeedbrake_ = speedbrake;
+    routeRange_ = remainingEntryRange;
+  }
+
   void setAimLine(double lat, double lon, double bearing, double halfWidth) override {
     aimLineLat_ = lat;
     aimLineLon_ = lon;
@@ -139,6 +148,14 @@ class DragProfileGuidance : public IGuidance {
   // bias for the range loop to absorb by rescaling the profile.
   double dragIntegral_ = 0.0;  // [m/s]
   double terminalRange_ = 0.0;
+
+  // The route's own answers, handed in rather than computed here. See
+  // IGuidance::setRouteCommand for what changes hands and why.
+  bool routeValid_ = false;
+  double routeBank_ = 0.0;
+  double routeAoa_ = 0.0;
+  double routeSpeedbrake_ = 0.0;
+  double routeRange_ = 0.0;
   RangeSolution rangeSolution_;
 
   Diagnostics diagnostics_;
