@@ -538,13 +538,30 @@ Solution solve(const nav::StateVector &fixedState, const Problem &problem,
       rejected = "crossrange beyond what the entry can fly";
     } else if (candidate.deltaV > problem.maxDeltaV) {
       rejected = "delta-v beyond the budget";
-    } else if (problem.steepestEntryFpa < 0.0 &&
+    } else if (!corridor.valid && problem.steepestEntryFpa < 0.0 &&
                candidate.entryFpa < problem.steepestEntryFpa) {
       rejected = "entry interface too steep";
-    } else if (problem.shallowestEntryFpa < 0.0 &&
+    } else if (!corridor.valid && problem.shallowestEntryFpa < 0.0 &&
                candidate.entryFpa > problem.shallowestEntryFpa) {
       rejected = "entry interface too shallow";
     }
+    // The interface-angle band is SILENT while the corridor is in force, and
+    // that is the point of the corridor rather than an exception to it.
+    //
+    // Both bounds were proxies for questions the corridor now answers exactly.
+    // "Too shallow" stood in for "will it capture", which is the capture wall,
+    // computed from the energy a pass actually removes. "Too steep" stood in
+    // for "will it overload", which is the load wall, computed from the
+    // airframe's own limit. The comment above the two fields says they are
+    // guesses wanting a sweep, and leaving a guess in front of the measurement
+    // it was standing in for is how it goes on deciding.
+    //
+    // MEASURED, 2026-08-31: from a 200 km orbit every perigee inside the
+    // corridor crosses the interface at about -0.44 degrees, because the
+    // ellipse from 200 km to a 75 km perigee simply is that shallow. The -0.5
+    // guess rejected all 34 candidates that got that far and the engagement was
+    // refused outright - on a trajectory the corridor calls captured with twice
+    // the margin.
     if (samples) {
       sample.rejected = rejected;
       samples->push_back(sample);

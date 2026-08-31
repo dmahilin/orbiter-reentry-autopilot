@@ -74,7 +74,11 @@ CASES = [
     # for this case was that cut, not a guidance failure. Measured 2026-08-31,
     # after two days of looking for the fault in the guidance.
     ("Deorbit from a 400 km orbit to the Shuttle Landing Facility", 11000),
-    ("Deorbit from orbit to the Shuttle Landing Facility", 6000),
+    # 11000 s for the same reason as the case above: the solver puts ignition
+    # at t = 5400 s, so the entry has not begun by 6000. The run was cut at
+    # t = 6758 with the vehicle at 127 km, descending, perigee already lowered
+    # to 78 km - and reported as "did not land, 13422 km out".
+    ("Deorbit from orbit to the Shuttle Landing Facility", 11000),
     ("Entry to the Shuttle Landing Facility", 4000),
     ("Entry from forty kilometres to the Shuttle Landing Facility", 1200),
     ("S-turn and landing at the Shuttle Landing Facility", 1500),

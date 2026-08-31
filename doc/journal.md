@@ -822,3 +822,28 @@ than that by design. The reversal-lead law already does the physics maximum;
 the fifty kilometre number simply is not the envelope at speed. Two candidate
 answers await the owner: a speed-dependent width, or holding course-to-line
 where the arrest distance exceeds the band.
+
+### The guessed angle band had to be silenced, not merely outvoted
+
+The corridor went in and one scenario still refused to engage: "Deorbit from
+orbit to the SLF", from 200 km. The tally said 34 of 181 candidates were
+rejected as "entry interface too shallow" and none survived.
+
+From a 200 km orbit the ellipse down to a 75 km perigee crosses the interface at
+about -0.44 degrees. It cannot be otherwise - the orbit is nearly circular, so
+the ellipse is shallow - and the guessed -0.5 wall rejects the lot. The corridor
+meanwhile calls that same trajectory captured with twice the margin, and the
+measurement bears it out: at a 94 km perigee from 200 km the pass already
+removes 1.8 times what capture needs, against 0.37 times from a 400 km orbit at
+95 km. The same angle means different things from different orbits, which is
+precisely why an angle was the wrong quantity to gate on.
+
+So both bounds are silent while the corridor is in force. Each was a proxy for a
+question the corridor answers exactly - shallow for "will it capture", steep for
+"will it overload" - and leaving a guess in front of the measurement it stood in
+for means the guess goes on deciding.
+
+Both deorbit scenarios that reach the atmosphere late also had their harness
+deadlines corrected, for the second time today and for the same reason: the
+ignition point is thousands of seconds out and a 6000 s deadline cuts the run
+before the entry starts.
