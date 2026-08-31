@@ -1,0 +1,110 @@
+#include "deorb/core/terminal/RouteEnergy.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace deorb {
+namespace terminal {
+
+namespace {
+
+// Where in the band the plan wanted to sit.
+//
+// The same number the route selection aims at, and it has to be the same or the
+// two would pull against each other: the planner would choose a route whose
+// requirement sits at 0.30 and this loop would immediately start correcting
+// towards something else. Stated once here and once in RouteBuilder, which is
+// one place too many and should be shared when a third caller appears.
+constexpr double kBandTarget = 0.30;
+
+// The band error at which the brake is fully out.
+//
+// The band is the brake's own authority by construction - dissipationMost is
+// what the route can shed WITH the brake - so an error of one whole band width
+// is exactly the brake's range. Using a fraction of it as the saturation point
+// means the loop reaches the stop before the plan is unflyable, which is what
+// leaves the planner room to move the join first.
+//
+// CANDIDATE. Everything else in this file is geometry or the route's own
+// pricing; this is the one tuning number and the harness should sweep it.
+constexpr double kBrakeSaturation = 0.45;
+
+// How much of the attitude range the energy loop may spend.
+//
+// The angle of attack is free below the hold Mach, and more of it is more drag,
+// so it is a genuine energy lever - but it is also the thermal protection and
+// the thing the pitch loop has to hold against a large moment. Half the range
+// between the terminal attitude and the entry attitude, so the schedule still
+// governs and this only trims.
+//
+// CANDIDATE, and deliberately timid: the brake is the designed lever for
+// surplus and this is the help, not the plan. Measure before opening it up.
+constexpr double kAttitudeShare = 0.5;
+
+}  // namespace
+
+void RouteEnergy::configure(const VehicleProfile &profile, const PlanetModel &planet) {
+  (void)planet;
+  vehicle_ = profile;
+  ready_ = profile.entryAoa > 0.0 && profile.taemAoa > 0.0;
+}
+
+RouteEnergyState RouteEnergy::update(const plan::Route &route, double energyHeight, double mach,
+                                     double scheduledAoa) const {
+  RouteEnergyState s;
+  s.aoa = scheduledAoa;
+  if (!ready_ || !route.valid) return s;
+
+  const double low = route.dissipationLeast;
+  const double high = route.dissipationMost;
+  const double span = high - low;
+  if (!(span > 0.0)) return s;
+
+  s.valid = true;
+
+  // WHERE THE VEHICLE IS IN THE BAND, NOW.
+  //
+  // Above the terminal interface the band is a ground track and the route's own
+  // length is what sits inside it, so the position does not move with the
+  // energy and this loop has nothing to correct - the profile scale is the
+  // entry's lever up there and it already has it. Below the interface the band
+  // is an energy and the vehicle's own energy is what sits inside it, which is
+  // the case this loop exists for.
+  const double value = route.pricedAsEntry ? route.entryLength : energyHeight;
+  s.bandPosition = (value - low) / span;
+
+  // Positive is surplus - carrying more than the plan allowed for - because
+  // above the clean end means the brake has work to do. Priced as a track the
+  // sense inverts, since a route LONGER than planned is the same complaint as
+  // energy higher than planned; that is why the entry case is left alone rather
+  // than sign-flipped here.
+  s.error = route.pricedAsEntry ? 0.0 : (s.bandPosition - kBandTarget);
+
+  // THE BRAKE, which is the designed lever for surplus. Only for surplus: a
+  // shortfall cannot be braked away and pretending otherwise would hide it.
+  s.speedbrake = std::clamp(s.error / kBrakeSaturation, 0.0, 1.0);
+  s.outOfBrake = s.speedbrake >= 1.0 && s.error > kBrakeSaturation;
+
+  // THE ATTITUDE, and only below the Mach at which it stops being thermal
+  // protection. This is the owner's hard limit of 2026-08-31 and it governs
+  // here as everywhere: above the hold Mach the schedule is the answer and this
+  // loop does not touch it.
+  if (vehicle_.entryAoaHoldMach > 0.0 && mach >= vehicle_.entryAoaHoldMach) {
+    s.aoa = scheduledAoa;
+    return s;
+  }
+
+  // More attitude is more drag at these speeds, so a surplus asks for more of
+  // it and a shortfall for less, bounded by the schedule and by the two ends
+  // the profile states. Trimmed rather than commanded: the schedule still says
+  // where the attitude belongs and this moves it within half the range.
+  const double range = vehicle_.entryAoa - vehicle_.taemAoa;
+  const double trim = kAttitudeShare * range * std::clamp(s.error / kBrakeSaturation, -1.0, 1.0);
+  const double lowest = std::min(vehicle_.taemAoa, scheduledAoa);
+  const double highest = std::max(vehicle_.entryAoa, scheduledAoa);
+  s.aoa = std::clamp(scheduledAoa + trim, lowest, highest);
+  return s;
+}
+
+}  // namespace terminal
+}  // namespace deorb

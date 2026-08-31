@@ -19,6 +19,7 @@ add_executable(deorb_tests
   PlannerTests.cpp
   CaptureZoneTests.cpp
   RouteBuilderTests.cpp
+  RouteEnergyTests.cpp
   RouteTrackerTests.cpp
   LateralCorridorTests.cpp
 )

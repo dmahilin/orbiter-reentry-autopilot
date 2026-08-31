@@ -32,6 +32,7 @@ add_library(deorb_core STATIC
   include/deorb/core/plan/TerminalChain.h
   include/deorb/core/terminal/ApproachSelector.h
   include/deorb/core/terminal/HacGeometry.h
+  include/deorb/core/terminal/RouteEnergy.h
   include/deorb/core/terminal/RouteTracker.h
   include/deorb/core/terminal/ITerminal.h
   include/deorb/core/terminal/TaemTerminal.h
@@ -53,6 +54,7 @@ add_library(deorb_core STATIC
   src/guidance/DragProfileGuidance.cpp
   src/nav/Kepler.cpp
   src/terminal/ApproachSelector.cpp
+  src/terminal/RouteEnergy.cpp
   src/terminal/RouteTracker.cpp
   src/terminal/TaemTerminal.cpp
   src/nav/Nav.cpp
