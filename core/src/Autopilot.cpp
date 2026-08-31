@@ -594,6 +594,21 @@ void Autopilot::buildPlan(const VehicleState &state) {
           selector_.select(runway_, state, wind_, &options, preferredEnd_);
       if (provisional.target.valid) {
         plan::PlanRequest request;
+        // The aim search on a grid a FRAME can afford.
+        //
+        // The default is the resolution the zone was validated at, 301 cells
+        // over +-450 km, and it costs 574 ms. That is fine for a tool and ruinous
+        // in flight: the replan at the entry interface runs inside one frame, and
+        // at a time acceleration of five hundred that frame integrated 303.5
+        // SECONDS in a single step. The vehicle went from 93 km holding forty
+        // degrees to 56 km tumbling at an angle of attack of 154.7, and every
+        // headless failure of the Habana deorbit on 2026-08-30 was that.
+        //
+        // 121 cells is 7.5 km a cell against 3, and costs a sixth as much. The
+        // aim is not sensitive at that scale - it moves 9 km when the width
+        // tolerance is changed by a factor of ten - so the resolution buys
+        // nothing the flight can use.
+        request.aimSearchCells = 121;
         request.state = state;
         request.planet = planet_;
         request.vehicle = profile_;

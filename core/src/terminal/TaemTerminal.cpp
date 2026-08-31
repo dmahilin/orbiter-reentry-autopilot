@@ -163,6 +163,13 @@ constexpr double kBankLimitPrefinal = 0.35;
 // overshoot of the spiral.
 constexpr double kTurnEntryMargin = 1.1;
 
+// What counts as already being on final at engagement: within this much of the
+// axis, pointing within this much of it, inside the final straight. CANDIDATES.
+// The lateral bound is what the pre-final loop can null comfortably in the
+// final distance available; the heading bound is a few degrees, not a quadrant.
+constexpr double kPrefinalLateralGate = 500.0;           // [m]
+constexpr double kPrefinalHeadingGate = 15.0 * kPi / 180.0;
+
 // Spiral resizing, section 3.8. The gain is the document's own filter constant;
 // the deadband and the travel are ours, and all three are dimensionless, so
 // they carry to another vehicle unchanged.
@@ -900,44 +907,40 @@ void TaemTerminal::reset(const VehicleState &state, const nav::NavSolution &navS
   {
     const RunwayFrame frame = runwayFrame(state, target);
 
-    // Straight in, if straight in is shorter than going round.
+    // On final means ON FINAL, not "a straight line would be shorter".
     //
-    // The first version of this asked whether the vehicle was inside the
-    // rollout point, which is the wrong question: a vehicle twenty kilometres
-    // out on the centreline, pointing at the runway, is not inside it and is
-    // still obviously on final. It would be sent to a circle whose centre sits
-    // six kilometres off to one side, to fly round it and come back to the line
-    // it was already on.
+    // This used to compare the straight run against the path round the cone and
+    // take the shorter, gated by |y| within a whole cone radius and a heading
+    // within NINETY degrees. But the aligned path is longer than the straight
+    // one BY CONSTRUCTION - the alignment is the surcharge - so the comparison
+    // fired every time, and the gates behind it called six kilometres of offset
+    // "on the centreline" and forty-three degrees of error "pointing in".
+    // Measured on the Habana landing of 2026-08-30: PREFINAL took over 13.4 km
+    // out with 43 degrees of heading error, had to turn it in 25 seconds,
+    // overshot the axis to a kilometre and touched down 43 m left of it -
+    // 18 m off a 50 m strip. The project owner's verdict on the comparison:
+    // "це ж буде завжди" - and it will.
     //
-    // The right question is which of the two paths is shorter, and both are
-    // already computable: the straight run is the distance to the threshold,
-    // and the alignment path is what groundTrackRange walks. Taking the shorter
-    // one needs no threshold, no tuning, and is right at every range.
-    double turnAngle = 0.0;
-    double turnRadius = geometry_.hacRadius;
-    const double aroundTheCircle =
-        groundTrackRange(target, hacSide_, hacGeometry(), state.lat, state.lon,
-                         planet_.meanRadius + target.elevation, turnAngle, turnRadius);
-    const double straightIn = std::fabs(frame.x);
-    const bool insideRollout = aroundTheCircle <= 0.0 || straightIn <= aroundTheCircle;
-    const bool onCentreline = std::fabs(frame.y) < geometry_.hacRadius;
+    // On final is a state, not a length: inside the final straight, close to
+    // the axis, pointing along it. The two bounds are CANDIDATES until flown,
+    // and they are deliberately what the pre-final loop is sized to remove in
+    // the distance available, not what it heroically almost removed once.
     const double headingError =
         std::fabs(nav::wrapPi(state.heading - target.heading));
-    const bool pointingIn = headingError < 0.5 * kPi;
-    if (insideRollout && onCentreline && pointingIn) {
+    const bool insideFinal = frame.x > -geometry_.finalDistance && frame.x < 0.0;
+    const bool onAxis = std::fabs(frame.y) < kPrefinalLateralGate;
+    const bool alongAxis = headingError < kPrefinalHeadingGate;
+    if (insideFinal && onAxis && alongAxis) {
       leg_ = Leg::Prefinal;
       phase_ = Phase::Approach;
     }
     startReport_ = "reset: x " + std::to_string(static_cast<int>(frame.x)) +
                    " y " + std::to_string(static_cast<int>(frame.y)) +
                    " final " + std::to_string(static_cast<int>(geometry_.finalDistance)) +
-                   " hacR " + std::to_string(static_cast<int>(geometry_.hacRadius)) +
                    " hdgErr " + std::to_string(static_cast<int>(headingError * 180.0 / kPi)) +
-                   " straight " + std::to_string(static_cast<int>(straightIn)) +
-                   " round " + std::to_string(static_cast<int>(aroundTheCircle)) +
-                   " -> shorter " + (insideRollout ? "1" : "0") +
-                   " centre " + (onCentreline ? "1" : "0") +
-                   " pointing " + (pointingIn ? "1" : "0") +
+                   " -> inside " + (insideFinal ? "1" : "0") +
+                   " axis " + (onAxis ? "1" : "0") +
+                   " along " + (alongAxis ? "1" : "0") +
                    " leg " + legName(leg_);
   }
   stopped_ = false;
@@ -2010,7 +2013,19 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     leg_ = (kSTurnEnabled && terminal_.energyHigh && !crossedOver && !belowReference)
                ? Leg::STurn
                : Leg::Acquire;
-    if (distanceToCentre < kTurnEntryMargin * turnRadius && !terminal_.energyHigh) {
+    // Into the turn on GEOMETRY alone. The energy gate that used to sit here
+    // (!energyHigh) was backwards, as the project owner put it: the arc IS the
+    // energy absorber, and refusing it exactly when there is energy to absorb
+    // takes the instrument away at the moment it is needed. Surplus on the arc
+    // is what the spiral trim and the speedbrake are for.
+    //
+    // turnAngle > 0 keeps out the one case that must not enter: a vehicle that
+    // has already slipped past the rollout radial, whose remaining sweep
+    // wrapped to nearly a full circle and was killed to zero. Entering the turn
+    // there produced an instant exit to PREFINAL - the Habana takeover - and
+    // with the acquisition aim fixed to join the arc before the rollout point,
+    // a zero here means the approach must be flown again, not abandoned.
+    if (distanceToCentre < kTurnEntryMargin * turnRadius && turnAngle > 0.0) {
       leg_ = Leg::HacTurn;
     }
   }
@@ -3055,23 +3070,55 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
       // dimensionless, so the time constant follows from this vehicle's speed.
       bankLimitFraction = kBankLimitAcquire;
       const double bearingToCentre = target.heading + std::atan2(toCentreY, toCentreX);
-      const double tangentOffset =
-          std::asin(std::clamp(turnRadius / std::max(distanceToCentre, turnRadius), -1.0, 1.0));
-      // There are two tangents to the circle from out here and only one of them
-      // joins the turn going the way the turn is flown. A right hand cone,
-      // hacSide_ = +1, has its centre to the right of the runway centreline, so
-      // the vehicle circles it to the right and must pass the centre on its
-      // right: aim to the LEFT of the bearing to the centre, not the right.
+
+      // Which of the two tangents, decided by CHECKING BOTH, not by a sign.
       //
-      // With the sign the other way the acquisition leg drives head on into the
-      // circle against the direction of travel around it, which is what the
-      // plan view showed.
-      const double desired = bearingToCentre - hacSide_ * tangentOffset;
+      // A sign rule stood here - aim left of the centre bearing for a right
+      // cone, right of it for a left one - and it chose the tangent whose touch
+      // point lies BEYOND the rollout point. Measured on the Habana landing of
+      // 2026-08-30: the vehicle held the tangent heading faithfully for four
+      // hundred seconds, touched the circle at radial 71.6 degrees with the
+      // rollout at 90, the remaining sweep came out negative, wrapped to 342,
+      // was killed to zero, and the turn it had flown all that way to make
+      // degenerated into an instant PREFINAL with 43 degrees of heading still
+      // on. The aim law was the one thing everything downstream trusted.
+      //
+      // So both touch points are computed and each is asked the only question
+      // that matters: how much arc is left from you to the rollout point, in
+      // the direction this cone is flown. The one with a real arc wins; with
+      // both real, the shorter. This is the same handedness-proof move the
+      // capture zone's eight-candidate fit uses, and the same lesson as the
+      // project rule that signs are measured, not derived.
+      const double beta = std::atan2(frame.y - centreY, frame.x - centreX);
+      const double alpha =
+          std::acos(std::clamp(turnRadius / std::max(distanceToCentre, turnRadius), 0.0, 1.0));
+      const double rolloutRadial = std::atan2(-centreY, 0.0);
+
+      double desired =
+          target.heading + std::atan2(0.0 - frame.y, -geometry_.finalDistance - frame.x);
+      double bestSweep = -1.0;
+      for (int candidate = -1; candidate <= 1; candidate += 2) {
+        const double touchRadial = beta + candidate * alpha;
+        const double sweep = hacSide_ > 0 ? nav::wrapTwoPi(rolloutRadial - touchRadial)
+                                          : nav::wrapTwoPi(touchRadial - rolloutRadial);
+        // The same bound the range walk uses: a sweep of nearly a full circle
+        // is the wrap of having slipped past, not a turn to fly.
+        if (sweep >= 1.5 * kPi) continue;
+        if (bestSweep >= 0.0 && sweep >= bestSweep) continue;
+        const double touchX = centreX + turnRadius * std::cos(touchRadial);
+        const double touchY = centreY + turnRadius * std::sin(touchRadial);
+        desired = target.heading + std::atan2(touchY - frame.y, touchX - frame.x);
+        bestSweep = sweep;
+      }
+      // Neither tangent has an arc: the vehicle is past the whole geometry, and
+      // the fallback above aims at the rollout point so the next cycles bring
+      // it back around rather than nowhere.
+
       const double headingError = nav::wrapPi(desired - state.heading);
       bank = kAcquireHeadingGain * headingError;
 
       diagnostics_.bearingToHacCentre = bearingToCentre;
-      diagnostics_.tangentOffset = tangentOffset;
+      diagnostics_.tangentOffset = alpha;
       diagnostics_.desiredHeading = desired;
       break;
     }

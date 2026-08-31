@@ -1,0 +1,323 @@
+<meta charset="utf-8">
+<title>Розбір польоту</title>
+<style>
+  /* One visual language, fixed by .claude/skills/flight-analysis, dark. Colour
+     means the same thing on every panel of every flight:
+       flown #f2efe9   reference/plan #ff8b52   cone #6fb6e8
+       zone #9fd67a    runway #ff5f6d           before guidance #7d8590 */
+  :root { --ink:#e8e6e1; --paper:#12151a; --panel:#181c23; --grid:#232830;
+          --soft:#8a919c; }
+  html,body { margin:0; background:var(--paper); color:var(--ink);
+    color-scheme:dark;
+    font:14px/1.55 "Segoe UI",system-ui,sans-serif; }
+  main { max-width:1180px; margin:0 auto; padding:26px 24px 60px; }
+  h1 { font-size:25px; font-weight:620; margin:0 0 4px; }
+  h2 { font-size:16px; font-weight:600; margin:30px 0 4px; }
+  p.note { color:var(--soft); font-size:13px; margin:2px 0 8px; max-width:84ch; }
+  figure { margin:8px 0 0; border:1px solid var(--grid); background:var(--panel);
+    border-radius:3px; overflow:hidden; }
+  canvas { display:block; width:100%; height:auto; cursor:grab; }
+  canvas:active { cursor:grabbing; }
+  .bar { display:flex; gap:14px; flex-wrap:wrap; align-items:center; padding:5px 10px;
+    border-top:1px solid var(--grid); font-size:12px; color:var(--soft); }
+  .key { display:inline-flex; align-items:center; gap:5px; }
+  .key i { width:14px; height:3px; display:inline-block; }
+  table { border-collapse:collapse; font-size:13px; margin:8px 0 0; }
+  td,th { padding:3px 14px 3px 0; text-align:left; }
+  th { font-weight:600; color:var(--soft); }
+  td.n { font-variant-numeric:tabular-nums; }
+</style>
+<main>
+<h1 id="title">Розбір польоту</h1>
+<p class="note">Політ читається зліва направо на кожній панелі. Тягніть мишею,
+колесо змінює масштаб. Точки з підписами — ті самі події на всіх панелях,
+узяті з переходів фаз у записі, а не вгадані з кривих.</p>
+
+<h2>1. Термінальна ділянка в системі полоси</h2>
+<p class="note">Відкрито на останніх ~70 км; повний шлях видно, відʼїхавши
+колесом. Смуга червона в масштабі, конус вирівнювання синій пунктиром,
+продовжена вісь — червоний пунктир.</p>
+<figure><canvas id="map" width="1120" height="600"></canvas>
+<div class="bar">
+  <span class="key"><i style="background:#7d8590"></i>до передачі</span>
+  <span class="key"><i style="background:#f2efe9"></i>після передачі</span>
+  <span class="key"><i style="background:#6fb6e8"></i>конус</span>
+  <span class="key"><i style="background:#ff5f6d"></i>полоса та її вісь</span>
+  <span id="map-info"></span>
+</div></figure>
+
+<h2>2. Вертикальний профіль</h2>
+<p class="note">Висота над полосою проти дальності до торця. Помаранчева —
+опора термінального наведення, зелені — межі вікна зони захоплення там, де
+воно було відчинене.</p>
+<figure><canvas id="vert" width="1120" height="360"></canvas>
+<div class="bar">
+  <span class="key"><i style="background:#f2efe9"></i>висота, м</span>
+  <span class="key"><i style="background:#ff8b52"></i>опора наведення</span>
+  <span class="key"><i style="background:#9fd67a"></i>вікно зони</span>
+</div></figure>
+
+<h2>3. Бічне відхилення від осі полоси</h2>
+<p class="note">Тільки від точки входу в глісаду і ближче — вище неї відхилення
+від осі ще не є помилкою, бо апарат туди й не цілиться. Додатне — праворуч.
+Смуга позначена сірим, її край — тонкою лінією.</p>
+<figure><canvas id="lat" width="1120" height="330"></canvas>
+<div class="bar"><span id="lat-info"></span></div></figure>
+
+<h2>4. Канал крену</h2>
+<p class="note">Командний проти фактичного, за часом. Розбіжність кривих —
+провина контуру орієнтації; командний нуль — вертикальний канал на упорі або
+без потреби.</p>
+<figure><canvas id="bank" width="1120" height="300"></canvas>
+<div class="bar">
+  <span class="key"><i style="background:#ff8b52"></i>командний, °</span>
+  <span class="key"><i style="background:#f2efe9"></i>фактичний, °</span>
+</div></figure>
+
+<h2>5. Кут атаки</h2>
+<figure><canvas id="aoa" width="1120" height="300"></canvas>
+<div class="bar">
+  <span class="key"><i style="background:#ff8b52"></i>командний, °</span>
+  <span class="key"><i style="background:#f2efe9"></i>фактичний, °</span>
+</div></figure>
+
+<h2>Події, числами</h2>
+<div id="numbers"></div>
+</main>
+<script>
+const D = __DATA__;
+const T = D.track;
+const E = D.events || [];
+document.getElementById("title").textContent =
+  "Розбір польоту: полоса " + D.runway.heading.toFixed(0) + "°, торець " + D.runway.end;
+
+const C = { flown:"#f2efe9", before:"#7d8590", plan:"#ff8b52", cone:"#6fb6e8",
+            zone:"#9fd67a", rwy:"#ff5f6d", grid:"#232830", soft:"#8a919c",
+            panel:"#181c23", axis:"#39404b", ink:"#e8e6e1" };
+const tHandover = (E.find(e => e.label.startsWith("передача")) || {t:0}).t;
+
+function fmt(v, n) { return (v===null||v===undefined||!isFinite(v)) ? "-" : v.toFixed(n===undefined?1:n); }
+
+/* A pannable, zoomable canvas. The caller draws in data units through V. */
+function plot(id, view0, draw) {
+  const cv = document.getElementById(id), ctx = cv.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  const cssW = cv.width, cssH = cv.height;
+  cv.style.height = (cssH / cssW * cv.clientWidth) + "px";
+  cv.width = cv.clientWidth * dpr; cv.height = cv.clientWidth * cssH / cssW * dpr;
+  let sx = cv.width / (view0.x1 - view0.x0);
+  let sy = view0.equal ? sx : cv.height / (view0.y1 - view0.y0);
+  if (view0.equal) sy = sx;
+  let ox = -view0.x0 * sx, oy = view0.equal
+      ? cv.height / 2 + (view0.y0 + view0.y1) / 2 * sy
+      : cv.height + view0.y0 * sy;
+  const V = { X:x=>ox+x*sx, Y:y=>oy-y*sy, kx:()=>sx, ky:()=>sy, dpr,
+              w:()=>cv.width, h:()=>cv.height };
+  function render() {
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.clearRect(0,0,cv.width,cv.height);
+    ctx.fillStyle = C.panel; ctx.fillRect(0,0,cv.width,cv.height);
+    draw(ctx, V);
+  }
+  let drag = null;
+  cv.addEventListener("mousedown", e => drag = {x:e.offsetX*dpr, y:e.offsetY*dpr, ox, oy});
+  window.addEventListener("mouseup", () => drag = null);
+  cv.addEventListener("mousemove", e => { if (!drag) return;
+    ox = drag.ox + e.offsetX*dpr - drag.x; oy = drag.oy + e.offsetY*dpr - drag.y; render(); });
+  cv.addEventListener("wheel", e => { e.preventDefault();
+    const k = e.deltaY < 0 ? 1.2 : 1/1.2, mx = e.offsetX*dpr, my = e.offsetY*dpr;
+    ox = mx - (mx-ox)*k; oy = my - (my-oy)*k; sx *= k; sy *= k; render();
+  }, {passive:false});
+  render();
+  return { render };
+}
+
+function eventDot(ctx, V, px, py, label, stagger) {
+  ctx.fillStyle = C.panel; ctx.beginPath(); ctx.arc(px, py, 5*V.dpr, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = C.ink; ctx.beginPath(); ctx.arc(px, py, 3*V.dpr, 0, 6.2832); ctx.fill();
+  ctx.font = (11*V.dpr)+"px system-ui"; ctx.fillStyle = C.ink;
+  ctx.fillText(label, px + 7*V.dpr, py - (4 + (stagger%3)*11) * V.dpr);
+}
+
+function polyline(ctx, V, pts, colour, width) {
+  ctx.strokeStyle = colour; ctx.lineWidth = width*V.dpr; ctx.beginPath();
+  let started = false;
+  for (const [x,y] of pts) {
+    if (!isFinite(x) || !isFinite(y)) { started = false; continue; }
+    const px = V.X(x), py = V.Y(y);
+    started ? ctx.lineTo(px,py) : ctx.moveTo(px,py); started = true;
+  }
+  ctx.stroke();
+}
+
+/* ---- 1. the terminal map --------------------------------------------------- */
+plot("map", { x0:-62e3, x1:12e3, y0:-20e3, y1:20e3, equal:true }, (ctx, V) => {
+  const kmPer = 10e3;
+  ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.font = (10*V.dpr)+"px system-ui";
+  for (let k = -1000; k <= 100; k++) {
+    ctx.beginPath(); ctx.moveTo(V.X(k*kmPer), 0); ctx.lineTo(V.X(k*kmPer), V.h()); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, V.Y(k*kmPer)); ctx.lineTo(V.w(), V.Y(k*kmPer)); ctx.stroke();
+  }
+  // extended centreline
+  ctx.strokeStyle = "#6e3038"; ctx.lineWidth = 1.2*V.dpr; ctx.setLineDash([9,7]);
+  ctx.beginPath(); ctx.moveTo(V.X(-3000e3), V.Y(0)); ctx.lineTo(V.X(60e3), V.Y(0)); ctx.stroke();
+  ctx.setLineDash([]);
+  // the cone at handover
+  if (D.hac_first && D.hac_first.hacr > 0) {
+    ctx.strokeStyle = C.cone; ctx.lineWidth = 1.8*V.dpr; ctx.setLineDash([7,6]);
+    ctx.beginPath();
+    ctx.arc(V.X(D.hac_first.hacx), V.Y(D.hac_first.hacy), D.hac_first.hacr*V.kx(), 0, 6.2832);
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  // the runway, to scale but never thinner than 3 px
+  const w = Math.max(D.runway.width * V.kx(), 3*V.dpr);
+  ctx.strokeStyle = C.rwy; ctx.lineWidth = w; ctx.beginPath();
+  ctx.moveTo(V.X(0), V.Y(0)); ctx.lineTo(V.X(D.runway.far[0]), V.Y(0)); ctx.stroke();
+  // the flown track
+  polyline(ctx, V, T.filter(s=>s.t<=tHandover).map(s=>[s.x,s.y]), C.before, 1.8);
+  polyline(ctx, V, T.filter(s=>s.t>=tHandover).map(s=>[s.x,s.y]), C.flown, 2.4);
+  // events
+  E.forEach((e,i) => eventDot(ctx, V, V.X(e.x), V.Y(e.y), e.label, i));
+  ctx.fillStyle = C.soft; ctx.font = (11*V.dpr)+"px system-ui";
+  ctx.fillText("клітинка 10 км", 8*V.dpr, V.h()-8*V.dpr);
+});
+document.getElementById("map-info").textContent =
+  "конус R " + (D.hac_first ? (D.hac_first.hacr/1000).toFixed(1) : "-") + " км";
+
+/* ---- 2..3: range panels, flight reads left to right ------------------------ */
+const near = T.filter(s => s.x < 3e3 && s.x > -460e3);
+function rangeAxes(ctx, V, ylabel, yticks) {
+  ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.font = (11*V.dpr)+"px system-ui";
+  ctx.fillStyle = C.soft;
+  [-450,-400,-300,-200,-150,-100,-50,-20,0].forEach(x => {
+    ctx.beginPath(); ctx.moveTo(V.X(x*1000),0); ctx.lineTo(V.X(x*1000),V.h()); ctx.stroke();
+    ctx.fillText(Math.abs(x)+"", V.X(x*1000)+3, V.h()-6);
+  });
+  yticks.forEach(y => {
+    ctx.beginPath(); ctx.moveTo(0,V.Y(y)); ctx.lineTo(V.w(),V.Y(y)); ctx.stroke();
+    ctx.fillText(y+"", 4, V.Y(y)-3);
+  });
+  ctx.fillStyle = C.ink;
+  ctx.fillText("дальність до торця, км (політ зліва направо)", V.w()-330*V.dpr, V.h()-22*V.dpr);
+  ctx.fillText(ylabel, 8*V.dpr, 16*V.dpr);
+}
+function rangeEvents(ctx, V) {
+  E.forEach((e,i) => {
+    if (e.x > 3e3 || e.x < -460e3) return;
+    ctx.strokeStyle = C.axis; ctx.lineWidth = 1; ctx.setLineDash([3,4]);
+    ctx.beginPath(); ctx.moveTo(V.X(e.x),0); ctx.lineTo(V.X(e.x),V.h()); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = C.ink; ctx.font = (10*V.dpr)+"px system-ui";
+    ctx.fillText(e.label, V.X(e.x)+3, (14+(i%4)*12)*V.dpr);
+  });
+}
+
+let hMax = 1e3;
+near.forEach(s => hMax = Math.max(hMax, s.h));
+plot("vert", { x0:-460e3, x1:8e3, y0:-hMax*0.04, y1:hMax*1.12 }, (ctx, V) => {
+  rangeAxes(ctx, V, "висота, м", [0,10000,20000,30000,40000].filter(y=>y<hMax*1.1));
+  polyline(ctx, V, near.filter(s=>s.zhi>0).map(s=>[s.x,s.zlo]), C.zone, 1.4);
+  polyline(ctx, V, near.filter(s=>s.zhi>0).map(s=>[s.x,s.zhi]), C.zone, 1.4);
+  polyline(ctx, V, near.filter(s=>s.href>0).map(s=>[s.x,s.href]), C.plan, 1.8);
+  polyline(ctx, V, near.map(s=>[s.x,s.h]), C.flown, 2.2);
+  rangeEvents(ctx, V);
+});
+
+// Only from the glide slope entry inwards. Above it the offset from the axis is
+// not an error at all: the vehicle is aiming at the cone, not at the runway, so
+// a hundred kilometres of "offset" there is the approach working as designed.
+// The interesting question - was anything removing it - only has meaning once
+// the vehicle is committed to the final straight and the arc that leads to it.
+const slopeEntry = -(D.hac_first && D.hac_first.hacr > 0
+                     ? 2.2 * D.hac_first.hacr + 14098.0 : 30e3);
+const onFinal = T.filter(s => s.x < 2e3 && s.x > slopeEntry);
+let yAbs = 200;
+onFinal.forEach(s => yAbs = Math.max(yAbs, Math.abs(s.y)));
+plot("lat", { x0:slopeEntry, x1:2e3, y0:-yAbs*1.15, y1:yAbs*1.15 }, (ctx, V) => {
+  // The strip itself, so "on the runway" is a place on the picture.
+  const half = D.runway.width / 2;
+  ctx.fillStyle = "#2a3038";
+  ctx.fillRect(0, V.Y(half), V.w(), Math.max(V.Y(-half) - V.Y(half), 1));
+  ctx.strokeStyle = C.rwy; ctx.lineWidth = 1;
+  [half, -half].forEach(y => {
+    ctx.beginPath(); ctx.moveTo(0,V.Y(y)); ctx.lineTo(V.w(),V.Y(y)); ctx.stroke();
+  });
+
+  const step = Math.max(Math.round(yAbs/3/100)*100, 100);
+  ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.font = (11*V.dpr)+"px system-ui";
+  ctx.fillStyle = C.soft;
+  for (let k = 0; k >= slopeEntry/1000; k -= 5) {
+    ctx.beginPath(); ctx.moveTo(V.X(k*1000),0); ctx.lineTo(V.X(k*1000),V.h()); ctx.stroke();
+    ctx.fillText(Math.abs(k)+"", V.X(k*1000)+3, V.h()-6);
+  }
+  [-3*step,-2*step,-step,0,step,2*step,3*step].forEach(y => {
+    ctx.beginPath(); ctx.moveTo(0,V.Y(y)); ctx.lineTo(V.w(),V.Y(y)); ctx.stroke();
+    ctx.fillText(y+"", 4, V.Y(y)-3);
+  });
+  ctx.fillStyle = C.ink;
+  ctx.fillText("дальність до торця, км", V.w()-190*V.dpr, V.h()-22*V.dpr);
+  ctx.fillText("відхилення, м (додатне — праворуч)", 8*V.dpr, 16*V.dpr);
+
+  ctx.strokeStyle = C.axis; ctx.lineWidth = 1.2*V.dpr;
+  ctx.beginPath(); ctx.moveTo(0,V.Y(0)); ctx.lineTo(V.w(),V.Y(0)); ctx.stroke();
+  polyline(ctx, V, onFinal.map(s=>[s.x,s.y]), C.flown, 2.2);
+  E.forEach((e,i) => {
+    if (e.x > 2e3 || e.x < slopeEntry) return;
+    ctx.strokeStyle = C.axis; ctx.lineWidth = 1; ctx.setLineDash([3,4]);
+    ctx.beginPath(); ctx.moveTo(V.X(e.x),0); ctx.lineTo(V.X(e.x),V.h()); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = C.ink; ctx.font = (10*V.dpr)+"px system-ui";
+    ctx.fillText(e.label, V.X(e.x)+3, (14+(i%4)*12)*V.dpr);
+  });
+});
+{
+  const t = T[T.length-1];
+  document.getElementById("lat-info").textContent =
+    "останній відлік: " + fmt(t.y,0) + " м від осі, смуга завширшки "
+    + D.runway.width + " м, тобто край на ±" + (D.runway.width/2) + " м";
+}
+
+/* ---- 4..5: control channels over time -------------------------------------- */
+const t0 = Math.max(0, tHandover - 700);
+const span = T.filter(s => s.t >= t0);
+function timePanel(id, key, cmdKey, y0, y1, yticks) {
+  plot(id, { x0:t0, x1:T[T.length-1].t + 20, y0, y1 }, (ctx, V) => {
+    ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.font = (11*V.dpr)+"px system-ui";
+    ctx.fillStyle = C.soft;
+    for (let x = Math.ceil(t0/200)*200; x <= T[T.length-1].t; x += 200) {
+      ctx.beginPath(); ctx.moveTo(V.X(x),0); ctx.lineTo(V.X(x),V.h()); ctx.stroke();
+      ctx.fillText(x+" с", V.X(x)+3, V.h()-6);
+    }
+    yticks.forEach(y => {
+      ctx.beginPath(); ctx.moveTo(0,V.Y(y)); ctx.lineTo(V.w(),V.Y(y)); ctx.stroke();
+      ctx.fillText(y+"°", 4, V.Y(y)-3);
+    });
+    polyline(ctx, V, span.map(s=>[s.t, s[cmdKey]]), C.plan, 1.6);
+    polyline(ctx, V, span.map(s=>[s.t, s[key]]), C.flown, 2.0);
+    E.forEach((e,i) => {
+      if (e.t < t0) return;
+      ctx.strokeStyle = C.axis; ctx.lineWidth = 1; ctx.setLineDash([3,4]);
+      ctx.beginPath(); ctx.moveTo(V.X(e.t),0); ctx.lineTo(V.X(e.t),V.h()); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = C.ink; ctx.font = (10*V.dpr)+"px system-ui";
+      ctx.fillText(e.label, V.X(e.t)+3, (14+(i%4)*12)*V.dpr);
+    });
+  });
+}
+timePanel("bank", "bank", "bcmd", -95, 95, [-90,-45,0,45,90]);
+timePanel("aoa", "aoa", "acmd", -8, 48, [0,10,20,30,40]);
+
+/* ---- the numbers ------------------------------------------------------------ */
+(function () {
+  let html = "<table><tr><th>подія</th><th>t, с</th><th>швидкість, м/с</th>"
+    + "<th>висота, м</th><th>до торця, км</th><th>від осі, м</th></tr>";
+  E.forEach(e => {
+    html += "<tr><td>" + e.label + "</td><td class=n>" + fmt(e.t,0)
+      + "</td><td class=n>" + fmt(e.v,0) + "</td><td class=n>" + fmt(e.h,0)
+      + "</td><td class=n>" + fmt(-e.x/1000,1) + "</td><td class=n>"
+      + fmt(e.y,0) + "</td></tr>";
+  });
+  html += "</table>";
+  document.getElementById("numbers").innerHTML = html;
+})();
+</script>

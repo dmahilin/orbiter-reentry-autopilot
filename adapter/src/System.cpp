@@ -179,6 +179,28 @@ double batchTimeWarp(bool headless, const VehicleState &state, const Command &co
   target = std::min(target, state.altitude > kCoastAltitude ? kCoastStepCeiling
                                                             : kAirStepCeiling);
 
+  // The coast ceiling only applies while the vehicle will STILL BE coasting at
+  // the end of the step. Otherwise the step is capped by the time left to the
+  // gate, so the transition into air is taken at the air ceiling and not
+  // straddled by one enormous frame.
+  //
+  // This is the half of the gate that was missing. It read the altitude of the
+  // moment, and at a large acceleration the vehicle crosses the whole of the
+  // coast altitude inside one frame - so the finer ceiling below the gate is
+  // never once consulted. Measured on the Habana deorbit of 2026-08-30: at
+  // t = 2290.2 s the vehicle was at 93003 m holding forty degrees exactly, and
+  // the NEXT sample was 303.5 seconds later at 56103 m with an angle of attack
+  // of 154.7 degrees, having tumbled inside a single step. Every headless
+  // failure of that scenario was this and not a guidance defect; the same
+  // flight flown with a client, where batch warp is off, reached the runway.
+  if (state.altitude > kCoastAltitude) {
+    const double sink = -state.groundSpeed * std::sin(state.fpa);
+    if (sink > 1.0) {
+      const double toGate = (state.altitude - kCoastAltitude) / sink;
+      target = std::min(target, std::max(0.25 * toGate, kAirStepCeiling));
+    }
+  }
+
   // The frame rate, from the two quantities Orbiter reports rather than from
   // oapiGetFrameRate, so this is the rate that produced THIS step and not a
   // smoothed average over a period in which the acceleration may have changed.
@@ -210,6 +232,25 @@ double batchTimeWarp(bool headless, const VehicleState &state, const Command &co
     target = std::min(target, kSlewStepCeiling);
   }
 
+  // What the last frame ACTUALLY cost, which is the only honest input here.
+  //
+  // Everything above predicts a step from an assumed frame rate, and a
+  // prediction is exactly what fails when the frame rate collapses - which it
+  // does, because this module now computes a capture-zone window every cycle
+  // and a whole aim search at engagement. Measured: 1.6 frames a second at the
+  // moment it mattered, against the tens it was scheduled for, and a step three
+  // hundred times the ceiling.
+  //
+  // So the loop is closed. If the step that was delivered exceeds the ceiling,
+  // the acceleration is cut by the ratio it overshot by - immediately and
+  // without waiting for the dwell, because a step already too coarse is damage
+  // in progress rather than a preference.
+  // NOTE. A closed loop on the measured step was tried here and removed. It
+  // cannot tell a sustained slow frame rate from ONE long frame, and one long
+  // frame is exactly what an expensive replan is: it collapsed the acceleration
+  // from 200 to 1 in vacuum at 400 km, twice, on nothing but the plan build.
+  // The replan was made cheap instead - see Autopilot::buildPlan - and the
+  // anticipatory gate above is what stops a step straddling the atmosphere.
   if (!(framesPerSecond > 0.0)) return 1.0;
 
   // Quantised, so a frame rate that jitters by a few per cent does not schedule

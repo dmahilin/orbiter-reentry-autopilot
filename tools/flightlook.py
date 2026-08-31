@@ -1,0 +1,211 @@
+"""Draw one flight the way a pilot would ask about it, not the way the code is written.
+
+Four panels, all from one recording:
+
+  1. the approach in the RUNWAY's frame - the flown track, the alignment circle
+     the terminal phase was actually holding, the threshold and the strip to
+     scale, so "did it fly the cone" is a picture and not an inference;
+  2. the lateral offset from the extended centreline against distance to the
+     threshold, which is the one number that says whether anything was trying
+     to remove it;
+  3. the stretch nobody can read - from the attitude release down to the
+     terminal handover - with the bank commanded against the bank flown, the
+     attitude commanded against the attitude flown, and what the vertical
+     channel was asking for;
+  4. the vertical profile against the reference the guidance was holding.
+
+    python tools/flightlook.py <recording.csv> --base Habana --out look.html
+
+The runway comes from Orbiter's own base file, parsed here with the frame
+convention the module's own parser documents: north = -x, east = +z, up = +y.
+"""
+import argparse
+import csv
+import io
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+
+def read_runway(base_path):
+    """The first RUNWAY block of an Orbiter base file, in latitude and longitude."""
+    text = io.open(base_path, encoding="utf-8", errors="replace").read()
+    loc = re.search(r"^Location\s*=\s*([-+\d.]+)\s+([-+\d.]+)", text, re.M)
+    if not loc:
+        raise SystemExit("no Location line in %s" % base_path)
+    lon0, lat0 = float(loc.group(1)), float(loc.group(2))
+    block = re.search(r"^RUNWAY\b(.*?)^END\b", text, re.M | re.S)
+    if not block:
+        raise SystemExit("no RUNWAY block in %s" % base_path)
+    ends = re.findall(r"END([12])\s+([-+\d.]+)\s+([-+\d.]+)\s+([-+\d.]+)", block.group(1))
+    if len(ends) < 2:
+        raise SystemExit("runway block has no two ends")
+    width = 50.0
+    w = re.search(r"WIDTH\s+([\d.]+)", block.group(1))
+    if w:
+        width = float(w.group(1))
+
+    R = 6371010.0
+    out = []
+    for _, x, _y, z in ends[:2]:
+        north = -float(x)
+        east = float(z)
+        out.append((lat0 + math.degrees(north / R),
+                    lon0 + math.degrees(east / (R * math.cos(math.radians(lat0))))))
+    return {"ends": out, "width": width, "lat0": lat0, "lon0": lon0}
+
+
+def bearing(lat1, lon1, lat2, lon2):
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dl = math.radians(lon2 - lon1)
+    y = math.sin(dl) * math.cos(p2)
+    x = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl)
+    return math.atan2(y, x)
+
+
+def great_circle(lat1, lon1, lat2, lon2, R=6371010.0):
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dl = math.radians(lon2 - lon1)
+    a = (math.sin((p2 - p1) / 2) ** 2
+         + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2)
+    return 2 * R * math.asin(math.sqrt(min(1.0, a)))
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("csv")
+    p.add_argument("--base", default="C:/Orbiter2024/Config/Earth/Base/Habana.cfg")
+    p.add_argument("--end", type=int, default=None,
+                   help="which threshold to measure against; default is whichever "
+                        "the flight actually used, read from rwy_end")
+    p.add_argument("--out", default=os.path.join(ROOT, "flightlook.html"))
+    p.add_argument("--open", action="store_true")
+    args = p.parse_args()
+
+    rw = read_runway(args.base)
+    rows = [r for r in csv.DictReader(io.open(args.csv, encoding="utf-8", errors="replace"))
+            if r.get("phase")]
+    if not rows:
+        raise SystemExit("no samples with a phase in %s" % args.csv)
+
+    def f(r, k, d=0.0):
+        try:
+            return float(r[k])
+        except (KeyError, TypeError, ValueError):
+            return d
+
+    end = args.end
+    if end is None:
+        used = {int(f(r, "rwy_end", -1)) for r in rows if r.get("leg")}
+        used.discard(-1)
+        end = sorted(used)[0] if used else 0
+
+    thr = rw["ends"][end]
+    other = rw["ends"][1 - end]
+    landing = bearing(thr[0], thr[1], other[0], other[1])
+
+    # Everything in the runway's frame: x along the landing direction with the
+    # threshold at zero, y to its right. An arriving vehicle has negative x.
+    track = []
+    for r in rows:
+        lat, lon = f(r, "lat_deg"), f(r, "lon_deg")
+        if lat == 0.0 and lon == 0.0:
+            continue
+        rng = great_circle(thr[0], thr[1], lat, lon)
+        brg = bearing(thr[0], thr[1], lat, lon)
+        rel = brg - landing
+        track.append({
+            "t": f(r, "t"),
+            "x": rng * math.cos(rel),
+            "y": rng * math.sin(rel),
+            "h": f(r, "h_agl"),
+            "v": f(r, "speed"),
+            "m": f(r, "mach"),
+            "bank": f(r, "bank_deg"),
+            "bcmd": f(r, "bank_cmd"),
+            "aoa": f(r, "aoa_deg"),
+            "acmd": f(r, "aoa_cmd"),
+            "href": f(r, "href"),
+            "phase": r["phase"],
+            "leg": r.get("leg", ""),
+            "hacx": f(r, "hac_x"),
+            "hacy": f(r, "hac_y"),
+            "hacr": f(r, "hac_r2"),
+            "zlo": f(r, "zone_lo"),
+            "zhi": f(r, "zone_hi"),
+            "zin": f(r, "zone_in"),
+            "dcross": f(r, "plan_dcross"),
+        })
+
+    # Thin the track for the canvas: keep half-second spacing plus every sample
+    # where the phase or the leg changes, so no transition is lost.
+    thinned = []
+    last_t = -1e9
+    for i, s in enumerate(track):
+        changed = i > 0 and (track[i - 1]["phase"] != s["phase"]
+                             or track[i - 1]["leg"] != s["leg"])
+        if changed or s["t"] - last_t >= 0.5:
+            thinned.append(s)
+            last_t = s["t"]
+    track = thinned
+
+    # The alignment circle the terminal phase was holding at handover, and the
+    # one it was holding at the end. Both, because they are not the same.
+    hac_first = next((s for s in track if s["hacr"] > 0.0), None)
+    hac_last = next((s for s in reversed(track) if s["hacr"] > 0.0), None)
+
+    # The events every panel marks. Taken from the phase and leg transitions of
+    # the recording itself, never inferred from the curves.
+    events = []
+
+    def first(pred):
+        return next((s for s in track if pred(s)), None)
+
+    def mark(label, s):
+        if s:
+            events.append({"label": label, "t": s["t"], "x": s["x"], "y": s["y"],
+                           "h": s["h"], "v": s["v"]})
+
+    mark("аеродинаміка", first(lambda s: s["phase"] in ("TEMP CTRL", "EQ GLIDE")))
+    mark("Мах 9", first(lambda s: 0.1 < s["m"] < 9.0
+                        and s["phase"] not in ("STANDBY", "DEORBIT", "BURN", "PREENTRY")))
+    handover = first(lambda s: s["phase"] == "TAEM")
+    if handover:
+        mark("передача (зона)" if handover["zin"] > 0.5 else "передача (запобіжник)", handover)
+    mark("вхід у конус", first(lambda s: s["leg"] == "HAC TURN"))
+    mark("PREFINAL", first(lambda s: s["leg"] == "PREFINAL"))
+    mark("вирівнювання", first(lambda s: s["leg"] == "FLARE"))
+    mark("торкання", first(lambda s: s["leg"] == "ROLLOUT"))
+    mark("зупинка", first(lambda s: s["leg"] == "STOPPED"))
+
+    data = {
+        "runway": {
+            "thr": [0.0, 0.0],
+            "far": [great_circle(thr[0], thr[1], other[0], other[1]), 0.0],
+            "width": rw["width"],
+            "end": end,
+            "heading": (math.degrees(landing) + 360.0) % 360.0,
+        },
+        "track": track,
+        "events": events,
+        "hac_first": hac_first,
+        "hac_last": hac_last,
+    }
+
+    tmpl = io.open(os.path.join(HERE, "flightlook.tmpl.html"), encoding="utf-8").read()
+    html = tmpl.replace("__DATA__", json.dumps(data))
+    io.open(args.out, "w", encoding="utf-8").write(html)
+    print("wrote %s  (%d samples, threshold %d, landing heading %.1f)"
+          % (args.out, len(track), end, data["runway"]["heading"]))
+    if args.open:
+        subprocess.Popen(["cmd", "/c", "start", "chrome", os.path.abspath(args.out)])
+
+
+if __name__ == "__main__":
+    main()
