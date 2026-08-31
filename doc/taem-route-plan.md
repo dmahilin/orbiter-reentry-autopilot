@@ -50,9 +50,25 @@ reference speed. The cone caps at 223 m/s (bank 40 deg, R 6049 m); the
 slope's constant reference dynamic pressure gives about 155 m/s TAS low
 down, rising with altitude, and reaches 223 m/s near 5.6 km - which on a
 20 degree slope is about 17.4 km from the threshold, against today's
-14.098 km. finalDistance therefore stops being an independent constant
-and is DERIVED from speed continuity at the cone exit. CANDIDATE, to be
-measured by the harness.
+14.098 km. And the radius is not sacred either - the owner's word. With the radius
+free, the whole geometry closes around ONE designed constant:
+
+  - chosen: the length of the final straight, D;
+  - derived: the seam speed = the slope's reference speed at the height
+    the slope has at D;
+  - derived: the cone radius R = v_seam^2 / (g tan(bank_nominal)), the
+    cone flown at the NOMINAL turn bank (about 30 deg) so the whole
+    margin to the 40 deg limit belongs to the radius-holding loop;
+  - covered: the faster upper cone, by the spiral gain already in the
+    code - the radius grows with the turn remaining, a cone in the
+    literal sense, narrow at the bottom and wide at the top.
+
+Checked against today's numbers: at D = 14098 m the seam speed comes out
+near 194 m/s and the radius near 6.6 km at 30 degrees nominal - the old
+6049 m corresponds to a nominal bank of about 32 degrees, so the old
+geometry was nearly self-consistent but held both numbers as independent
+constants, and the seam tore whenever one moved. D itself is CANDIDATE,
+to be measured by the harness.
 
 ## Lever assignment: the whole point of starting at Mach 9
 
