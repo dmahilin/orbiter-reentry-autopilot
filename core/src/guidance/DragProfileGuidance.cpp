@@ -266,7 +266,29 @@ void DragProfileGuidance::updateBankSign(const VehicleState &state,
     // same comparison used to hide the answer instead of act on it. When it
     // bound, the edge went to zero and the law asked for a reversal at the
     // centre line - and it bound for most of every entry.
-    if (!(excursion < aimCorridor_)) {
+    // And it does not fly at all while the range loop is asking for an S-turn.
+    //
+    // The corridor is the SHORTEST path to the aim line. An S-turn floor is the
+    // range loop saying the ground track has to be LONGER, and it says it by
+    // widening the azimuth deadband so the vehicle holds a heading away from
+    // the target. The position law never reads that floor - it takes its
+    // decision from a distance and returns - so where the two overlap the
+    // demand to lengthen is thrown away and the vehicle flies the short line it
+    // was trying not to fly.
+    //
+    // Measured on the Habana deorbit of 2026-08-31, which is the one case in
+    // the shipped set that arrives LONG rather than short. The profile scale
+    // sat on its ceiling of 1.80 for the whole of the equilibrium glide with a
+    // range error of +524 km median, so maximum drag was already spent and the
+    // S-turn was the only lever left. It was commanded - a floor of up to 45
+    // degrees, non-zero in 65.7 per cent of the entry - and 36.3 per cent of
+    // those samples were under the position law, which discarded it. The
+    // vehicle overflew Habana and came down 108 km past it.
+    //
+    // Holding 27 degrees off course, the median floor asked for, lengthens the
+    // track by a factor of 1/cos, about twelve per cent, which over that entry
+    // is roughly a thousand kilometres against an excess of five hundred.
+    if (!(excursion < aimCorridor_) || deadbandFloor > 0.0) {
       diagnostics_.lateralPositionLaw = false;
       diagnostics_.bankSign = bankSign_;
     } else {
