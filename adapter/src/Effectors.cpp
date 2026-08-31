@@ -226,7 +226,42 @@ double Effectors::axisDemand(double error, double rate, double accel, double dt,
     // the vehicle is losing, the integral is the one term still fighting and is
     // frozen instead - see Command::attitudeErrorIsSlew for the measurements
     // that separate the two.
-    if (clearOnLargeError) integral.value = 0.0;
+    if (clearOnLargeError) {
+      integral.value = 0.0;
+    } else if (integral.value * error < 0.0) {
+      // UNWINDING is allowed out here, growing is not. Same escape the
+      // saturation freeze below already has, and for the same reason: a frozen
+      // integral that happens to OPPOSE the error is not the memory of a moment
+      // the vehicle is losing against, it is a latch.
+      //
+      // Measured on the entry of 2026-08-31, the flight that handed over 1720 km
+      // short of the runway. From Mach 6.7 to handover the guidance commanded
+      // wings level and the vehicle held 41.2 degrees of bank for ten minutes,
+      // flat: bank_err -41.18 deg median over 4563 samples, r_dem -0.0002
+      // rad/s^2, aileron -0.001, the jets idle. At 4372 Pa the axis had 0.5035
+      // rad/s^2 available and wn was 1.387 rad/s, so the proportional term alone
+      // was asking for -1.366 rad/s^2. Only the integral can cancel that, and
+      // the value that cancels it exactly is +0.512 rad s.
+      //
+      // The lock is what makes it permanent rather than a transient. Outside the
+      // band the integral neither updates nor clears, and the error can only
+      // come back inside the band if the loop moves the vehicle - which it will
+      // not do while the frozen integral is cancelling the term that would move
+      // it. Holding 41 degrees of bank throws away a quarter of the vertical
+      // lift; the vehicle sank, the drag sat at 2.6 m/s^2 against a reference of
+      // 1.5, the range control saturated at its floor with 1417 km still to fly,
+      // and the entry ran out. That is what a latch on this axis costs.
+      //
+      // The product of the two signs is the whole test. The proportional term
+      // carries the sign of the error, so an integral of the OPPOSITE sign is
+      // subtracting from the correction - that is the latch, and the product is
+      // negative there. Adding error * dt then walks the integral towards zero
+      // and cannot walk it past, because the instant it crosses, the signs agree
+      // and this branch stops firing. Signs already agreeing means the integral
+      // is pulling the way the error wants and is doing the job it exists for,
+      // so it stays frozen and is not allowed to grow out here.
+      integral.value += error * dt;
+    }
   } else if (std::fabs(demand) < accel || (demand > 0.0) != (error > 0.0)) {
     integral.value += error * dt;
   }
@@ -713,6 +748,9 @@ void Effectors::holdAttitude(VESSEL *vessel, const VehicleProfile &profile,
   // what made a yaw oscillation on the runway impossible to diagnose today
   // without changing the code first.
   state_.rollRateDemand = demandRoll / inertiaRoll;
+  state_.rollAvail = rollAccel;
+  state_.rollIntegral = rollIntegral_.value;
+  state_.rollRate = avel.z;
   // What went to the vessel, not what was worked out on the way there.
   //
   // These fields are documented in the header as "level actually written" and

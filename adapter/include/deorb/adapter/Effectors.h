@@ -76,6 +76,15 @@ struct EffectorState {
   // 0.26, against 1.015 available - so something else is carrying the demand to
   // the stops, and from the recording as it stands it is impossible to say what.
   double pitchDemand = 0.0;      // commanded angular acceleration [rad/s^2]
+  // The same three for ROLL. The pitch axis has had them since the day a pitch
+  // problem had to be diagnosed, and the roll axis has never had any of them -
+  // which is why the entry of 2026-08-31 held 41 degrees of bank against a
+  // wings-level command for ten minutes and the recording could not say why.
+  // The integral was the answer and the integral was the one number missing.
+  double rollAvail = 0.0;        // what the axis can produce [rad/s^2]
+  double rollIntegral = 0.0;     // the integrator's state
+  double rollRate = 0.0;         // measured body rate about the roll axis [rad/s]
+
   double pitchAvail = 0.0;       // what the axis can produce [rad/s^2]
   double pitchIntegral = 0.0;    // the integrator's state
   double pitchRate = 0.0;        // measured body rate [rad/s]

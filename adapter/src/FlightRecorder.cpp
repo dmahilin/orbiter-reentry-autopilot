@@ -238,7 +238,11 @@ void FlightRecorder::start(const std::string &vesselName) {
                // ground speed instead of the inertial one, which is the easy
                // mistake, puts the perigee hundreds of kilometres underground
                // and hides the case entirely.
-               "ang_rate,zone_lo,zone_hi,zone_in,peri,apo\n");
+               "ang_rate,zone_lo,zone_hi,zone_in,peri,apo,"
+               // The roll loop, which until now published nothing but
+               // its own demand. Three flights were spent guessing at the
+               // axis that turned out to be holding the vehicle over.
+               "r_avail,r_int,r_rate\n");
   oapiWriteLogV("DeorbMFD: flight recorder writing %s", path_.c_str());
 }
 
@@ -361,7 +365,7 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                "%.0f,%.0f,%.0f,%.2f,"
                "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,"
                "%.3f,%d,%d,%d,%d,%.4f,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,"
-               "%.4f,%.0f,%.0f,%.1f,%d,%.5f,%.3f,%.1f,%.1f,%.1f,%.1f,%.5f,%.0f,%.0f,%d,%.0f,%.0f\n",
+               "%.4f,%.0f,%.0f,%.1f,%d,%.5f,%.3f,%.1f,%.1f,%.1f,%.1f,%.5f,%.0f,%.0f,%d,%.0f,%.0f,%.5f,%.5f,%.5f\n",
                simt, state.lat * kRadToDeg, state.lon * kRadToDeg, state.altitude,
                // The datum, and the height that is actually regulated.
                //
@@ -467,7 +471,11 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                effectors.angularRate * kRadToDeg,
                autopilot.zoneWindow().open() ? autopilot.zoneWindow().heightLow : 0.0,
                autopilot.zoneWindow().open() ? autopilot.zoneWindow().heightHigh : 0.0,
-               autopilot.inCaptureZone() ? 1 : 0, perigee, apogee);
+               autopilot.inCaptureZone() ? 1 : 0, perigee, apogee,
+               // Roll authority, the integrator state and the measured body
+               // rate. Without these three the flat 41 degree bank error of
+               // 2026-08-31 could not be attributed to anything.
+               effectors.rollAvail, effectors.rollIntegral, effectors.rollRate);
 }
 
 }  // namespace adapter
