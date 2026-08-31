@@ -915,3 +915,64 @@ its demand and nothing else - no authority, no integrator state, no measured
 rate - while pitch has had all three since the day a pitch problem needed
 diagnosing. That gap is why this took a flight and an afternoon instead of one
 line of a file, and it is closed: r_avail, r_int and r_rate are now columns.
+
+### The corridor could not be held, and holding it was hiding two other faults
+
+The lateral state had never been recorded. It was drawn on the MFD and written
+to no file, so the loop that decides where the vehicle ends up across its track
+left no trace at all. The first recording that contained it settled the question
+in one line: over one entry the vehicle was inside its stated +-50 km corridor
+for 5.6 per cent of the samples, its median offset from the line was 239 km and
+its worst 369, a reversal was "pending" for 97.1 per cent of the flight, and
+three reversals were taken in the whole descent.
+
+The width decided nothing. What set the amplitude was how fast the vehicle can
+turn. And that was not merely useless: where the weave happens to be when the
+energy runs out IS the lateral miss, so the same scenario flown twice gave +31 m
+and +46 km. The non-determinism that had been blamed on everything else was this.
+
+The owner chose the crossover over a speed-dependent width. The position law now
+flies only while the predicted excursion FITS in the corridor; above that the
+azimuth law flies, a deadband on the heading error scheduled on speed, which is
+a quantity this vehicle can hold. No constant was added: the test is the
+excursion against the corridor, both already computed for the reversal lead. The
+clamp that stood there before, lead = min(lead, corridor), was this same
+comparison used to hide the answer instead of act on it.
+
+Six of the seven shipped scenarios then landed ON the strip, every one within two
+metres of the centreline. And with the flight path straight, two faults that the
+wandering had been covering became visible.
+
+THE FIRST: the position law discarded the S-turn. The corridor is the shortest
+path to the aim line; an S-turn floor is the range loop saying the track must be
+LONGER. The position law never read that floor. On the Habana deorbit - the one
+case in the set that arrives long rather than short - the profile scale sat on
+its ceiling of 1.80 for the whole equilibrium glide against a range error of
++524 km, so maximum drag was already spent and the S-turn was the only lever
+left; it was commanded, a floor up to 45 degrees non-zero in 65.7 per cent of
+the entry, and 36.3 per cent of those samples ran under the position law and
+threw it away. Habana went from -77361 m along and -75817 across to -21373 and
++6051, and the set's mean cost from 3384 to 795.
+
+THE SECOND: the burn's ranking priced range against the wrong denominator. The
+score was crossrange over its bound plus range error over the WHOLE footprint
+span. For Habana that span was 14105 km, so aiming at 10652 km and taking a
+point at 8859 - 1793 km short of its own aim - scored 0.127, against 0.134 for
+320 km of crossrange out of a 2383 km bound. The burn traded eighteen hundred
+kilometres of range to save three hundred of crossrange, which is backwards:
+crossrange is woven out for a little track, while range short of nominal has to
+be burned off against the profile ceiling, and that ceiling is a wall. Each side
+of the nominal is now divided by its own distance to the edge, because the
+footprint is not symmetric about the nominal and the two directions do not cost
+the same. The same miss then scores 0.519.
+
+WHAT THIS ANSWERS. The owner's question was whether the moment of ignition ought
+to account for the vehicle having to reach the site by range. It does, and it is
+the only lever for range - but it was pricing that range against a number several
+times larger than the room the direction actually had, so it was accounting for
+it and getting it wrong. That is the honest form of the answer.
+
+WHAT IT WITHDRAWS. The claim made earlier the same day that the corridor's deep
+perigee costs range is unsupported: it was inferred from flights carrying the
+roll latch, entry loads peak at 2.41 g against a 3.0 limit so depth is not
+costing load either, and the case has not been re-measured since.

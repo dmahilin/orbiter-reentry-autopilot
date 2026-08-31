@@ -707,21 +707,63 @@ void Effectors::holdAttitude(VESSEL *vessel, const VehicleProfile &profile,
     vessel->SetAttitudeRotLevel(2, 0.0);
     vessel->SetThrusterGroupLevel(THGROUP_MAIN, 0.0);
   } else {
-    groundRudder_ = rudder;
-    appliedAileron_ = aileron;
-    appliedElevator_ = elevator;
-    appliedRudder_ = rudder;
-    appliedRcsPitch_ = rcsPitch;
-    appliedRcsYaw_ = rcsYaw;
-    appliedRcsRoll_ = rcsRoll;
+    // NOTHING NON-FINITE REACHES THE VESSEL.
+    //
+    // Orbiter takes what it is given. One NaN into a control level and the
+    // vessel's own state is NaN on the next step, and from there the flight is
+    // over - position, velocity and altitude all read nan and nothing recovers.
+    //
+    // Measured on the Habana deorbit of 2026-08-31. One second before the state
+    // went non-finite the terminal phase reset itself with the vehicle 6227 km
+    // from the runway at 75 km and Mach 20, which is nowhere near where a
+    // terminal reset belongs, and the next log line reads
+    // "height -nan(ind) m". The guidance fault that produced it is a separate
+    // matter and has to be found; this is about the module not being able to
+    // destroy a vehicle whatever it computes.
+    //
+    // Named, not swallowed. The levels go to zero, which for surfaces and jets
+    // is neutral, and the reason is written to the log once per occurrence so a
+    // recording still says what happened. Silently substituting a plausible
+    // number would be worse than the crash.
+    const bool finite = std::isfinite(aileron) && std::isfinite(elevator) &&
+                        std::isfinite(rudder) && std::isfinite(rcsPitch) &&
+                        std::isfinite(rcsYaw) && std::isfinite(rcsRoll) &&
+                        std::isfinite(command.throttle);
+    if (!finite) {
+      if (!reportedNonFinite_) {
+        reportedNonFinite_ = true;
+        oapiWriteLogV("DeorbMFD: REFUSED a non-finite command - aileron %f elevator %f "
+                      "rudder %f rcs %f %f %f throttle %f. Effectors held at zero.",
+                      aileron, elevator, rudder, rcsPitch, rcsYaw, rcsRoll,
+                      command.throttle);
+      }
+      vessel->SetControlSurfaceLevel(AIRCTRL_AILERON, 0.0);
+      vessel->SetControlSurfaceLevel(AIRCTRL_ELEVATOR, 0.0);
+      vessel->SetControlSurfaceLevel(AIRCTRL_RUDDER, 0.0);
+      vessel->SetAttitudeRotLevel(0, 0.0);
+      vessel->SetAttitudeRotLevel(1, 0.0);
+      vessel->SetAttitudeRotLevel(2, 0.0);
+      vessel->SetThrusterGroupLevel(THGROUP_MAIN, 0.0);
+      groundRudder_ = 0.0;
+      appliedAileron_ = appliedElevator_ = appliedRudder_ = 0.0;
+      appliedRcsPitch_ = appliedRcsYaw_ = appliedRcsRoll_ = 0.0;
+    } else {
+      groundRudder_ = rudder;
+      appliedAileron_ = aileron;
+      appliedElevator_ = elevator;
+      appliedRudder_ = rudder;
+      appliedRcsPitch_ = rcsPitch;
+      appliedRcsYaw_ = rcsYaw;
+      appliedRcsRoll_ = rcsRoll;
 
-    vessel->SetControlSurfaceLevel(AIRCTRL_AILERON, aileron);
-    vessel->SetControlSurfaceLevel(AIRCTRL_ELEVATOR, elevator);
-    vessel->SetControlSurfaceLevel(AIRCTRL_RUDDER, rudder);
-    vessel->SetAttitudeRotLevel(0, rcsPitch);
-    vessel->SetAttitudeRotLevel(1, rcsYaw);
-    vessel->SetAttitudeRotLevel(2, rcsRoll);
-    vessel->SetThrusterGroupLevel(THGROUP_MAIN, std::clamp(command.throttle, 0.0, 1.0));
+      vessel->SetControlSurfaceLevel(AIRCTRL_AILERON, aileron);
+      vessel->SetControlSurfaceLevel(AIRCTRL_ELEVATOR, elevator);
+      vessel->SetControlSurfaceLevel(AIRCTRL_RUDDER, rudder);
+      vessel->SetAttitudeRotLevel(0, rcsPitch);
+      vessel->SetAttitudeRotLevel(1, rcsYaw);
+      vessel->SetAttitudeRotLevel(2, rcsRoll);
+      vessel->SetThrusterGroupLevel(THGROUP_MAIN, std::clamp(command.throttle, 0.0, 1.0));
+    }
   }
 
   // Wheel brakes. Documented as both together, and SetWheelbrakeLevel takes

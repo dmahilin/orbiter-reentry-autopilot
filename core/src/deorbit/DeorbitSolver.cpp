@@ -596,9 +596,31 @@ Solution solve(const nav::StateVector &fixedState, const Problem &problem,
     if (corridor.valid) {
       const double crossScore =
           problem.maxCrossrange > 0.0 ? cross / problem.maxCrossrange : 0.0;
-      const double span = std::max(problem.maxRange - problem.minRange, 1.0);
+      // Each side of the nominal measured against ITS OWN distance to the
+      // edge, because the footprint is not symmetric about the nominal and the
+      // two directions do not cost the same.
+      //
+      // Scored against the whole span, which is what this did, a range miss is
+      // divided by a number several times larger than the room that direction
+      // actually has. Measured on the Habana deorbit of 2026-08-31: the search
+      // aimed at 10652 km, took a point at 8859 - 1793 km short of its own aim -
+      // and that scored 1793/14105 = 0.127 against 0.134 for 320 km of
+      // crossrange out of a 2383 km bound. So the burn traded away eighteen
+      // hundred kilometres of range to save three hundred of crossrange, which
+      // is exactly backwards: crossrange is woven out at the cost of a little
+      // track, while range short of nominal has to be burned off against the
+      // profile ceiling, and that ceiling is a wall. The entry that followed
+      // sat on a scale of 1.80 for the whole equilibrium glide with 524 km it
+      // could not shed, overflew Habana and came down 108 km past it.
+      //
+      // Divided by the room on the side it actually went, 1793/(10652-7199) =
+      // 0.519, the same miss is four times the crossrange term and the search
+      // goes looking for a better ignition point instead.
+      const double room = candidate.entryRange < problem.desiredRange
+                              ? std::max(problem.desiredRange - problem.minRange, 1.0)
+                              : std::max(problem.maxRange - problem.desiredRange, 1.0);
       const double rangeScore =
-          std::fabs(candidate.entryRange - problem.desiredRange) / span;
+          std::fabs(candidate.entryRange - problem.desiredRange) / room;
       const double score = crossScore + rangeScore;
       if (!haveBest || score < bestCross) {
         best = candidate;

@@ -205,6 +205,10 @@ class Effectors {
   double appliedRcsRoll_ = 0.0;
   double appliedWheelBrake_ = 0.0;
 
+  // Said once. A non-finite command repeats every step until whatever produced
+  // it is fixed, and a log line per step buries the one that matters.
+  bool reportedNonFinite_ = false;
+
   AxisIntegral rollIntegral_;
   AxisIntegral pitchIntegral_;
   AxisIntegral yawIntegral_;
