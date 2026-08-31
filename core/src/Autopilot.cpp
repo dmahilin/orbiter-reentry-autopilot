@@ -17,6 +17,22 @@ namespace {
 // turn the vehicle retrograde and settle it there.
 constexpr double kIgnitionLead = 300.0;  // [s]
 
+// How often the join distance is re-solved, in SIMULATED seconds.
+//
+// Not every frame, and the reason is a measurement rather than a preference.
+// The re-solve costs 0.19 ms of wall clock, which is nothing beside a rendered
+// frame and everything beside a headless one: the frames it was added to were
+// four hundredths of a millisecond long, so it made each of them an order of
+// magnitude longer. The warp schedule sizes the acceleration as target step
+// times frame rate and estimates that rate with a lagging average, so it went
+// on commanding five hundred while the delivered step climbed to 0.241 s at
+// eight kilometres - against an air ceiling of 0.167 and a roll loop measured
+// to break at 0.10.
+//
+// The join moves at metres per second. Twice a second is ample and costs four
+// hundred times less.
+constexpr double kJoinSolveInterval = 0.5;  // [s]
+
 // The acceleration at which the module is willing to do expensive work.
 //
 // One, and there is nothing to tune. At an acceleration of one a frame that
@@ -609,7 +625,7 @@ void Autopilot::disengage() {
   status_ = "DISENGAGED";
 }
 
-void Autopilot::updateRoute(const VehicleState &state) {
+void Autopilot::updateRoute(const VehicleState &state, double dt) {
   // THE ROUTE, from the moment the attitude stops being thermal protection.
   //
   // Above the hold Mach there is nothing here to do: the bank is the drag
@@ -647,7 +663,9 @@ void Autopilot::updateRoute(const VehicleState &state) {
   // One dimension, one equation, and it is what absorbs the error the vehicle
   // arrives with: surplus pushes the join out, a shortfall pulls it in. Once
   // the vehicle is ON the final turn the circle must stop moving underneath it.
-  if (!routeTracking_.onFinalTurn) {
+  sinceJoinSolve_ += dt;
+  if (!routeTracking_.onFinalTurn && sinceJoinSolve_ >= kJoinSolveInterval) {
+    sinceJoinSolve_ = 0.0;
     const plan::Route resolved = routeBuilder_.resolveJoin(
         route_, state.lat, state.lon, state.heading, state.groundSpeed, state.altitude);
     if (resolved.valid) route_ = resolved;
@@ -872,7 +890,7 @@ Command Autopilot::update(const VehicleState &state, double dt) {
   }
 
   if (isEntryPhase(phase_)) {
-    updateRoute(state);
+    updateRoute(state, dt);
 
     // The plan is made again the moment the entry actually begins, and once.
     //

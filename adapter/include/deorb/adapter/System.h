@@ -92,7 +92,14 @@ struct VesselContext {
   // accelerations, the scheduler overcorrects, and the next frame overcorrects
   // back. Observed 2026-08-29 in a 400 km coast: 200, 2, 5, 2, 200, 2, 5, 2,
   // 200, every frame, with the vehicle doing nothing at all.
-  double frameRate = 0.0;        // [1/s], filtered
+  // The frame rate the acceleration is sized against: the WORST of the last
+  // second, not an average. An average lets the harness deliver a step the
+  // simulator would never deliver, which is how a flight came to run at an
+  // acceleration of five hundred with frames twelve times longer than the
+  // estimate believed.
+  double frameRate = 0.0;        // [1/s]
+  double slowestFrameRate = 0.0;
+  double slowestFrameAt = 0.0;
   double lastWarpChange = -1e9;  // WALL clock of the last change [s]
   std::string siteChoiceError;
   std::string targetName;

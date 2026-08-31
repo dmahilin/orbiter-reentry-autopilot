@@ -188,7 +188,7 @@ class Autopilot {
   // Chooses the route once, when the attitude becomes free, then re-solves the
   // join every cycle and hands the guidance the answers. What is frozen and
   // what is not is set out in doc/taem-route-plan.md.
-  void updateRoute(const VehicleState &state);
+  void updateRoute(const VehicleState &state, double dt);
 
   // Whether the plan has been remade at the entry interface. A flight that
   // engages already inside the atmosphere sets it on its first entry cycle and
@@ -228,6 +228,16 @@ class Autopilot {
   // Chosen once, at the moment the attitude becomes free. Everything after that
   // is a re-solve of the join alone - see doc/taem-route-plan.md.
   bool routeChosen_ = false;
+
+  // Simulated seconds since the join was last re-solved.
+  //
+  // Not every frame. The re-solve costs 0.19 ms, which sounded like nothing
+  // until it was measured against a headless frame of four hundredths of a
+  // millisecond - it made the frame an order of magnitude longer, the warp
+  // schedule's frame-rate estimate lagged the drop, and the delivered step went
+  // to 0.241 s at eight kilometres against an air ceiling of 0.167. The join
+  // moves metres per second, so solving it twice a second is ample.
+  double sinceJoinSolve_ = 0.0;
 
   plan::CaptureZone zone_;
   plan::CaptureWindow zoneWindow_;

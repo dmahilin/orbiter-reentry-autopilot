@@ -848,16 +848,32 @@ void System::step(double simt, double simdt) {
     // opcTimeAccChanged to every loaded DLL, so writing the same number every
     // frame would be a message storm through the whole plugin set.
     {
-      // The frame rate, filtered over about a second of simulation, and only
-      // updated on frames where the acceleration did not just change - those
-      // are the frames whose simdt belongs to the previous acceleration and
-      // whose estimate is therefore wrong by the ratio between the two.
+      // The frame rate, taken as the WORST of a short window rather than as an
+      // average of a long one.
+      //
+      // An average is the wrong statistic here and the project owner named why:
+      // the harness has no business delivering a step the simulator would never
+      // deliver, and an average lets it. Measured on 2026-09-01, with the
+      // schedule asking for a 0.02 s step: a lagging mean of the cheap frames
+      // let the acceleration sit at five hundred while the frames themselves
+      // had become twelve times longer, and the delivered step reached 0.241 s
+      // at eight kilometres. Every conclusion drawn about control loops under
+      // that step was a conclusion about the test rig.
+      //
+      // The worst frame of the last second is the one the acceleration has to
+      // survive, so that is what sizes it. It recovers when the slow frames age
+      // out of the window, so a single expensive frame costs a second of
+      // caution rather than the whole flight.
       {
         const double warpNow = oapiGetTimeAcceleration();
         if (simdt > 0.0 && warpNow > 0.0 && wallSeconds() - ctx.lastWarpChange > 0.5) {
-          const double sample = warpNow / simdt;
-          ctx.frameRate = ctx.frameRate > 0.0 ? ctx.frameRate + 0.1 * (sample - ctx.frameRate)
-                                              : sample;
+          const double sample = warpNow / simdt;   // frames per wall second
+          const double now = wallSeconds();
+          if (sample < ctx.slowestFrameRate || now - ctx.slowestFrameAt > 1.0) {
+            ctx.slowestFrameRate = sample;
+            ctx.slowestFrameAt = now;
+          }
+          ctx.frameRate = ctx.slowestFrameRate;
         }
       }
 
@@ -951,8 +967,15 @@ void System::step(double simt, double simdt) {
         // moving `want`, so scheduleChanged stays false and nothing here fires.
         ctx.lastScheduledWarp = want;
         ctx.lastWarpChange = wallSeconds();
-        oapiWriteLogV("DeorbMFD: time acceleration %.0f -> %.0f (q %.0f Pa, height %.0f m)",
-                      now, want, ctx.state.dynPressure,
+        // The delivered STEP is in the line, because that is the number that
+        // decides whether the acceleration is safe and it is the one nobody
+        // could read before. An acceleration on its own says nothing: five
+        // hundred is harmless at twenty-five thousand frames a second and fatal
+        // at two thousand.
+        oapiWriteLogV("DeorbMFD: time acceleration %.0f -> %.0f (step %.3f -> %.3f s, "
+                      "q %.0f Pa, height %.0f m)",
+                      now, want, simdt,
+                      ctx.frameRate > 0.0 ? want / ctx.frameRate : 0.0, ctx.state.dynPressure,
                       ctx.state.altitude - ctx.autopilot.target().elevation);
         oapiSetTimeAcceleration(want);
       }
