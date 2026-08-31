@@ -976,3 +976,51 @@ WHAT IT WITHDRAWS. The claim made earlier the same day that the corridor's deep
 perigee costs range is unsupported: it was inferred from flights carrying the
 roll latch, entry loads peak at 2.41 g against a 3.0 limit so depth is not
 costing load either, and the case has not been re-measured since.
+
+### Seven of seven, on the strip
+
+The first clean sheet under the definition of "landed" introduced the same day -
+touchdown ON the runway, not merely a flight that reached the rollout phase.
+
+    Deorbit 400 km -> Habana    +772 m along   +1 off   cost  138.23
+    Deorbit 400 km -> SLF       +534 m         -1 off   cost  315.18
+    Deorbit orbit -> SLF        +561 m         +0 off   cost 1070.35
+    Entry -> SLF                +541 m         +2 off   cost  111.22
+    Entry from 40 km            +540 m         +3 off   cost 2041.74
+    S-turn                      +536 m         +2 off   cost  105.98
+    Terminal area               +379 m         -0 off   cost  114.96
+
+    7 of 7 on the strip, mean cost 556.81, worst 2041.74
+
+Where the day started, on the same seven: the worst case handed over 1720 km
+from the runway, and the two flights of the identical scenario that could be
+compared landed 52 km and 666 km short.
+
+Four faults, each measured rather than argued:
+
+1. The attitude integral could latch outside its own linear band, and did - 41.2
+   degrees of bank held flat for 2415 s against a wings-level command.
+2. The lateral channel had no telemetry at all, so the loop that decides where
+   the vehicle ends up across its track could not be read back from any flight.
+3. The +-50 km corridor cannot be held at entry speed. The vehicle was inside it
+   for 5.6 per cent of one entry and wandered to 369 km either side, and where
+   that slow weave happened to be when the energy ran out WAS the lateral miss.
+4. The burn priced range against the whole footprint span, so 1793 km of range
+   scored less than 320 km of crossrange and it traded the first away for the
+   second.
+
+TWO COSTS ARE STILL HIGH with the touchdown position perfect - 1070 on the
+200 km deorbit and 2042 on the forty kilometre entry - so those are paying for
+sink rate, ground speed or heading at the moment of touchdown rather than for
+where they touched down. That is the next thing to look at.
+
+STILL OPEN. A non-finite vehicle state appeared twice on Habana and has not been
+explained. The log has the terminal phase resetting with the vehicle 6227 km
+from the runway at 75 km and Mach 20 immediately before it, but both call sites
+of that reset require a ground speed under 700 m/s and the vehicle was near
+6000, so either the reset followed the NaN - every comparison against a NaN is
+false, and the guard conditions would then not read as intended - or the log
+line is emitted later than the call that produced it. The recording cannot tell
+those apart and the mechanism is not going to be guessed at. The effectors now
+refuse to write anything non-finite to the vessel and say so in the log, which
+turns a lost flight into a named fault, but it does not close the case.
