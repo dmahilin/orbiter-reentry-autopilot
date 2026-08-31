@@ -70,6 +70,23 @@ class RouteBuilder {
   std::vector<Route> candidates(double lat, double lon, double heading, double speed,
                                 double altitude, int preferredEnd = -1) const;
 
+  // The route again with its DISCRETE choices held and only the join distance
+  // free, which is the loop that runs every cycle.
+  //
+  // The owner's correction of 2026-08-31: a plan computed once at Mach 9 is
+  // stale long before the cone, because the vehicle arrives with an error and
+  // still has some eight hundred kilometres to fly. But re-choosing the runway
+  // end or the cone side mid-flight is what the old machinery did, and it is
+  // why the vehicle swung between plans and crossed the approach axis twice.
+  // So the end, the side and the first turn direction come from the frozen
+  // route and only the join slides - one dimension, one equation, moving
+  // smoothly, and it is what absorbs the accumulated error.
+  //
+  // Returns the frozen route unchanged when nothing admissible is found, so a
+  // vehicle is never left without a path; the caller sees admissible false.
+  Route resolveJoin(const Route &frozen, double lat, double lon, double heading, double speed,
+                    double altitude) const;
+
   // The local plane the route is expressed in, so a caller can draw it or
   // compare a position against it.
   void toPlane(double lat, double lon, double &x, double &y) const;
@@ -121,9 +138,15 @@ class RouteBuilder {
   void joinCircle(const Approach &a, double joinDistance, double &cx, double &cy,
                   double &radius, int &direction, double &exitX, double &exitY) const;
 
+  // The entry band is passed in rather than looked up, because it depends only
+  // on the speed and the radius and is therefore the same for every candidate.
+  // Computing it inside the loop cost one footprint per candidate - three range
+  // integrals of two hundred steps each, six hundred times over - which is tens
+  // of milliseconds in a single frame. This project lost three flights to
+  // exactly that shape of mistake on 2026-08-31; see the quiet-frame work.
   void addCandidates(const Approach &a, double joinDistance, double px, double py,
-                     double hx, double hy, double speed, double energy, double radius,
-                     std::vector<Route> &out) const;
+                     double hx, double hy, double speed, double energy, double shortest,
+                     double longest, std::vector<Route> &out) const;
 
   bool ready_ = false;
   VehicleProfile vehicle_;

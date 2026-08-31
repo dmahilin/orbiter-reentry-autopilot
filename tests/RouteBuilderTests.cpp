@@ -472,3 +472,57 @@ TEST(TheSameSpeedIsFlyableFromWhereTheEntryReallyIs) {
   CHECK(r.bandPosition >= 0.0);
   CHECK(r.bandPosition <= 1.0);
 }
+
+// The per-cycle re-solve: the discrete choices held, the join free.
+//
+// The owner's correction of 2026-08-31. A plan computed once at Mach 9 is stale
+// long before the cone, but re-choosing the end or the side mid-flight is what
+// the old machinery did and why the vehicle swung between plans.
+TEST(TheJoinSlidesWithTheEnergyWhileTheDiscreteChoicesAreHeld) {
+  const plan::RouteBuilder b = builder();
+  double lat = 0.0, lon = 0.0, heading = 0.0;
+  onCentreline(45000.0, lat, lon, heading);
+  heading += 20.0 * kDeg;
+
+  const double speed = 300.0;
+  const plan::Route frozen = b.build(lat, lon, heading, speed, altitudeFor(16000.0, speed));
+  CHECK(frozen.valid);
+  CHECK(frozen.admissible);
+
+  // More energy than the plan plans for, and the join goes further out to burn
+  // it; less, and it comes in. Nothing else about the route changes.
+  const plan::Route heavy =
+      b.resolveJoin(frozen, lat, lon, heading, speed, altitudeFor(18500.0, speed));
+  const plan::Route light =
+      b.resolveJoin(frozen, lat, lon, heading, speed, altitudeFor(14000.0, speed));
+
+  CHECK(heavy.runwayEnd == frozen.runwayEnd);
+  CHECK(heavy.coneSide == frozen.coneSide);
+  CHECK(heavy.firstTurn == frozen.firstTurn);
+  CHECK(light.runwayEnd == frozen.runwayEnd);
+  CHECK(light.coneSide == frozen.coneSide);
+  CHECK(light.firstTurn == frozen.firstTurn);
+
+  CHECK(heavy.totalLength > light.totalLength);
+}
+
+TEST(AReSolveThatFindsNothingSaysSoInsteadOfChangingThePlan) {
+  const plan::RouteBuilder b = builder();
+  double lat = 0.0, lon = 0.0, heading = 0.0;
+  onCentreline(45000.0, lat, lon, heading);
+
+  const double speed = 300.0;
+  const plan::Route frozen = b.build(lat, lon, heading, speed, altitudeFor(16000.0, speed));
+  CHECK(frozen.admissible);
+
+  // Far too little energy for anything on this plan. The route still comes
+  // back, because the vehicle has to fly something, but it is marked - and the
+  // discrete choices are still the frozen ones, because only a named replan may
+  // change those.
+  const plan::Route starved =
+      b.resolveJoin(frozen, lat, lon, heading, speed, altitudeFor(3000.0, speed));
+  CHECK(!starved.admissible);
+  CHECK(starved.runwayEnd == frozen.runwayEnd);
+  CHECK(starved.coneSide == frozen.coneSide);
+  CHECK(starved.firstTurn == frozen.firstTurn);
+}

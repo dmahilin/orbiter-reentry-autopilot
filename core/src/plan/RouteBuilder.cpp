@@ -192,7 +192,8 @@ void RouteBuilder::joinCircle(const Approach &a, double joinDistance, double &cx
 
 void RouteBuilder::addCandidates(const Approach &a, double joinDistance, double px, double py,
                                  double hx, double hy, double speed, double energy,
-                                 double radius, std::vector<Route> &out) const {
+                                 double shortest, double longest,
+                                 std::vector<Route> &out) const {
   double cx = 0.0, cy = 0.0, r2 = 0.0, ex = 0.0, ey = 0.0;
   int d2 = 1;
   joinCircle(a, joinDistance, cx, cy, r2, d2, ex, ey);
@@ -287,9 +288,6 @@ void RouteBuilder::addCandidates(const Approach &a, double joinDistance, double 
       route.terminalLength = arc2.length + joinDistance;
       route.entryLength = arc1.length + line.length;
 
-      double shortest = 0.0, longest = 0.0;
-      entryRangeBand(speed, radius, shortest, longest);
-
       route.energyAvailable = energy;
       route.pricedAsEntry = longest > shortest;
 
@@ -336,6 +334,10 @@ std::vector<Route> RouteBuilder::candidates(double lat, double lon, double headi
       (altitude - planet_.meanRadius - elevation_) + speed * speed / (2.0 * gravity_);
   const double radius = altitude > 0.0 ? altitude : planet_.meanRadius;
 
+  // ONCE, not once per candidate. See the note on addCandidates.
+  double shortest = 0.0, longest = 0.0;
+  entryRangeBand(speed, radius, shortest, longest);
+
   for (int i = 0; i < 4; ++i) {
     const Approach &a = approaches_[i];
     if (preferredEnd >= 0 && a.end != preferredEnd) continue;
@@ -348,10 +350,57 @@ std::vector<Route> RouteBuilder::candidates(double lat, double lon, double headi
       const double joinDistance =
           hac_.finalDistance - (hac_.finalDistance - kJoinFloor) * step / kJoinSteps;
       if (joinDistance < kJoinFloor - 1.0) break;
-      addCandidates(a, joinDistance, px, py, hx, hy, speed, energy, radius, out);
+      addCandidates(a, joinDistance, px, py, hx, hy, speed, energy, shortest, longest,
+                    out);
     }
   }
   return out;
+}
+
+Route RouteBuilder::resolveJoin(const Route &frozen, double lat, double lon, double heading,
+                                double speed, double altitude) const {
+  if (!frozen.valid) return frozen;
+
+  const std::vector<Route> all =
+      candidates(lat, lon, heading, speed, altitude, frozen.runwayEnd);
+
+  const Route *best = nullptr;
+  double bestScore = 0.0;
+  for (const Route &r : all) {
+    // The discrete choices are the frozen ones and nothing else is considered.
+    if (r.coneSide != frozen.coneSide || r.firstTurn != frozen.firstTurn) continue;
+    if (!r.admissible) continue;
+    const double score = std::fabs(r.bandPosition - kBandTarget);
+    if (!best || score < bestScore) {
+      best = &r;
+      bestScore = score;
+    }
+  }
+  if (best) return *best;
+
+  // Nothing admissible on this plan any more. The nearest one is still returned
+  // so the vehicle keeps a path, and admissible false is the signal the plan
+  // has become unflyable - which is the only thing that justifies a full
+  // replan of the discrete choices, as a named event rather than a per-cycle
+  // habit.
+  const Route *nearest = nullptr;
+  double nearestMiss = 0.0;
+  for (const Route &r : all) {
+    if (r.coneSide != frozen.coneSide || r.firstTurn != frozen.firstTurn) continue;
+    const double value = r.pricedAsEntry ? r.entryLength : r.energyAvailable;
+    const double miss = value < r.dissipationLeast ? r.dissipationLeast - value
+                                                   : value - r.dissipationMost;
+    if (!nearest || miss < nearestMiss) {
+      nearest = &r;
+      nearestMiss = miss;
+    }
+  }
+  if (nearest) {
+    Route out = *nearest;
+    out.admissible = false;
+    return out;
+  }
+  return frozen;
 }
 
 Route RouteBuilder::build(double lat, double lon, double heading, double speed,
