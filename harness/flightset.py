@@ -29,6 +29,7 @@ Nothing here assumes there is only one.
 import argparse
 import csv
 import io
+import re
 import math
 import os
 import shutil
@@ -338,6 +339,35 @@ def verify(orbiter, scenario, path, deadline, wall_used, wall_limit, began=None)
     return None
 
 
+def runway_from_log(orbiter):
+    """Length and width of the strip the module said it was flying to.
+
+    The module writes both at engagement. Reading them back is the only way the
+    harness can judge a touchdown against the real runway instead of against the
+    word "rollout" - which is what it did until 2026-08-31, when it reported a
+    vehicle that met the ground 52 km short and 51 km to the side as a landing
+    and the project owner asked whether that was one.
+
+    Returns zeroes for a recording made before the module stated the width, and
+    then the question is simply not asked.
+    """
+    path = os.path.join(orbiter, "Orbiter.log")
+    length = width = 0.0
+    try:
+        for line in io.open(path, encoding="utf-8", errors="replace"):
+            if "DeorbMFD: landing site" not in line:
+                continue
+            found = re.search(r"length\s+([0-9.]+)\s*m", line)
+            if found:
+                length = float(found.group(1))
+            found = re.search(r"width\s+([0-9.]+)\s*m", line)
+            if found:
+                width = float(found.group(1))
+    except OSError:
+        pass
+    return length, width
+
+
 def read(path):
     rows = [r for r in csv.DictReader(io.open(path, newline="", encoding="utf-8",
                                               errors="replace"))
@@ -353,7 +383,7 @@ def read(path):
     return rows, num
 
 
-def summarise(path):
+def summarise(path, runway=(0.0, 0.0)):
     """Turn one recording into the fields cost() wants.
 
     Deliberately the same names the harness used, so the weights below are the
@@ -364,11 +394,26 @@ def summarise(path):
     if len(rows) < 10:
         return None
 
-    out = {"ok": 1, "landed": 0, "samples": len(rows)}
+    # reached_ground is what this used to call "landed": the flight got as far
+    # as the rollout phase, wherever it happened to be. landed is the honest
+    # question - did it touch down ON the strip. The score still runs off
+    # reached_ground, deliberately, because a cliff at the runway edge would
+    # destroy the gradient the gain search needs. Only the word and the tally
+    # change.
+    out = {"ok": 1, "reached_ground": 0, "landed": 0, "on_strip": None,
+           "samples": len(rows)}
     out["sim"] = num(rows[-1], "t")
 
     peak_g = 0.0
     travel = 0.0
+    # The longest stretch the attitude loop spent outside its own linear band
+    # without recovering. Fifteen degrees is the band the loop is sized against,
+    # and past it the integrator stops updating - which on 2026-08-31 let a
+    # frozen integrator cancel the proportional term and hold 41 degrees of bank
+    # for ten minutes against a wings-level command, losing 1720 km of range.
+    # A flight that tracks never spends more than a turn out there.
+    stuck = 0.0
+    stuck_from = None
     err_sq, err_n = 0.0, 0
     previous_bank = None
     handover = None
@@ -386,11 +431,20 @@ def summarise(path):
             err_sq += (num(r, "drag") - d_ref) ** 2
             err_n += 1
 
+        if r["phase"] in ("TEMP CTRL", "EQ GLIDE", "TRANSITION"):
+            if abs(num(r, "bank_err")) > 15.0:
+                if stuck_from is None:
+                    stuck_from = num(r, "t")
+                stuck = max(stuck, num(r, "t") - stuck_from)
+            else:
+                stuck_from = None
+
         if handover is None and r["phase"] == "TAEM":
             handover = r
         if touchdown is None and r["phase"] in ("ROLLOUT", "COMPLETE"):
             touchdown = r
 
+    out["stuck"] = stuck
     out["peak_g"] = peak_g
     out["travel"] = travel
     out["rms"] = math.sqrt(err_sq / err_n) if err_n else 0.0
@@ -398,7 +452,7 @@ def summarise(path):
     out["cross"] = num(handover, "cross_km") if handover else num(rows[-1], "cross_km")
 
     if touchdown is not None:
-        out["landed"] = 1
+        out["reached_ground"] = 1
         out["td_along"] = num(touchdown, "veh_x")
         out["td_cross"] = num(touchdown, "veh_y")
         out["td_speed"] = num(touchdown, "speed")
@@ -413,6 +467,15 @@ def summarise(path):
             out["td_sink"] = -dh / dt if dt > 0 else 0.0
         else:
             out["td_sink"] = 0.0
+
+        length, width = runway
+        if length > 0.0 and width > 0.0:
+            out["on_strip"] = (0.0 <= out["td_along"] <= length
+                               and abs(out["td_cross"]) <= 0.5 * width)
+            out["landed"] = 1 if out["on_strip"] else 0
+        else:
+            # Nothing to measure against, so no claim is made either way.
+            out["landed"] = 1
     return out
 
 
@@ -426,7 +489,7 @@ def cost(r):
     """
     if r is None or not r["ok"]:
         return 1e6
-    if not r["landed"]:
+    if not r["reached_ground"]:
         return 1e5
     return (abs(r["td_along"] - AIM_POINT_M) / 200.0
             + abs(r["td_cross"]) / 5.0
@@ -486,16 +549,22 @@ def main():
                 results.append((name, None, None))
                 continue
 
-            summary = summarise(path) if path else None
+            summary = summarise(path, runway_from_log(args.orbiter)) if path else None
             c = cost(summary)
             if summary is None:
                 print("NO RECORDING            %8.0f  wall %5.0f s" % (c, wall))
-            elif not summary["landed"]:
+            elif not summary["reached_ground"]:
                 print("did not land, %6.1f km out %8.0f  wall %5.0f s"
                       % (abs(summary["miss"]), c, wall))
+            elif summary["on_strip"] is False:
+                print("OFF THE STRIP %+8.0f m along %+9.0f off  cost %7.2f  wall %5.0f s"
+                      % (summary["td_along"], summary["td_cross"], c, wall))
             else:
                 print("landed %+7.0f m along %+7.0f off  cost %7.2f  wall %5.0f s"
                       % (summary["td_along"], summary["td_cross"], c, wall))
+            if summary and summary.get("stuck", 0.0) > 20.0:
+                print("   the bank error stayed outside the loop's band for %.0f s"
+                      % summary["stuck"])
             if args.keep and path and os.path.exists(path):
                 os.makedirs(args.keep, exist_ok=True)
                 shutil.copyfile(path, os.path.join(
@@ -517,10 +586,13 @@ def main():
         print("%d of %d cases did not run at all and are not scored:" % (len(void), len(results)))
         for n in void:
             print("   void: %s" % n)
-    print("%d of %d flown cases landed" % (landed, len(flown)))
-    scored = [c for _, s, c in flown if s and s["landed"]]
+    ground = sum(1 for _, s, _ in flown if s and s["reached_ground"])
+    print("%d of %d flown cases landed on the strip" % (landed, len(flown)))
+    if ground != landed:
+        print("   %d more reached the ground somewhere else" % (ground - landed))
+    scored = [c for _, s, c in flown if s and s["reached_ground"]]
     if scored:
-        print("cost over the ones that landed: mean %.2f, worst %.2f"
+        print("cost over the ones that reached the ground: mean %.2f, worst %.2f"
               % (sum(scored) / len(scored), max(scored)))
 
     # A void case is a failure of the harness and exits non-zero on its own, so

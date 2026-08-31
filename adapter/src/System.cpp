@@ -595,11 +595,18 @@ void System::applyRunway(VesselContext &ctx) {
   // direction, not a trajectory.
   ctx.autopilot.setRunway(runway, ctx.runwayPinned ? ctx.runwayEnd : -1);
 
-  oapiWriteLogV("DeorbMFD: landing site %s runway %02d%s, heading %.1f deg, length %.0f m",
+  oapiWriteLogV("DeorbMFD: landing site %s runway %02d%s, heading %.1f deg, "
+                // The WIDTH so that something downstream can say whether a
+                // touchdown was on the strip. The harness used to call any
+                // flight that reached rollout a landing, and reported a vehicle
+                // that met the ground 52 km short and 51 km to the side as
+                // "landed", which is the instrument flattering the machine.
+                "length %.0f m, width %.0f m",
                 ctx.targetName.c_str(), designator,
                 ctx.runwayPinned ? " (end preferred, side chosen)"
                                  : " (autopilot chooses end and side)",
-                target.heading * 180.0 / 3.14159265358979323846, runway.length);
+                target.heading * 180.0 / 3.14159265358979323846, runway.length,
+                runway.width);
 }
 
 void System::refreshEnvironment(VesselContext &ctx) {

@@ -242,7 +242,12 @@ void FlightRecorder::start(const std::string &vesselName) {
                // The roll loop, which until now published nothing but
                // its own demand. Three flights were spent guessing at the
                // axis that turned out to be holding the vehicle over.
-               "r_avail,r_int,r_rate\n");
+               "r_avail,r_int,r_rate,"
+               // The lateral corridor: where the vehicle is across the aim
+               // line, the corridor half width, how far ahead the reversal
+               // leads, which way the sign is set, and whether a reversal is
+               // due at this instant.
+               "aim_cross,aim_corr,aim_lead,bank_sign,rev_pend\n");
   oapiWriteLogV("DeorbMFD: flight recorder writing %s", path_.c_str());
 }
 
@@ -311,6 +316,21 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
     reqScale = dpg->rangeSolution().requiredScale;
   }
 
+  // The lateral channel's own state. It was drawn on the MFD and written
+  // nowhere, so the one loop that decides where the vehicle ends up across its
+  // track could not be read back from any recording - the same gap that hid the
+  // roll integral, on the loop that inherited the suspicion from it.
+  double aimCross = 0.0, aimCorr = 0.0, aimLead = 0.0;
+  int bankSign = 0, revPending = 0;
+  if (dpg) {
+    const guidance::Diagnostics &d = dpg->diagnostics();
+    aimCross = d.aimCrossTrack;
+    aimCorr = d.aimCorridor;
+    aimLead = d.aimLead;
+    bankSign = d.bankSign;
+    revPending = d.lateralReversalPending ? 1 : 0;
+  }
+
   double hacR = 0.0, hacTrim = 0.0, eErr = 0.0, qMin = 0.0;
   const char *limiter = "";
   const char *leg = "";
@@ -365,7 +385,7 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                "%.0f,%.0f,%.0f,%.2f,"
                "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,"
                "%.3f,%d,%d,%d,%d,%.4f,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,"
-               "%.4f,%.0f,%.0f,%.1f,%d,%.5f,%.3f,%.1f,%.1f,%.1f,%.1f,%.5f,%.0f,%.0f,%d,%.0f,%.0f,%.5f,%.5f,%.5f\n",
+               "%.4f,%.0f,%.0f,%.1f,%d,%.5f,%.3f,%.1f,%.1f,%.1f,%.1f,%.5f,%.0f,%.0f,%d,%.0f,%.0f,%.5f,%.5f,%.5f,%.0f,%.0f,%.0f,%d,%d\n",
                simt, state.lat * kRadToDeg, state.lon * kRadToDeg, state.altitude,
                // The datum, and the height that is actually regulated.
                //
@@ -415,10 +435,31 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                // bank_err has mean and median +0.00 - so this was never a flight
                // defect, only a recording that could not be read.
                //
-               // One thing the negation does NOT explain and which stays open:
-               // the mean magnitudes are 47.4 commanded against 52.5 held, so
-               // the vehicle sits about ten per cent past its command. That is
-               // either lag or overshoot and it wants its own measurement.
+               // The negation does not explain the mean magnitudes either -
+               // 47.4 commanded against 52.5 held, the vehicle sitting about ten
+               // per cent past its command - and that was left open here as
+               // "either lag or overshoot". Measured on 2026-08-31 and it is
+               // neither.
+               //
+               // The ratio held over command, taken only where the command is
+               // past 20 degrees and the loop's own error is inside 5 degrees,
+               // sorted by angle of attack over one entry:
+               //
+               //     0-10 deg    1.007        20-30 deg   1.029
+               //    10-20 deg    1.019        36-45 deg   1.074
+               //
+               // It scales with the angle of attack, which is what it must if
+               // the two columns are different angles rather than the same angle
+               // at different times. They are. command.bank turns the LIFT
+               // direction about the velocity vector - Autopilot.cpp,
+               // aerodynamicAttitude - so it is the aerodynamic bank, and its
+               // cosine is the vertical lift the guidance is asking for.
+               // state.bank is Orbiter's GetBank(), the airframe's roll about
+               // its own long axis against the local horizon, and with the nose
+               // forty degrees up that is a different angle. Nothing lags and
+               // nothing overshoots; the guidance gets the vertical lift it
+               // asks for. Only the pair of columns is misleading, and it is
+               // misleading exactly when the nose is high.
                -command.bank * kRadToDeg, state.bank * kRadToDeg,
                command.aoa * kRadToDeg, v->GetAOA() * kRadToDeg,
                effectors.yawError * kRadToDeg, effectors.pointingError * kRadToDeg,
@@ -475,7 +516,8 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                // Roll authority, the integrator state and the measured body
                // rate. Without these three the flat 41 degree bank error of
                // 2026-08-31 could not be attributed to anything.
-               effectors.rollAvail, effectors.rollIntegral, effectors.rollRate);
+               effectors.rollAvail, effectors.rollIntegral, effectors.rollRate,
+               aimCross, aimCorr, aimLead, bankSign, revPending);
 }
 
 }  // namespace adapter
