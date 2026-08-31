@@ -32,6 +32,28 @@ The candidate set is the one the capture zone already enumerates in
 directions per cone - eight routes through common tangents of oriented
 circles, plus the degenerate direct joins.
 
+## The cone is an energy device, and where it sits follows from that
+
+Stated by the owner on 2026-08-31: the cones exist to BURN energy, not to
+align into the glide slope - alignment is a by-product at the exit point.
+Energy burns on three legs: the joining arc onto the tangent, the tangent,
+and the cone arc, and all three are accounted. The wrap around the cone is
+the main regulator - different tangents and cones give different arc
+lengths - and the direct join is simply the shortest candidate. Selecting
+a route IS deciding how much to burn.
+
+The cone exit goes DIRECTLY onto the glide slope, with nothing between -
+the owner's requirement, so that as few factors as possible touch the
+energy suddenly. That fixes where the cone point sits: the seam is
+seamless only where the cone's holdable speed equals the slope's own
+reference speed. The cone caps at 223 m/s (bank 40 deg, R 6049 m); the
+slope's constant reference dynamic pressure gives about 155 m/s TAS low
+down, rising with altitude, and reaches 223 m/s near 5.6 km - which on a
+20 degree slope is about 17.4 km from the threshold, against today's
+14.098 km. finalDistance therefore stops being an independent constant
+and is DERIVED from speed continuity at the cone exit. CANDIDATE, to be
+measured by the harness.
+
 ## Lever assignment: the whole point of starting at Mach 9
 
 Above Mach 9 the angle of attack is thermal protection, held at 40 degrees
