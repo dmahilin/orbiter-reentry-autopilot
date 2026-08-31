@@ -98,7 +98,7 @@ struct VesselContext {
   // acceleration of five hundred with frames twelve times longer than the
   // estimate believed.
   double frameRate = 0.0;        // [1/s]
-  double slowestFrameRate = 0.0;
+  double slowestFrameWall = 0.0;   // [s], peak held with about a second of decay
   double slowestFrameAt = 0.0;
   double lastWarpChange = -1e9;  // WALL clock of the last change [s]
   std::string siteChoiceError;
