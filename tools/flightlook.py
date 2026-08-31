@@ -141,7 +141,49 @@ def main():
             "zhi": f(r, "zone_hi"),
             "zin": f(r, "zone_in"),
             "dcross": f(r, "plan_dcross"),
+            "lat": lat,
+            "lon": lon,
         })
+
+    # The weave: how far the flown ground track strayed from the straight line
+    # it was meant to be holding during the entry.
+    #
+    # The line the corridor law actually holds is the great circle to the plan's
+    # aim point, and the recording does not carry it. What it does carry is
+    # where the entry STARTED and where the runway is, and the great circle
+    # between those two is the same line to within the aim's own offset - which
+    # is small against the excursions being looked for. Stated here rather than
+    # in the drawing, because a proxy that is not labelled is a lie.
+    entry_start = next((s for s in track
+                        if s["phase"] in ("TEMP CTRL", "EQ GLIDE")), None)
+    if entry_start:
+        lat0r = math.radians(entry_start["lat"])
+        lon0r = math.radians(entry_start["lon"])
+        brg0 = bearing(entry_start["lat"], entry_start["lon"], thr[0], thr[1])
+        # Unit normal of the great circle through the start on that bearing.
+        cl, sl = math.cos(lat0r), math.sin(lat0r)
+        co, so = math.cos(lon0r), math.sin(lon0r)
+        up = (cl * co, cl * so, sl)
+        east = (-so, co, 0.0)
+        north = (up[1] * east[2] - up[2] * east[1],
+                 up[2] * east[0] - up[0] * east[2],
+                 up[0] * east[1] - up[1] * east[0])
+        tr = tuple(north[i] * math.cos(brg0) + east[i] * math.sin(brg0) for i in range(3))
+        nx = up[1] * tr[2] - up[2] * tr[1]
+        ny = up[2] * tr[0] - up[0] * tr[2]
+        nz = up[0] * tr[1] - up[1] * tr[0]
+        nl = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
+        nx, ny, nz = nx / nl, ny / nl, nz / nl
+        for p in track:
+            plat, plon = math.radians(p["lat"]), math.radians(p["lon"])
+            px = math.cos(plat) * math.cos(plon)
+            py = math.cos(plat) * math.sin(plon)
+            pz = math.sin(plat)
+            dot = max(-1.0, min(1.0, px * nx + py * ny + pz * nz))
+            p["weave"] = 6371010.0 * math.asin(dot)
+    else:
+        for p in track:
+            p["weave"] = 0.0
 
     # Thin the track for the canvas: keep half-second spacing plus every sample
     # where the phase or the leg changes, so no transition is lost.
@@ -185,6 +227,7 @@ def main():
     mark("зупинка", first(lambda s: s["leg"] == "STOPPED"))
 
     data = {
+        "corridor": 50000.0,
         "runway": {
             "thr": [0.0, 0.0],
             "far": [great_circle(thr[0], thr[1], other[0], other[1]), 0.0],

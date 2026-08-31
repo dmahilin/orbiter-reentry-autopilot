@@ -62,6 +62,13 @@ struct Diagnostics {
   double aimCrossTrack = 0.0;    // [m]
   double aimCorridor = 0.0;      // half width [m]
 
+  // How far the reversal is brought FORWARD: the excursion the vehicle is
+  // predicted to add after the command, while the bank rolls across and the
+  // heading closes. The law switches at aimCorridor - aimLead, and the
+  // difference is not small - measured, switching at the edge itself let the
+  // vehicle run to 4.4 times it.
+  double aimLead = 0.0;          // [m]
+
   // Whether the range demand is flyable at all, and by how much it is not.
   //
   // rangeError above is the tracking error of a loop that still has authority.

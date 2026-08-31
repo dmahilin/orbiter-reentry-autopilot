@@ -63,7 +63,7 @@ char *ReentryMFD::ButtonLabel(int bt) {
   // instrument lying about the machine - and it is now satisfied rather than
   // worked around.
   static char *flying[3] = {const_cast<char *>("ENG"), const_cast<char *>("SIT"),
-                            const_cast<char *>("PLN")};
+                            const_cast<char *>("MAP")};
 
   // The site page has its own controls. Cycling and committing are separate:
   // a pilot looking at eleven bases has not chosen ten of them, so nothing is
@@ -85,7 +85,7 @@ char *ReentryMFD::ButtonLabel(int bt) {
 
   if (page_ == Page::Site) return bt < 5 ? site[bt] : nullptr;
   if (bt < 3) return flying[bt];
-  if (page_ == Page::Plan || page_ == Page::Route) {
+  if (page_ == Page::Map) {
     if (bt < 6) return blank;
     if (bt < 8) return zoom[bt - 6];
   }
@@ -96,13 +96,13 @@ int ReentryMFD::ButtonMenu(const MFDBUTTONMENU **menu) const {
   static const MFDBUTTONMENU flying[3] = {
       {"Engage/disengage", nullptr, 'E'},
       {"Landing site", "select", 'S'},
-      {"Plan view", "on/off", 'P'},
+      {"Map", "on/off", 'P'},
   };
   // The same three, plus the map's zoom on the right column.
   static const MFDBUTTONMENU mapping[8] = {
       {"Engage/disengage", nullptr, 'E'},
       {"Landing site", "select", 'S'},
-      {"Plan view", "on/off", 'P'},
+      {"Map", "on/off", 'P'},
       {nullptr, nullptr, 0},
       {nullptr, nullptr, 0},
       {nullptr, nullptr, 0},
@@ -120,7 +120,7 @@ int ReentryMFD::ButtonMenu(const MFDBUTTONMENU **menu) const {
     if (menu) *menu = site;
     return 5;
   }
-  if (page_ == Page::Plan || page_ == Page::Route) {
+  if (page_ == Page::Map) {
     if (menu) *menu = mapping;
     return 8;
   }
@@ -157,13 +157,12 @@ bool ReentryMFD::ConsumeButton(int bt, int event) {
     return true;
   }
   if (bt == 2) {
-    page_ = page_ == Page::Status ? Page::Plan
-            : page_ == Page::Plan ? Page::Route : Page::Status;
+    page_ = page_ == Page::Status ? Page::Map : Page::Status;
     InvalidateButtons();
     InvalidateDisplay();
     return true;
   }
-  if ((bt == 6 || bt == 7) && (page_ == Page::Plan || page_ == Page::Route)) {
+  if ((bt == 6 || bt == 7) && page_ == Page::Map) {
     zoom(bt == 6 ? -1 : 1);
     return true;
   }
@@ -186,13 +185,11 @@ bool ReentryMFD::ConsumeKeyBuffered(DWORD key) {
     toggleEngage();
     return true;
   }
-  if ((page_ == Page::Plan || page_ == Page::Route) &&
-      (key == OAPI_KEY_EQUALS || key == OAPI_KEY_ADD)) {
+  if (page_ == Page::Map && (key == OAPI_KEY_EQUALS || key == OAPI_KEY_ADD)) {
     zoom(-1);
     return true;
   }
-  if ((page_ == Page::Plan || page_ == Page::Route) &&
-      (key == OAPI_KEY_MINUS || key == OAPI_KEY_SUBTRACT)) {
+  if (page_ == Page::Map && (key == OAPI_KEY_MINUS || key == OAPI_KEY_SUBTRACT)) {
     zoom(1);
     return true;
   }
@@ -207,8 +204,7 @@ bool ReentryMFD::ConsumeKeyBuffered(DWORD key) {
     return true;
   }
   if (key == OAPI_KEY_P) {
-    page_ = page_ == Page::Status ? Page::Plan
-            : page_ == Page::Plan ? Page::Route : Page::Status;
+    page_ = page_ == Page::Status ? Page::Map : Page::Status;
     InvalidateButtons();
     InvalidateDisplay();
     return true;
@@ -763,11 +759,21 @@ void ReentryMFD::zoom(int steps) {
   InvalidateDisplay();
 }
 
-void ReentryMFD::drawPlanView(oapi::Sketchpad *skp) {
+// The terminal detail, drawn ON TOP of the route map rather than on a page of
+// its own.
+//
+// There were two pages showing ground, and the project owner asked why: one map
+// is enough if the terminal phase's own geometry - the alignment circle, the
+// tangent, the threshold - simply appears on it once there is any. That is what
+// this does. It shares the caller's MapFrame, so the two never disagree about
+// scale, orientation or where the vehicle is; before, one drew in the runway's
+// frame and the other in its own, and the same turn read differently on each.
+void ReentryMFD::drawTerminalDetail(oapi::Sketchpad *skp, const MapFrame &map) {
   deorb::adapter::VesselContext &ctx = deorb::adapter::System::instance().context(pV);
   const deorb::terminal::ITerminal *terminal = ctx.autopilot.terminalStrategy();
   if (!terminal) return;
   const deorb::terminal::Diagnostics &d = terminal->diagnostics();
+  if (d.hacRadius <= 0.0) return;  // nothing decided yet
 
   const int left = charWidth_;
   const int right = static_cast<int>(W) - charWidth_;
@@ -777,40 +783,14 @@ void ReentryMFD::drawPlanView(oapi::Sketchpad *skp) {
 
   char text[64];
 
-  // Nothing to draw until the terminal phase has an opinion. Saying so is
-  // better than an empty box, which reads as a broken display rather than as
-  // a page that is not applicable yet.
-  if (d.hacRadius <= 0.0) {
-    skp->SetTextColor(GetDefaultColour(1));
-    skp->Text(left, top, "PLAN VIEW", 9);
-    skp->Text(left, top + lineHeight_ * 2, "no alignment path yet", 21);
-    skp->SetTextColor(GetDefaultColour(1));
-    skp->Text(left, top + lineHeight_ * 3, "available in the terminal phase", 31);
-    return;
-  }
-
-  // The moving map: the vehicle at the centre, up is where it is pointing.
-  //
   // The terminal phase reports positions in the RUNWAY's frame - x along the
-  // landing direction, y to its right - so the offsets from the vehicle are
+  // landing direction, y to its right - so an offset from the vehicle is
   // rotated by the angle between the vehicle's heading and the runway's, and
-  // the map draws them like any other point.
-  //
-  // What this replaces auto-scaled to fit the vehicle, the whole alignment
-  // circle and the threshold, and centred on the middle of them. That is a
-  // chart, and a chart re-centres and re-scales under the pilot every frame:
-  // the same turn read differently at a hundred kilometres and at two, and
-  // nothing on the glass stayed where it had been.
+  // then handed to the shared map like any other point.
   const double runwayHeading = ctx.autopilot.target().heading;
   const double relativeHeading = ctx.state.heading - runwayHeading;
   const double cosRel = std::cos(relativeHeading);
   const double sinRel = std::sin(relativeHeading);
-
-  // Enough ground to hold the vehicle, the whole alignment circle and the
-  // threshold, until the pilot takes the zoom over.
-  const double want = 2.4 * std::max(std::max(std::fabs(d.vehicleX), std::fabs(d.vehicleY)),
-                                     d.hacRadius + 2000.0);
-  const MapFrame map = mapFrame(mapWidth(want));
 
   auto place = [&](double x, double y, int &px, int &py) {
     // From the runway frame to the vehicle's: how far ahead of it and how far
@@ -1033,11 +1013,15 @@ void ReentryMFD::drawPlanView(oapi::Sketchpad *skp) {
     // Everything else is built from those two, which is the only way to be sure
     // the nose points where the vehicle is going.
     //
-    // vehicleHeading is measured from the landing direction, and the landing
-    // direction is +x in the runway frame, which this view draws upwards. So a
-    // vehicle on runway heading has forward = (0, -1) on screen: straight up.
-    const double h = d.vehicleHeading;
-    const double fx = std::sin(h), fy = -std::cos(h);
+    // Forward is straight up. On this map up is the vehicle's own heading, so
+    // the symbol for the vehicle cannot point anywhere else.
+    //
+    // It used to be built from vehicleHeading, which is measured from the
+    // LANDING direction - correct while this page drew the runway frame with
+    // the landing direction upwards, and wrong from the moment the map turned
+    // to the vehicle instead. The nose then sat at the angle between the two,
+    // which at Habana is sixty degrees.
+    const double fx = 0.0, fy = -1.0;
     const double pxv = -fy, pyv = fx;  // f rotated right, screen y being down
 
     const int tipX = vx + static_cast<int>(1.8 * size * fx);
@@ -1091,10 +1075,8 @@ bool ReentryMFD::Update(oapi::Sketchpad *skp) {
     return true;
   }
 
-  if (page_ == Page::Plan) {
-    drawPlanView(skp);
-  } else if (page_ == Page::Route) {
-    drawRoutePage(skp);
+  if (page_ == Page::Map) {
+    drawMapPage(skp);
     return true;
   }
 
@@ -1117,7 +1099,7 @@ OAPI_MSGTYPE ReentryMFD::MsgProc(UINT msg, UINT mfd, WPARAM wparam, LPARAM lpara
   return 0;
 }
 
-void ReentryMFD::drawRoutePage(oapi::Sketchpad *skp) {
+void ReentryMFD::drawMapPage(oapi::Sketchpad *skp) {
   deorb::adapter::VesselContext &ctx = deorb::adapter::System::instance().context(pV);
   const deorb::plan::FlightPlan &plan = ctx.autopilot.flightPlan();
 
@@ -1126,7 +1108,7 @@ void ReentryMFD::drawRoutePage(oapi::Sketchpad *skp) {
   const int top = lineHeight_ * 2;
   const int bottom = static_cast<int>(H) - lineHeight_ * 2;
   skp->SetTextColor(GetDefaultColour(1));
-  skp->Text(left, lineHeight_ / 2, "ROUTE", 5);
+  skp->Text(left, lineHeight_ / 2, "MAP", 3);
 
   if (plan.boundaries.size() < 2) {
     skp->Text(left, top + lineHeight_, "no flight plan yet", 18);
@@ -1230,6 +1212,12 @@ void ReentryMFD::drawRoutePage(oapi::Sketchpad *skp) {
     }
   }
 
+  // And the terminal phase's own geometry, once it has any: the alignment
+  // circle, the tangent it is flying to, the threshold and the strip. On the
+  // same map and in the same frame, so the picture gains detail as the flight
+  // gets close rather than switching to a different picture.
+  drawTerminalDetail(skp, map);
+
   // The runway: the plan's last boundary sits on it.
   {
     const deorb::plan::BoundaryState &end = plan.boundaries.back();
@@ -1245,10 +1233,15 @@ void ReentryMFD::drawRoutePage(oapi::Sketchpad *skp) {
     const int x = px(ctx.state.lat, ctx.state.lon);
     const int y = py(ctx.state.lat, ctx.state.lon);
     skp->Ellipse(x - 3, y - 3, x + 3, y + 3);
-    const double h = ctx.state.heading;
-    const int hx = x + static_cast<int>(12.0 * std::sin(h));
-    const int hy = y - static_cast<int>(12.0 * std::cos(h));
-    skp->Line(x, y, hx, hy);
+
+    // Straight up, always, because up IS the vehicle's heading on this map.
+    //
+    // This used to be built from sin and cos of the absolute heading, which is
+    // a north-up construction and was left behind when the map turned. It then
+    // pointed off by exactly the angle the map had been rotated by - at Habana,
+    // whose runway lies on 060, the tick sat at two o'clock for the whole
+    // flight while the vehicle was flying straight up the screen.
+    skp->Line(x, y, x, y - 12);
   }
 
   // The numbers a route page owes: how far and how far off.

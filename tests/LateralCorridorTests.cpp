@@ -182,3 +182,153 @@ TEST(TheCorridorWidthIsTheOnlyThingThatDecidesTheWeave) {
   CHECK(signAt(wide, -30000.0) == 1);
   CHECK(signAt(narrow, -30000.0) == -1);
 }
+
+// The reversal has to be commanded EARLY, and the edge cases of "early" are
+// where a lead term goes wrong.
+//
+// Switching at the edge itself was flown and measured on the Habana deorbit of
+// 2026-08-31: four reversals commanded exactly on a 50 km edge, and the vehicle
+// ran to 115.6, 220.0, 204.0 and 192.9 km - the largest 4.4 times the band it
+// was supposed to be holding. The corridor width was controlling nothing; the
+// roll inertia was.
+
+namespace {
+
+// A state in a REAL TURN, taken from the Habana entry of 2026-08-31 at
+// t = 4300 s: 1451 m/s at 42 km, where the flown bank was 31 degrees.
+//
+// The high, fast state the tests above use is wings-level and cannot be used
+// here: at 5000 m/s and 70 km the vertical channel needs more lift than the
+// vehicle has, cos(bank) clamps at one, and the commanded bank is exactly zero.
+// A vehicle with no turn has nothing to reverse and correctly gets no lead, so
+// a lead test flown from there measures nothing.
+VehicleState inATurn(double metresLeftOfLine) {
+  VehicleState s;
+  s.mass = 13100.0;
+  s.groundSpeed = 1451.0;
+  s.airspeed = 1451.0;
+  s.altitude = 42000.0;
+  s.radius = kRadius + s.altitude;
+  s.mach = 4.8;
+  s.heading = 90.0 * kDeg;
+  s.fpa = -2.0 * kDeg;
+  s.dragAccel = 4.2;
+  s.liftAccel = 5.0;
+  s.dynPressure = 2600.0;
+  s.density = 2.5e-3;
+  s.aoa = 12.0 * kDeg;
+  s.lat = metresLeftOfLine / kRadius;
+  s.lon = 0.5;
+  return s;
+}
+
+// A state that is heading OUT of the corridor at a stated angle, at a stated
+// distance to the left of the line, in a real turn.
+VehicleState leaving(double metresLeftOfLine, double outwardDeg) {
+  VehicleState s = inATurn(metresLeftOfLine);
+  // Left of an eastbound line, so heading NORTH of east is heading further out.
+  s.heading = (90.0 - outwardDeg) * kDeg;
+  return s;
+}
+
+int signFor(guidance::DragProfileGuidance &g, const VehicleState &s) {
+  Target target;
+  target.valid = true;
+  target.lat = 0.0;
+  target.lon = 1.0;
+  target.heading = 90.0 * kDeg;
+  const nav::NavSolution nav = nav::solve(s, target, earth());
+  g.update(s, nav, target, 0.1);
+  return g.diagnostics().bankSign;
+}
+
+}  // namespace
+
+TEST(TheReversalIsCommandedBeforeTheEdgeWhenTheVehicleIsLeaving) {
+  guidance::DragProfileGuidance g = configured();
+
+  // Established in a real turn first. The prediction is made for the bank the
+  // vehicle is actually flying, so a vehicle that has not banked yet gets no
+  // lead - correctly, since it has no turn to reverse - and the first reversal
+  // out of wings level is late by one roll time. Flying a few cycles is what
+  // establishes it, and it is what flight does.
+  for (int i = 0; i < 300; ++i) signFor(g, leaving(-80000.0, -8.0));
+
+  // Walk outwards and find where the sign actually flips. The number is not
+  // guessed here: what is asserted is that it flips STRICTLY INSIDE the edge,
+  // by about the excursion the law predicts, and never so early that the weave
+  // collapses onto the centreline.
+  double flippedAt = 0.0;
+  for (double y = 20000.0; y <= 60000.0; y += 250.0) {
+    if (signFor(g, leaving(y, 8.0)) == 1) {
+      flippedAt = y;
+      break;
+    }
+  }
+  CHECK(flippedAt > 0.0);              // it does reverse
+  CHECK(flippedAt < kCorridor);        // and before the edge, which is the point
+  CHECK(flippedAt > 0.5 * kCorridor);  // but not so early it stops being a weave
+
+  // The lead is published, positive, no larger than the corridor, and it is
+  // what moved the switch: the two agree to the resolution of the sweep.
+  const double lead = g.diagnostics().aimLead;
+  CHECK(lead > 0.0);
+  CHECK(lead <= kCorridor + 1e-9);
+  CHECK_NEAR(flippedAt, kCorridor - lead, 500.0);
+}
+
+TEST(ComingBackTowardsTheLineNeedsNoLeadAtAll) {
+  guidance::DragProfileGuidance g = configured();
+
+  // Left of the line but heading back towards it: a lead here would reverse the
+  // sign early and start the hunt the whole design is meant to end.
+  for (int i = 0; i < 300; ++i) signFor(g, leaving(80000.0, 8.0));
+  VehicleState back = leaving(30000.0, -8.0);  // south of east: closing
+  signFor(g, back);
+  CHECK_NEAR(g.diagnostics().aimLead, 0.0, 1e-9);
+  CHECK(g.diagnostics().bankSign == 1);  // held, not flipped again
+}
+
+TEST(TheLeadCannotSwallowTheWholeCorridor) {
+  guidance::DragProfileGuidance g = configured();
+
+  // Almost no air: the arrest term divides by a lateral acceleration that is
+  // not there. Unclamped it returns thousands of kilometres and the vehicle
+  // would reverse on the centreline every cycle - a shimmy, not a weave.
+  VehicleState thin = leaving(1000.0, 20.0);
+  thin.dragAccel = 0.0;
+  thin.liftAccel = 0.0;
+  thin.dynPressure = 0.0;
+  signFor(g, thin);
+  CHECK(g.diagnostics().aimLead <= kCorridor + 1e-9);
+
+  // With the lead at the full corridor the edge is zero, so the sign follows
+  // which side of the LINE the vehicle is on, and it is still a decision rather
+  // than a NaN or a hold-for-ever.
+  CHECK(g.diagnostics().bankSign == 1 || g.diagnostics().bankSign == -1);
+}
+
+TEST(TheLeadSurvivesTheDegenerateStates) {
+  guidance::DragProfileGuidance g = configured();
+
+  // Exactly on the line, exactly along it: nothing outward, so nothing to lead.
+  VehicleState onLine = onEntry(0.0);
+  signFor(g, onLine);
+  CHECK_NEAR(g.diagnostics().aimLead, 0.0, 1e-9);
+
+  // Stopped. Every term that divides by speed or by drag has to survive it.
+  VehicleState stopped = onEntry(20000.0);
+  stopped.groundSpeed = 0.0;
+  stopped.airspeed = 0.0;
+  stopped.dragAccel = 0.0;
+  signFor(g, stopped);
+  CHECK(g.diagnostics().aimLead >= 0.0);
+  CHECK(g.diagnostics().aimLead <= kCorridor + 1e-9);
+
+  // Straight across the line at ninety degrees, which is the largest outward
+  // rate there is.
+  VehicleState across = leaving(10000.0, 90.0);
+  for (int i = 0; i < 200; ++i) signFor(g, across);
+  CHECK(g.diagnostics().aimLead > 0.0);
+  CHECK(g.diagnostics().aimLead <= kCorridor + 1e-9);
+}

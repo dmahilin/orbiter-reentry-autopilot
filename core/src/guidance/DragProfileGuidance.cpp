@@ -48,6 +48,12 @@ namespace {
 // solution to mean anything.
 constexpr double kMinDrag = 1e-3;  // [m/s^2]
 
+// Below this the arrest distance in the lateral lead is meaningless: dividing
+// the outward rate by a lateral acceleration that is not there returns thousands
+// of kilometres, which the clamp to the corridor would then swallow in silence.
+// Named so the degenerate case is visible.
+constexpr double kMinLateralAccel = 0.01;  // [m/s^2]
+
 // Largest azimuth offset the range recovery may ask the lateral loop to hold.
 //
 // A geometric break-even, not a tuned value, and it contains no vehicle
@@ -160,20 +166,83 @@ void DragProfileGuidance::updateBankSign(const VehicleState &state,
     diagnostics_.aimCrossTrack = across;
     diagnostics_.aimCorridor = aimCorridor_;
 
+    // Reverse on where the vehicle WILL BE, not on where it is.
+    //
+    // Switching at the edge is switching too late, and by a factor rather than
+    // by a little. When the command comes the vehicle is still pointing
+    // outward: the bank has to roll through zero to the other side, and only
+    // then does the heading start closing. Every second of that is flown
+    // further out.
+    //
+    // MEASURED on the Habana deorbit of 2026-08-31, corridor +-50 km: the four
+    // reversals were commanded exactly on the edge and the vehicle then ran to
+    // 115.6, 220.0, 204.0 and 192.9 km - overshoots of 65.6, 170.0, 154.0 and
+    // 142.9 km, the largest 4.4 times the edge it was supposed to hold. The
+    // width was not controlling anything; the roll inertia was.
+    //
+    // So the law reverses when the PREDICTED excursion reaches the edge. The
+    // prediction has no new constant in it. Lateral acceleration in a banked
+    // glide is the horizontal component of the lift the vehicle already has,
+    // D*(L/D)*sin(bank); the roll takes 2*bank/rate to cross to the mirror
+    // bank; the vehicle drifts v*sin(psi) throughout, and once the new bank is
+    // in, closing the heading error psi costs a further v^2 sin^2(psi) over
+    // twice that acceleration. Every term is a state or a profile figure.
+    // How fast the crosstrack itself is growing.
+    //
+    // crossTrackToLine counts a point positive to the LEFT of the line's
+    // course, so its rate is the component of velocity along that same left
+    // normal - which points at the course minus ninety degrees. That component
+    // is -v sin(heading - course), and the minus sign is the whole of it: with
+    // it the wrong way round the law reads a vehicle leaving the corridor as
+    // one returning to it and never leads at all.
+    const double outward = -state.groundSpeed * std::sin(
+        nav::wrapPi(state.heading - aimLineBearing_));
+
+    double lead = 0.0;
+    if (outward * across > 0.0) {
+      // Only when the vehicle is moving AWAY from the line. Coming back it
+      // needs no lead at all, and adding one there would reverse early and
+      // start the hunt this is meant to end.
+      const double bank = std::fabs(commandedBank_);
+      const double rollRate = vehicle_.maxBankRate > 0.0 ? vehicle_.maxBankRate : 0.1;
+      const double rollTime = 2.0 * bank / rollRate;
+
+      // The attitude the vehicle IS flying, not the one it was asked for: the
+      // lift available to turn with is the lift it has now.
+      const double lateralAccel = state.dragAccel *
+                                  vehicle_.aero.liftToDrag(state.mach, state.aoa) *
+                                  std::sin(bank);
+      const double drift = std::fabs(outward) * rollTime;
+      const double arrest = lateralAccel > kMinLateralAccel
+                                ? outward * outward / (2.0 * lateralAccel)
+                                : 0.0;
+      lead = drift + arrest;
+
+      // Never more than the corridor itself. A lead larger than the band would
+      // demand a reversal before the vehicle has left the centre, which is not
+      // a weave but a shimmy - and it is exactly what happens deep in the
+      // entry, where the drag is small and the arrest term runs away.
+      lead = std::min(lead, aimCorridor_);
+    }
+
+    const double edge = aimCorridor_ - lead;
+
     // Positive is to the LEFT of the line's course, so a vehicle out there has
     // to turn right to come back, and a positive bank sign turns it right.
-    if (across > aimCorridor_) {
+    if (across > edge) {
       bankSign_ = 1;
-    } else if (across < -aimCorridor_) {
+    } else if (across < -edge) {
       bankSign_ = -1;
     }
 
     diagnostics_.bankSign = bankSign_;
-    diagnostics_.lateralReversalPending = std::fabs(across) > aimCorridor_;
+    diagnostics_.aimLead = lead;
+    diagnostics_.lateralReversalPending = std::fabs(across) > edge;
     return;
   }
   diagnostics_.aimCrossTrack = 0.0;
   diagnostics_.aimCorridor = 0.0;
+  diagnostics_.aimLead = 0.0;
 
   const double deadband = std::max(params_.azimuthDeadband(state.groundSpeed), deadbandFloor);
 

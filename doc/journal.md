@@ -611,3 +611,146 @@ OUT of the zone until further notice.
 Also today: every plan boundary carries a position at last, the MFD grew a
 ROUTE page, and the requirement plus the step-by-step implementation plan with
 its validation numbers went into doc/capture-zone-plan.md.
+
+## 2026-08-30, later - the zone in code, and what flying it found
+
+Implemented the capture-zone plan step by step. Nine steps, each with a gate,
+each gate measured rather than argued.
+
+The geometry went in first and reproduced every number the owner had reviewed as
+a drawing - the two fitting paths broken into arc, tangent and cone, the four
+pressure bands, the zone extent at four speeds, the window at the aim cell - on
+the first run of the tests. Costs, measured rather than assumed: one membership
+test 6.3 us, so it runs every cycle; a full 301x301 aim search 574 ms, so it
+does not, and it is a plan-time call made once.
+
+Three things the drawings could not have shown, all found by measuring:
+
+THE WIDEST WINDOW IS A RIDGE, not a point. It lies where the corridor's reach
+equals what the pressure floor allows, which is a curve of constant track, and
+from the real 100 km state the eight widest cells differ by 16 m of window out
+of 25618 while lying 150 km apart along it. Taking the maximum takes whichever
+the scan reached first. The aim now takes the NEAREST of the windows that match
+the widest to within a tolerance, which is stable where the bare maximum is not:
+at 1, 5 and 10 per cent the aim moves 9 km and its heading 0.1 degrees.
+
+THE PLAN WAS DRAWING A LINE TO SOMEWHERE ELSE. Boundary positions were laid out
+along the runway centreline extended backwards for the whole length of the
+entry. Over a hundred kilometres that is a fair description of an approach; over
+ten thousand it put the entry interface in the South Atlantic at 51.9 S 27.0 W
+while the vehicle was over the Pacific at 18.2 N 175.2 E. Above the aim the plan
+now runs back along the great circle from the vehicle to the aim, which puts the
+entry interface 25 km from where the vehicle actually is.
+
+THE ENTRY WAS BYPASSING ITS OWN HANDOVER. Found by flying the gate, not by
+reading the code. DragProfile::phaseForVelocity returned Phase::Taem below the
+interface speed; the guidance adopted it, the autopilot copied it, and
+isEntryPhase(Taem) is false - so the entry branch was skipped and the terminal
+strategy ran directly, without handover() ever being asked again and without
+terminal_->reset() ever running. Invisible for as long as handover() fired at
+the same speed. The moment the handover was gated on the zone the two disagreed
+and the label won: on the forty kilometre entry the window shut at t=120.8 s and
+the vehicle was in TAEM by t=124.8 with handover() answering false throughout.
+
+A reference profile knows a speed and nothing about where the vehicle is. It is
+in no position to say which phase the flight is in.
+
+Flown, the same scenario before and after that one fix:
+
+    landed +977 m along, +33 m off centreline    cost 7522.03
+    landed +562 m along,  +2 m off centreline    cost  111.15
+
+and the handover moved from 700 m/s with the window shut to 678 m/s with the
+vehicle inside a window of 15293 to 31046 m - the entry going on flying until
+the zone would have it, which is the whole point of the gate. Two metres off the
+centreline is the best landing this project has recorded.
+
+MEASURED AND OPEN, for the owner. The entry reference delivers 700 m/s at
+37167 m of height while the window at the aim tops out at 31470 m: it arrives
+5697 m ABOVE the ceiling of the zone it is supposed to end in. The plan says so
+before a single flight, which is what the plan is for. The three candidate
+levers - releasing the 40 degree attitude below Mach 8, retuning the profile's
+ending, lowering the interface speed - are a decision about intent and not one
+to take quietly.
+
+ALSO MEASURED, and not yet acted on: the zone at a fixed slice speed charges the
+WHOLE fitting turn at that speed. At 700 m/s the turn radius is 59.5 km, so
+inside about 83 km of the runway no tangent exists at all and the window shuts -
+while the real vehicle decelerates through the turn and fits it easily. That is
+why the window shut at t=120.8 and reopened lower down. The gate still works,
+because the entry simply keeps flying until the zone reopens, but the zone is
+conservative near the field by exactly this assumption.
+
+Two smaller defects fixed on the way. The approach report was flushed once
+behind a boolean set at engage, so everything appended later - the approach
+candidates, and the new handover-failsafe line - never reached the log at all;
+it now flushes whatever is new. And the planner test fixture never set
+approach_bank_limit, so the capture zone in the planner could not compute a turn
+radius, answered nothing, and every planner test was quietly exercising the
+fallback.
+
+## 2026-08-31 - the reversal learns to lead, and the deorbit lands
+
+The owner flew Habana by hand in the renderer, landed, and said the glider had
+only just reached the glide slope on its lift-to-drag. The recording agreed: it
+arrived at handover with a 19.7 km energy DEFICIT, never opened the speedbrake
+once, and glided at 105-147 m/s from forty kilometres out.
+
+Then the sharper observation, and it turned out to be the whole thing. Asked of
+the corridor law: when the weave reaches +-A and you reverse, the trajectory
+still has to turn round, and the offset keeps growing while it does - so does
+the vehicle not overshoot?
+
+MEASURED on that flight, corridor +-50 km. Four reversals, each commanded
+exactly on the edge, and the vehicle then ran to 115.6, 220.0, 204.0 and
+192.9 km. Overshoots of 65.6, 170.0, 154.0 and 142.9 km; the largest 4.4 times
+the band it was supposed to be holding. The corridor width was not controlling
+anything. The roll inertia was, and it is why every long entry has been
+finishing at the width of the corridor rather than inside it.
+
+The law now reverses on the PREDICTED excursion rather than the present one,
+and the prediction contains no new constant: lateral acceleration is
+D*(L/D)*sin(bank), the roll across takes 2*bank/rate, the vehicle drifts at
+v sin(psi) throughout, and arresting the heading afterwards costs a further
+v^2 sin^2(psi) over twice that acceleration. It switches at A minus that.
+
+Flown, same scenario, headless:
+
+    switching at the edge      landed  +203 m along,  +2 off   cost 1725.85
+    switching on the prediction landed +593 m along,  +1 off   cost  118.70
+
+Two sign errors were made getting there and both were caught by measuring rather
+than by reasoning. The outward rate is the component of velocity along the
+line's LEFT normal, which is MINUS v sin(heading - course); written without the
+minus the law read a departing vehicle as a returning one and never led at all.
+And the first edge-case test asserted a reversal at a guessed 30 km when the
+predicted excursion was 7.3 km, so the true switch was at 42.7 - the test was
+rewritten to assert the property and check that the switch and the published
+lead agree, which is the thing worth pinning.
+
+Four edge cases are now tests: leaving, returning (no lead, or the hunt starts),
+vanishing air where the arrest term runs away and must be clamped to the
+corridor, and the degenerate states - on the line, stopped, ninety degrees
+across. One of them exposed that the high fast fixture the older tests use is
+wings-level: at 5000 m/s and 70 km the vertical channel wants more lift than the
+vehicle has, cos(bank) clamps at one, the commanded bank is exactly zero, and a
+vehicle with no turn correctly gets no lead. The lead tests were moved onto a
+state taken from the flight itself, 1451 m/s at 42 km where the flown bank was
+31 degrees.
+
+Also today, and the reason the deorbit could be flown at all: the headless
+failures of Habana were never a guidance defect. The replan at the entry
+interface searches the capture zone on the grid the zone was validated at, 301
+cells, and that costs 574 ms - inside ONE frame, at a time acceleration of five
+hundred. Measured: a single step of 303.5 s, across which the vehicle went from
+93 km holding forty degrees to 56 km tumbling at 154.7. In flight the search now
+uses 121 cells and the longest step is 105.6 s. The same flight with a graphics
+client, where batch warp is off, had been reaching the runway all along.
+
+And the terminal machinery: "on final" is a state now rather than a comparison
+of lengths - the old test asked whether straight was shorter than round, which
+is always true because the alignment IS the surcharge; the energy gate is off
+the turn entry, because the arc is the absorber and refusing it when there is
+surplus takes the instrument away exactly when it is wanted; and the acquisition
+leg picks its tangent by checking both candidates instead of from a sign that
+chose the touch point beyond the rollout.

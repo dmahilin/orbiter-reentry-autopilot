@@ -73,18 +73,25 @@ class ReentryMFD : public MFD2 {
   // because an MFD has no dialogs, and because choosing a runway is something a
   // pilot does while looking at the plan view and the energy - not in a modal
   // box that hides both.
-  enum class Page { Status = 0, Plan = 1, Route = 2, Site = 3 };
+  // ONE page that draws ground, not two.
+  //
+  // There were two - a plan view in the runway's frame and a route map in its
+  // own - and the project owner asked what the second was for. Nothing: the
+  // terminal phase's geometry belongs on the same map as everything else and
+  // simply appears on it once there is any. Two frames of the same ground meant
+  // the same turn read differently on each, and half the glass showed a page
+  // that was not applicable yet.
+  enum class Page { Status = 0, Map = 1, Site = 2 };
 
   void drawStatusBlock(oapi::Sketchpad *skp, int &line);
   void drawDragProfile(oapi::Sketchpad *skp, int top,
                        const deorb::guidance::IGuidance *g, double radius);
-  void drawPlanView(oapi::Sketchpad *skp);
 
   // The whole route on one small screen: the flight plan's boundary positions
   // joined along great circles, the vehicle where it actually is, the runway
   // where it actually is. Nothing here computes guidance; it reads the plan the
   // autopilot already built and draws it.
-  void drawRoutePage(oapi::Sketchpad *skp);
+  void drawMapPage(oapi::Sketchpad *skp);
   void drawSitePage(oapi::Sketchpad *skp);
 
   // The frame both horizontal pages are drawn in.
@@ -122,6 +129,11 @@ class ReentryMFD : public MFD2 {
   };
 
   MapFrame mapFrame(double acrossMetres) const;
+
+  // The terminal phase's own geometry - alignment circle, tangent, threshold -
+  // drawn on the caller's map so the two cannot disagree about scale or
+  // orientation. Draws nothing until that phase has decided anything.
+  void drawTerminalDetail(oapi::Sketchpad *skp, const MapFrame &map);
 
   // How wide the map is, across the full width of the screen.
   //
