@@ -261,9 +261,18 @@ bool Autopilot::engage(const VehicleState &state) {
   zone_ = plan::CaptureZone{};
   zoneWindow_ = plan::CaptureWindow{};
   zoneMember_ = false;
+  route_ = plan::Route{};
+  routeTracking_ = terminal::RouteTrackerState{};
+  routeEnergy_ = terminal::RouteEnergyState{};
+  routeChosen_ = false;
+  routeTracker_.configure(profile_, planet_);
+  routeEnergyLoop_.configure(profile_, planet_);
   if (haveRunway_) {
     const terminal::HacGeometry hac = terminal_->hacGeometry();
-    if (hac.valid()) zone_.configure(profile_, planet_, hac, runway_);
+    if (hac.valid()) {
+      zone_.configure(profile_, planet_, hac, runway_);
+      routeBuilder_.configure(profile_, planet_, profile_.guidance, hac, runway_);
+    }
   }
 
   nav_ = nav::solve(state, target_, planet_);
@@ -600,6 +609,80 @@ void Autopilot::disengage() {
   status_ = "DISENGAGED";
 }
 
+void Autopilot::updateRoute(const VehicleState &state) {
+  // THE ROUTE, from the moment the attitude stops being thermal protection.
+  //
+  // Above the hold Mach there is nothing here to do: the bank is the drag
+  // loop's only lever and the attitude is not the guidance's to spend, which is
+  // the owner's hard limit. Below it the levers change hands, and this is where
+  // that happens.
+  if (!routeBuilder_.ready() || !guidance_) return;
+  const double holdMach = profile_.entryAoaHoldMach;
+  if (!(holdMach > 0.0) || state.mach >= holdMach) {
+    if (guidance_) guidance_->setRouteCommand(false, 0.0, 0.0, 0.0, 0.0);
+    return;
+  }
+
+  // CHOSEN ONCE. The discrete part - which end, which side of it, which way the
+  // first turn goes - is decided here and never again, because re-choosing it
+  // mid-flight is what the old machinery did and why the vehicle swung between
+  // plans and crossed the approach axis twice on the flight that began this
+  // rewrite.
+  if (!routeChosen_) {
+    route_ = routeBuilder_.build(state.lat, state.lon, state.heading, state.groundSpeed,
+                                 state.altitude, preferredEnd_);
+    if (!route_.valid) return;
+    routeChosen_ = true;
+
+    char line[192];
+    std::snprintf(line, sizeof(line),
+                  "route: end %d side %+d turn %+d, join %.1f km, track %.0f km, band %.2f%s",
+                  route_.runwayEnd, route_.coneSide, route_.firstTurn,
+                  route_.joinDistance / 1000.0, route_.totalLength / 1000.0,
+                  route_.bandPosition, route_.admissible ? "" : " - NOT ADMISSIBLE");
+    approachReport_.emplace_back(line);
+  }
+
+  // RE-SOLVED EVERY CYCLE while the vehicle is still ahead of the final turn.
+  // One dimension, one equation, and it is what absorbs the error the vehicle
+  // arrives with: surplus pushes the join out, a shortfall pulls it in. Once
+  // the vehicle is ON the final turn the circle must stop moving underneath it.
+  if (!routeTracking_.onFinalTurn) {
+    const plan::Route resolved = routeBuilder_.resolveJoin(
+        route_, state.lat, state.lon, state.heading, state.groundSpeed, state.altitude);
+    if (resolved.valid) route_ = resolved;
+  }
+
+  double px = 0.0, py = 0.0;
+  routeBuilder_.toPlane(state.lat, state.lon, px, py);
+  routeTracking_ = routeTracker_.update(route_, px, py, state.heading, state.groundSpeed);
+
+  const double g = nav::gravity(planet_, planet_.meanRadius);
+  const double energyHeight = (state.altitude - planet_.meanRadius - runway_.elevation) +
+                              state.groundSpeed * state.groundSpeed / (2.0 * g);
+
+  // The attitude the entry's own schedule wants, which this loop trims rather
+  // than replaces: the schedule still says where the attitude belongs.
+  const guidance::DragProfile *reference = guidance_->dragProfile();
+  const double scheduled =
+      reference ? reference->aoaAt(state.groundSpeed) : profile_.taemAoa;
+  routeEnergy_ = routeEnergyLoop_.update(route_, energyHeight, state.mach, scheduled);
+
+  if (!routeTracking_.valid) {
+    guidance_->setRouteCommand(false, 0.0, 0.0, 0.0, 0.0);
+    return;
+  }
+
+  // What the entry still has to fly, turns included. The terminal part of the
+  // route belongs to the phase after this one, so it is not charged here - the
+  // same split the guidance has always made with terminalRange_, but measured
+  // along the path rather than along a great circle that charges for no turn.
+  const double entryRemaining = std::max(routeTracking_.remaining - route_.terminalLength, 0.0);
+
+  guidance_->setRouteCommand(true, routeTracking_.commandedBank, routeEnergy_.aoa,
+                             routeEnergy_.speedbrake, entryRemaining);
+}
+
 void Autopilot::buildPlan(const VehicleState &state) {
   // The whole flight, planned once per trajectory the vehicle is actually on.
   //
@@ -789,6 +872,8 @@ Command Autopilot::update(const VehicleState &state, double dt) {
   }
 
   if (isEntryPhase(phase_)) {
+    updateRoute(state);
+
     // The plan is made again the moment the entry actually begins, and once.
     //
     // "When the burn ends" is not that moment. On the Habana deorbit the burn

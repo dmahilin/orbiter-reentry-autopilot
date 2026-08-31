@@ -20,6 +20,10 @@
 #include "deorb/core/nav/Runway.h"
 #include "deorb/core/nav/Wind.h"
 #include "deorb/core/plan/CaptureZone.h"
+#include "deorb/core/plan/Route.h"
+#include "deorb/core/plan/RouteBuilder.h"
+#include "deorb/core/terminal/RouteEnergy.h"
+#include "deorb/core/terminal/RouteTracker.h"
 #include "deorb/core/plan/Planner.h"
 #include "deorb/core/terminal/ApproachSelector.h"
 #include "deorb/core/terminal/ITerminal.h"
@@ -156,6 +160,16 @@ class Autopilot {
   // This is a measurement and not yet a decision: step 6 makes the handover
   // fire on it. Recorded from the first flight so that when the handover does
   // move onto it there is already a history of what it would have said.
+  // THE ROUTE, for the MFD to draw and the recorder to keep.
+  //
+  // The owner's requirement of 2026-08-31: what is drawn must be the path the
+  // autopilot actually plans to fly, not a decorative circle nobody intends to
+  // use. So the route is published rather than reconstructed by anyone.
+  const plan::Route &route() const { return route_; }
+  const terminal::RouteTrackerState &routeTracking() const { return routeTracking_; }
+  const terminal::RouteEnergyState &routeEnergy() const { return routeEnergy_; }
+  const plan::RouteBuilder &routeBuilder() const { return routeBuilder_; }
+
   const plan::CaptureWindow &zoneWindow() const { return zoneWindow_; }
   bool inCaptureZone() const { return zoneMember_; }
 
@@ -170,6 +184,11 @@ class Autopilot {
   // and again the moment a deorbit burn ends - see the definition for why the
   // second call is not the re-planning this design deliberately does without.
   void buildPlan(const VehicleState &state);
+
+  // Chooses the route once, when the attitude becomes free, then re-solves the
+  // join every cycle and hands the guidance the answers. What is frozen and
+  // what is not is set out in doc/taem-route-plan.md.
+  void updateRoute(const VehicleState &state);
 
   // Whether the plan has been remade at the entry interface. A flight that
   // engages already inside the atmosphere sets it on its first entry cycle and
@@ -197,6 +216,19 @@ class Autopilot {
 
   // The zone, configured once at engagement because it is a property of the
   // runway and the vehicle and nothing that happens in flight changes it.
+  // The route machinery. The builder chooses and re-solves, the tracker turns
+  // the route into a bank and the energy channel into an attitude and a brake.
+  plan::RouteBuilder routeBuilder_;
+  terminal::RouteTracker routeTracker_;
+  terminal::RouteEnergy routeEnergyLoop_;
+  plan::Route route_;
+  terminal::RouteTrackerState routeTracking_;
+  terminal::RouteEnergyState routeEnergy_;
+
+  // Chosen once, at the moment the attitude becomes free. Everything after that
+  // is a re-solve of the join alone - see doc/taem-route-plan.md.
+  bool routeChosen_ = false;
+
   plan::CaptureZone zone_;
   plan::CaptureWindow zoneWindow_;
   bool zoneMember_ = false;
