@@ -59,11 +59,14 @@ constexpr double kBandTarget = 0.30;
 }  // namespace
 
 void RouteBuilder::configure(const VehicleProfile &profile, const PlanetModel &planet,
-                             const terminal::HacGeometry &hac, const nav::Runway &runway) {
+                             const GuidanceParams &guidance, const terminal::HacGeometry &hac,
+                             const nav::Runway &runway) {
   ready_ = false;
   vehicle_ = profile;
   planet_ = planet;
+  guidance_ = guidance;
   hac_ = hac;
+  profile_.configure(guidance, planet, profile);
   if (!runway.valid || !hac.valid()) return;
 
   const Target ends[2] = {runway.target(0), runway.target(1)};
@@ -149,6 +152,23 @@ double RouteBuilder::bandHalfWidth(double trackLength) const {
   return terminal::corridorHalfWidth(vehicle_, planet_, hac_, trackLength);
 }
 
+void RouteBuilder::entryRangeBand(double fromSpeed, double radius, double &shortest,
+                                  double &longest) const {
+  shortest = 0.0;
+  longest = 0.0;
+  const double vEnd = guidance_.taemVelocity;
+  if (!(fromSpeed > vEnd) || !(radius > 0.0)) return;
+
+  // The footprint itself, which is the same object the deorbit burn is accepted
+  // against, so the route cannot disagree with the burn about what the entry
+  // can fly. Its edges ARE the two ends of the profile scale: minRange at the
+  // maximum scale, where most drag covers least ground, and maxRange at the
+  // minimum.
+  const guidance::Footprint fp = profile_.footprint(fromSpeed, radius);
+  shortest = fp.minRange;
+  longest = fp.maxRange;
+}
+
 void RouteBuilder::joinCircle(const Approach &a, double joinDistance, double &cx, double &cy,
                               double &radius, int &direction, double &exitX,
                               double &exitY) const {
@@ -172,7 +192,7 @@ void RouteBuilder::joinCircle(const Approach &a, double joinDistance, double &cx
 
 void RouteBuilder::addCandidates(const Approach &a, double joinDistance, double px, double py,
                                  double hx, double hy, double speed, double energy,
-                                 std::vector<Route> &out) const {
+                                 double radius, std::vector<Route> &out) const {
   double cx = 0.0, cy = 0.0, r2 = 0.0, ex = 0.0, ey = 0.0;
   int d2 = 1;
   joinCircle(a, joinDistance, cx, cy, r2, d2, ex, ey);
@@ -246,17 +266,54 @@ void RouteBuilder::addCandidates(const Approach &a, double joinDistance, double 
       arc2.entrySpeed = seamSpeed(joinDistance);
       route.legs.push_back(arc2);
 
-      // The track the energy is priced against includes the glide slope itself,
-      // because that is what glideSlopeAltitude is a function of.
       route.totalLength = length + joinDistance;
 
-      const double need = requiredEnergy(route.totalLength);
-      const double half = bandHalfWidth(route.totalLength);
-      route.dissipationLeast = need - half;
-      route.dissipationMost = need + half;
+      // THE ROUTE IS PRICED IN TWO PIECES, joined at the terminal interface.
+      //
+      // The owner found the need for this by asking what happens at Mach 7 and
+      // 30 km: the vehicle carries 257 km of energy height there, and the glide
+      // slope prices even a 300 km track at 110, so the planner refused a state
+      // it had just been given responsibility for. Measured against flown
+      // entries, the real trajectory sheds about one and a half times what a 20
+      // degree glide would over the same ground - the glide slope is simply the
+      // wrong model above roughly Mach 3.
+      //
+      // The TERMINAL part is the last turn and the glide slope. The vehicle
+      // arrives at the start of it on the reference, so its energy is settled
+      // by construction and it offers no freedom. The ENTRY part is everything
+      // above - the first arc and the tangent - and that is where the choosing
+      // happens, because the profile scale is the entry's own lever and the
+      // route length is what has to fit inside what that lever can fly.
+      route.terminalLength = arc2.length + joinDistance;
+      route.entryLength = arc1.length + line.length;
+
+      double shortest = 0.0, longest = 0.0;
+      entryRangeBand(speed, radius, shortest, longest);
+
       route.energyAvailable = energy;
-      route.admissible = energy >= route.dissipationLeast && energy <= route.dissipationMost;
-      route.bandPosition = half > 0.0 ? (energy - route.dissipationLeast) / (2.0 * half) : 0.0;
+      route.pricedAsEntry = longest > shortest;
+
+      if (route.pricedAsEntry) {
+        // The band is in GROUND TRACK rather than in energy, because that is
+        // the quantity the profile scale moves and the one the route has.
+        route.dissipationLeast = shortest;
+        route.dissipationMost = longest;
+        route.admissible = route.entryLength >= shortest && route.entryLength <= longest;
+        // Zero at the clean end and one at full drag, the same orientation the
+        // glide-slope band uses: a route as long as the stretched profile can
+        // fly leaves nothing for a shortfall, and one as short as full drag can
+        // fly leaves nothing for a surplus.
+        route.bandPosition = (longest - route.entryLength) / (longest - shortest);
+      } else {
+        // Already below the interface, and then the glide slope is the whole
+        // story and prices it the way it always did.
+        const double need = requiredEnergy(route.totalLength);
+        const double half = bandHalfWidth(route.totalLength);
+        route.dissipationLeast = need - half;
+        route.dissipationMost = need + half;
+        route.admissible = energy >= route.dissipationLeast && energy <= route.dissipationMost;
+        route.bandPosition = half > 0.0 ? (energy - route.dissipationLeast) / (2.0 * half) : 0.0;
+      }
 
       out.push_back(route);
     }
@@ -277,6 +334,7 @@ std::vector<Route> RouteBuilder::candidates(double lat, double lon, double headi
   // Energy above the runway, as a height: what is there to be spent.
   const double energy =
       (altitude - planet_.meanRadius - elevation_) + speed * speed / (2.0 * gravity_);
+  const double radius = altitude > 0.0 ? altitude : planet_.meanRadius;
 
   for (int i = 0; i < 4; ++i) {
     const Approach &a = approaches_[i];
@@ -290,7 +348,7 @@ std::vector<Route> RouteBuilder::candidates(double lat, double lon, double headi
       const double joinDistance =
           hac_.finalDistance - (hac_.finalDistance - kJoinFloor) * step / kJoinSteps;
       if (joinDistance < kJoinFloor - 1.0) break;
-      addCandidates(a, joinDistance, px, py, hx, hy, speed, energy, out);
+      addCandidates(a, joinDistance, px, py, hx, hy, speed, energy, radius, out);
     }
   }
   return out;
@@ -320,9 +378,11 @@ Route RouteBuilder::build(double lat, double lon, double heading, double speed,
   const Route *nearest = nullptr;
   double nearestMiss = 0.0;
   for (const Route &r : all) {
-    const double miss = r.energyAvailable < r.dissipationLeast
-                            ? r.dissipationLeast - r.energyAvailable
-                            : r.energyAvailable - r.dissipationMost;
+    // Which quantity missed depends on which band was in force, and the two
+    // are not in the same units - one is ground track and the other is energy.
+    const double value = r.pricedAsEntry ? r.entryLength : r.energyAvailable;
+    const double miss = value < r.dissipationLeast ? r.dissipationLeast - value
+                                                   : value - r.dissipationMost;
     if (!nearest || miss < nearestMiss) {
       nearest = &r;
       nearestMiss = miss;

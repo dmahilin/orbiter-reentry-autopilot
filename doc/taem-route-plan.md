@@ -116,6 +116,52 @@ surplus beyond even the longest - out of scope for this version (the
 S-turn question returns there; the zone height steering added on
 2026-08-31 should make it rare).
 
+## The route is priced in two pieces, joined at the terminal interface
+
+Found by the owner on 2026-08-31 asking a question the first implementation
+answered wrongly: Mach 7, thirty kilometres up, a hundred kilometres from
+the runway - do we reach?
+
+We do not, and not by a little. Mach 7 there is 2114 m/s, so the vehicle
+carries 257.5 km of energy height, and the longest route the planner could
+build was 137.6 km of track whose band topped out at 66 km. Short by a
+factor of four.
+
+But the answer exposed a bigger fault than the case. Priced by the glide
+slope alone, EVERY state above roughly Mach 3 is refused - which is the
+whole domain TAEM was just given. Measured against flown entries:
+
+    Mach   height   range    energy   the glide slope prices
+     9.0    53 km   860 km   493 km          313 km
+     7.0    51 km   588 km   323 km          214 km
+     5.0    45 km   345 km   180 km          126 km
+     3.0    35 km   153 km    79 km           56 km
+
+The real trajectory sheds about one and a half times what a 20 degree glide
+would over the same ground, because it flies at forty degrees of attack high
+in the atmosphere. The glide slope is simply the wrong model up there.
+
+So the route is priced in two pieces, joined where this project already
+joins these two machines - at taemVelocity:
+
+  - ABOVE it, the drag profile's own footprint. minRange at the maximum
+    profile scale, maxRange at the minimum: exactly what the entry can fly
+    from this speed, and exactly the object the deorbit burn is accepted
+    against, so the route and the burn cannot disagree.
+  - BELOW it, the glide slope, as before.
+
+The terminal piece has no freedom in it: the vehicle arrives at the start of
+it on the reference by construction, so its energy is settled. All the
+choosing happens above, where the profile scale is the lever and the route
+length is what has to fit inside what that lever can fly. The band is
+therefore in GROUND TRACK above the interface and in ENERGY below it, and
+Route::pricedAsEntry says which.
+
+Nothing new was implemented for Mach 9 to 3. That segment already exists and
+works - it flew seven of seven onto the strip on 2026-08-31. What it gains
+is the route's true length, turns included, in place of a great circle
+range.
+
 ## One plan, computed once, drawn as computed
 
 The route is computed ONCE at TAEM start (Mach 9) and then flown.

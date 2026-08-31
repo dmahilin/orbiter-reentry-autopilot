@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "TestFramework.h"
+#include "deorb/core/GuidanceParams.h"
 #include "deorb/core/VehicleProfile.h"
 #include "deorb/core/nav/Nav.h"
 #include "deorb/core/nav/Runway.h"
@@ -86,7 +87,7 @@ plan::RouteBuilder builder() {
   const VehicleProfile profile = deltaGlider();
   const PlanetModel planet = earth();
   plan::RouteBuilder b;
-  b.configure(profile, planet, hacFor(profile, planet), slf());
+  b.configure(profile, planet, profile.guidance, hacFor(profile, planet), slf());
   CHECK(b.ready());
   return b;
 }
@@ -412,4 +413,62 @@ TEST(TheTangentOfTwoOrientedCirclesRunsTheWayBothAreFlown) {
   const plan::OrientedCircle big{0.0, 0.0, 5000.0, 1};
   const plan::OrientedCircle inside{100.0, 0.0, 1000.0, -1};
   CHECK(plan::orientedTangents(big, inside, out) == 0);
+}
+
+
+// The owner's question of 2026-08-31: Mach 7, thirty kilometres up, a hundred
+// from the runway - do we reach? The answer is no, and the point of the test is
+// that the planner now refuses it for the RIGHT reason.
+//
+// Priced by the glide slope alone this state is refused too, but so is every
+// state above about Mach 3, because the slope is the wrong model up there: the
+// vehicle carries 257 km of energy height at Mach 7 and the slope prices even a
+// 300 km track at 110. Priced against the drag profile's own footprint, the
+// refusal says what is actually wrong - a hundred kilometres of ground is far
+// less than the shortest track the entry can fly from that speed.
+TEST(MachSevenAtThirtyKilometresIsRefusedAgainstTheEntryFootprintNotTheGlideSlope) {
+  const plan::RouteBuilder b = builder();
+  const double speed = 7.0 * 302.0;  // the speed of sound near 30 km, measured
+  const double altitude = kRadius + 30000.0;
+
+  double shortest = 0.0, longest = 0.0;
+  b.entryRangeBand(speed, altitude, shortest, longest);
+
+  // The entry cannot be made to fly less than this much ground from Mach 7,
+  // however hard it brakes. A hundred kilometres is not in the running.
+  CHECK(shortest > 200000.0);
+  CHECK(longest > shortest);
+
+  double lat = 0.0, lon = 0.0, heading = 0.0;
+  onCentreline(100000.0, lat, lon, heading);
+  const plan::Route r = b.build(lat, lon, heading, speed, altitude);
+
+  CHECK(r.valid);
+  CHECK(!r.admissible);
+  CHECK(r.pricedAsEntry);
+  // Short of the band because the ROUTE is short, not because the energy is
+  // large: the vehicle would fly straight over the runway and out the far side.
+  CHECK(r.entryLength < r.dissipationLeast);
+}
+
+// And the same speed at a distance the entry can actually fly from is accepted,
+// which is what makes the refusal above a measurement rather than a wall.
+TEST(TheSameSpeedIsFlyableFromWhereTheEntryReallyIs) {
+  const plan::RouteBuilder b = builder();
+  const double speed = 7.0 * 302.0;
+  const double altitude = kRadius + 51000.0;  // where a flown entry is at Mach 7
+
+  double shortest = 0.0, longest = 0.0;
+  b.entryRangeBand(speed, altitude, shortest, longest);
+
+  // Placed in the middle of what the entry can fly, so a route exists.
+  double lat = 0.0, lon = 0.0, heading = 0.0;
+  onCentreline(0.5 * (shortest + longest), lat, lon, heading);
+  const plan::Route r = b.build(lat, lon, heading, speed, altitude);
+
+  CHECK(r.valid);
+  CHECK(r.admissible);
+  CHECK(r.pricedAsEntry);
+  CHECK(r.bandPosition >= 0.0);
+  CHECK(r.bandPosition <= 1.0);
 }

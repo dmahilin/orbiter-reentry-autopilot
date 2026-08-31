@@ -89,6 +89,18 @@ struct Route {
   // above the runway [J/kg expressed in metres], and where it falls in the
   // band. Zero at the clean end, one at the fully braked end; the selection
   // aims below the middle.
+  // The route split at the terminal interface. The entry flies the first and
+  // the terminal phase the second, and only the first has any freedom in it -
+  // see the two-piece pricing in RouteBuilder.
+  double entryLength = 0.0;
+  double terminalLength = 0.0;
+
+  // Which of the two models priced this candidate. True above the terminal
+  // interface, where the band is a range the drag profile can fly; false below
+  // it, where the band is an energy the glide slope can absorb. The units of
+  // dissipationLeast and dissipationMost follow this flag.
+  bool pricedAsEntry = false;
+
   double energyAvailable = 0.0;
   double bandPosition = 0.0;
   bool admissible = false;

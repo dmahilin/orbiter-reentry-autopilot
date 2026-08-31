@@ -36,6 +36,8 @@
 
 #include "deorb/core/Types.h"
 #include "deorb/core/VehicleProfile.h"
+#include "deorb/core/GuidanceParams.h"
+#include "deorb/core/guidance/DragProfile.h"
 #include "deorb/core/nav/Runway.h"
 #include "deorb/core/plan/Route.h"
 #include "deorb/core/terminal/HacGeometry.h"
@@ -45,8 +47,12 @@ namespace plan {
 
 class RouteBuilder {
  public:
+  // The guidance parameters come in because the route has to be priced ABOVE
+  // the terminal interface as well as below it, and only the drag profile knows
+  // what the entry can fly. See entryRangeBand.
   void configure(const VehicleProfile &profile, const PlanetModel &planet,
-                 const terminal::HacGeometry &hac, const nav::Runway &runway);
+                 const GuidanceParams &guidance, const terminal::HacGeometry &hac,
+                 const nav::Runway &runway);
 
   bool ready() const { return ready_; }
 
@@ -81,6 +87,27 @@ class RouteBuilder {
   double requiredEnergy(double trackLength) const;
   double bandHalfWidth(double trackLength) const;
 
+  // How much GROUND TRACK the entry can cover getting from this speed down to
+  // the terminal interface, at the two ends of the profile scale.
+  //
+  // This is the piece the route was missing and the owner found by asking a
+  // question the planner answered wrongly: at Mach 7 and 30 km the vehicle
+  // carries 257 km of energy height, and the glide slope prices even a 300 km
+  // track at 110. Priced by the glide slope alone every state above about Mach
+  // 3 is refused - which is the whole domain TAEM was just given. Measured
+  // against flown entries, the real trajectory dissipates about one and a half
+  // times what a 20 degree glide would over the same ground.
+  //
+  // So the route is priced in two pieces, joined where the project already
+  // joins these two machines: at taemVelocity. Above it the drag profile's own
+  // range integral, which is the same function the deorbit burn is accepted
+  // against; below it the glide slope.
+  //
+  // shortest is at the maximum profile scale - most drag, least ground covered
+  // - and longest at the minimum.
+  void entryRangeBand(double fromSpeed, double radius, double &shortest,
+                      double &longest) const;
+
  private:
   struct Approach {
     int end = 0;
@@ -95,11 +122,13 @@ class RouteBuilder {
                   double &radius, int &direction, double &exitX, double &exitY) const;
 
   void addCandidates(const Approach &a, double joinDistance, double px, double py,
-                     double hx, double hy, double speed, double energy,
+                     double hx, double hy, double speed, double energy, double radius,
                      std::vector<Route> &out) const;
 
   bool ready_ = false;
   VehicleProfile vehicle_;
+  GuidanceParams guidance_;
+  guidance::DragProfile profile_;
   PlanetModel planet_;
   terminal::HacGeometry hac_;
   Approach approaches_[4];
