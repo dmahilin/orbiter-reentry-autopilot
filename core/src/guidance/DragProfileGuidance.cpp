@@ -790,6 +790,27 @@ Command DragProfileGuidance::update(const VehicleState &state,
     speedbrakeWanted = std::clamp(
         rangeSolution_.requiredScale / params_.maxProfileScale - 1.0, 0.0, 1.0);
   }
+
+  // And on the capture zone's HEIGHT window, which is a different statement
+  // again. The range term above says the ground track is too short for the
+  // energy; this one says the energy is wrong for the PLACE the entry is about
+  // to hand over, even though the range works out. Both are about energy the
+  // bank cannot shed, and the brake is the only effector left for either.
+  //
+  // Measured on the owner's rendered Habana flight of 2026-08-31: handover on
+  // the failsafe 15 km above the window ceiling with the range fine, the
+  // alignment turn entered at 328 m/s against a 223 m/s holdable, and the
+  // vehicle drew two circles across the final approach axis and met the ground
+  // 17 km short. On an earlier headless flight of the same scenario the brake
+  // sat stowed for all 2608 samples the vehicle spent above the ceiling.
+  //
+  // Full brake at half the excess that flight carried. CANDIDATE, to be scored
+  // by the harness like every other gain.
+  if (zoneAvailable_ && zoneHeightExcess_ > 0.0) {
+    constexpr double kZoneExcessFullBrake = 7500.0;  // [m]
+    speedbrakeWanted = std::max(
+        speedbrakeWanted, std::clamp(zoneHeightExcess_ / kZoneExcessFullBrake, 0.0, 1.0));
+  }
   const double speedbrakeStep = kSpeedbrakeRate * std::max(dt, 0.0);
   commandedSpeedbrake_ +=
       std::clamp(speedbrakeWanted - commandedSpeedbrake_, -speedbrakeStep, speedbrakeStep);

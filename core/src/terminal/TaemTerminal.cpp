@@ -163,6 +163,19 @@ constexpr double kBankLimitPrefinal = 0.35;
 // overshoot of the spiral.
 constexpr double kTurnEntryMargin = 1.1;
 
+// The turn may begin somewhat above the exactly-holdable speed, because the
+// speed is still falling on the arc and the radius loop has the whole margin
+// between the nominal bank and the limit to correct with. Ten per cent: at the
+// measured entries of 214-226 m/s against a 223 m/s holdable this is the band
+// the seven on-the-strip flights actually used. CANDIDATE.
+constexpr double kTurnEntrySpeedMargin = 1.1;
+
+// Alignment required to hand the final straight a vehicle it can fly. Thirty
+// degrees is what the straight's second-order lateral loop arrests in the
+// first quarter of the final distance at these speeds; the flown failure
+// handed it a hundred, and that is a go-around, not a correction. CANDIDATE.
+constexpr double kTurnExitHeadingGate = 30.0 * kPi / 180.0;
+
 // What counts as already being on final at engagement: within this much of the
 // axis, pointing within this much of it, inside the final straight. CANDIDATES.
 // The lateral bound is what the pre-final loop can null comfortably in the
@@ -2025,7 +2038,26 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     // there produced an instant exit to PREFINAL - the Habana takeover - and
     // with the acquisition aim fixed to join the arc before the rollout point,
     // a zero here means the approach must be flown again, not abandoned.
-    if (distanceToCentre < kTurnEntryMargin * turnRadius && turnAngle > 0.0) {
+    // And on SPEED. The circle is only a path if the vehicle can hold it: the
+    // bank that holds radius r at speed v is atan(v^2 / (g r)), and past the
+    // turn bank limit the circle is not flyable at any command.
+    //
+    // Measured before this gate existed, on the owner's rendered Habana flight
+    // of 2026-08-31. The turn was entered at 328 m/s, where the circle needs 61
+    // degrees against a limit of 40; at 40 degrees and that speed the vehicle
+    // turns on a 13 km radius, twice the circle, so it was carried past the
+    // exit in a wide loop, handed to the final straight with a hundred degrees
+    // of heading error, and drew two full circles across the approach axis
+    // before meeting the ground 17 km short. The seven flights that landed on
+    // the strip all entered between 214 and 226 m/s - at the limit, because
+    // the acquire leg with the brake out sheds energy down to exactly what the
+    // circle can take. This gate does not slow anything; it refuses to start a
+    // manoeuvre that cannot be flown, and the acquire leg keeps aiming and
+    // keeps braking until it can.
+    const double holdableSpeed =
+        std::sqrt(g0 * turnRadius * std::tan(std::max(geometry_.turnBankLimit, 0.05)));
+    if (distanceToCentre < kTurnEntryMargin * turnRadius && turnAngle > 0.0 &&
+        speed <= kTurnEntrySpeedMargin * holdableSpeed) {
       leg_ = Leg::HacTurn;
     }
   }
@@ -2054,8 +2086,22 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
                                 : 0.0;
     const double rollOutSweep = 0.5 * turnRate * rollTime;
     if (turnAngle <= rollOutSweep) {
-      leg_ = Leg::Prefinal;
-      phase_ = Phase::Approach;
+      // Only ALIGNED. The sweep test says the geometry is used up; it does not
+      // say the vehicle is pointing down the runway, and on the flight above
+      // the two disagreed by a hundred degrees - the vehicle had been carried
+      // wide, its radial angle wandered until the sweep read small, and the
+      // final straight was handed a vehicle pointing away from the airfield.
+      // The straight's own loop is sized to remove hundreds of metres and a
+      // few degrees in the distance available, not a reversal, so handing it
+      // one converts a bad turn into a crash landing. A vehicle that leaves
+      // the turn misaligned goes back to ACQUIRE and flies the approach again:
+      // the same rule the reset uses, for the same reason.
+      if (std::fabs(frame.headingError) <= kTurnExitHeadingGate) {
+        leg_ = Leg::Prefinal;
+        phase_ = Phase::Approach;
+      } else {
+        leg_ = Leg::Acquire;
+      }
     }
   }
   // The flare begins when the vehicle is a flare height above the SHALLOW
@@ -3156,6 +3202,16 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
       // above uses the opposite sign for the opposite reason: it leaves the
       // alignment path rather than following it.
       bank = hacSide_ * (holdingBank + correction);
+
+      // The cone diagnostics, from the TURN leg as well. They were written
+      // only by the acquire leg, so the recording froze the moment the turn
+      // began - on the flight this file was corrected against, the bearing to
+      // the centre and the tangent offset sat at their last acquire values for
+      // the whole four-minute failure, exactly where they were needed most.
+      diagnostics_.bearingToHacCentre =
+          target.heading + std::atan2(toCentreY, toCentreX);
+      diagnostics_.tangentOffset = turnAngle;
+      diagnostics_.desiredHeading = target.heading;
       break;
     }
     case Leg::Prefinal:

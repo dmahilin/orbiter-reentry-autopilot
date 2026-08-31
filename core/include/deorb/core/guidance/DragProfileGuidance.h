@@ -42,7 +42,8 @@ class DragProfileGuidance : public IGuidance {
   void reset(const VehicleState &state, const nav::NavSolution &navSolution) override;
 
   void setTerminalRange(double range) override { terminalRange_ = range; }
-  void setCaptureZone(bool available, bool inside) override {
+  void setCaptureZone(bool available, bool inside, double heightExcess) override {
+    zoneHeightExcess_ = std::max(heightExcess, 0.0);
     zoneAvailable_ = available;
     inZone_ = inside;
   }
@@ -121,6 +122,7 @@ class DragProfileGuidance : public IGuidance {
   // every cycle; the handover reads them and nothing else does.
   bool zoneAvailable_ = false;
   bool inZone_ = false;
+  double zoneHeightExcess_ = 0.0;  // [m] above the zone's height window
 
   double aimLineLat_ = 0.0;
   double aimLineLon_ = 0.0;

@@ -176,7 +176,14 @@ class IGuidance {
   // available says whether there is a zone to be inside of at all. A flight
   // with no runway loaded has no zone, and then the handover falls back to the
   // speed alone rather than waiting for a condition that can never be met.
-  virtual void setCaptureZone(bool available, bool inside) = 0;
+  // heightExcess is how far ABOVE the zone's height window the vehicle is at
+  // its present position and speed, in metres; zero when inside, below, or
+  // when no window is open. It is the one number the entry can steer on to
+  // arrive INSIDE the window instead of merely reaching its ground track: the
+  // owner's rendered Habana flight of 2026-08-31 handed the terminal phase a
+  // vehicle 15 km above the window ceiling, and the alignment turn is not
+  // flyable with that much energy still aboard.
+  virtual void setCaptureZone(bool available, bool inside, double heightExcess) = 0;
 
   // What this strategy can reach from the given state: the range window and the
   // crossrange it can take out. The deorbit burn aims into this and nothing
