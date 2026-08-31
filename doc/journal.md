@@ -847,3 +847,71 @@ Both deorbit scenarios that reach the atmosphere late also had their harness
 deadlines corrected, for the second time today and for the same reason: the
 ignition point is thousands of seconds out and a 6000 s deadline cuts the run
 before the entry starts.
+
+### The roll integral could latch, and it held 41 degrees of bank for ten minutes
+
+The owner asked a plain question about the deorbit burn: should the moment of
+ignition not account for the vehicle having to reach the site by range. It
+already does - it is the range lever and the only one, and on the flight in
+question it aimed at 9786 km against a profile nominal of 9885 and hit its own
+target inside one per cent. Checking that is what turned up the real fault, and
+it was nowhere near the burn.
+
+From Mach 6.7 down to handover the guidance commanded wings level and the
+vehicle held 41.2 degrees of bank. Flat, for 4563 consecutive samples:
+
+    bank_cmd  -0.0 deg     r_dem   -0.0002 rad/s^2
+    bank_act -41.2 deg     aileron -0.001
+    bank_err -41.18 deg median, whole range -41.64 to -39.94
+
+Flatness is the clue. A dead controller, a wrong sign, a surface on its stop and
+a trim equilibrium all predict different shapes, and this shape is a straight
+line. At 4372 Pa the axis had 0.5035 rad/s^2 available and wn was 1.387 rad/s,
+so the proportional term alone was asking for -1.366 rad/s^2. Nothing else in
+the law can cancel that. The integral value that cancels it exactly is +0.512.
+
+Why it never resolves is the whole fault. Outside the linear band the integral
+is frozen rather than cleared, and cleared only where the command says a large
+error is a slew in progress - a flag set in exactly one place, the deorbit burn.
+In the atmosphere it is false, so out there the integral neither updates nor
+clears. Frozen with the sign that OPPOSES the error it cancels the proportional
+term, the loop demands nothing, the vehicle does not move, and the error can
+never fall back inside the band where the integral would be free again. The
+condition holds itself shut. Pitch and yaw were untouched throughout: their
+errors were inside the band, so their integrals stayed live.
+
+The cost was the flight. A quarter of the vertical lift is thrown away at 41
+degrees of bank; the vehicle sank, measured drag sat at 2.6 m/s^2 against a
+reference of 1.5, the range control saturated at its floor of 0.50 with 1417 km
+still to fly, and the entry handed over 1720 km short of the runway on the
+failsafe rather than in the capture zone.
+
+The escape already existed one branch away. The saturation freeze in the same
+function says in its own comment that unwinding is allowed even while saturated,
+and has a sign test for it. The band freeze had no such door. It has one now:
+out there the integral may unwind but not grow, and the product of the two signs
+is the whole test, because an integral opposing the error walks towards zero on
+error * dt and stops the instant it crosses.
+
+Flown, same scenario, same seed:
+
+    before   -666121 m along  +1540327 m off   cost 312544.75
+    after        +595 m along       +31 m off  cost    437.52
+
+After: |bank_err| median 0.02 degrees over 16963 entry samples, 7 of them above
+fifteen degrees. Handover at 700 m/s and 94.6 km from the runway, inside the
+capture zone, instead of at 595 m/s and 1720 km on the failsafe.
+
+Two things this invalidates. The systematic deorbit shortfall recorded above as
+"about one per cent of the entry range, scaling with the deep dive's extra
+energy cost" was measured on flights that all contained this latch, so the
+attribution to the dive is unsupported and the whole item goes back to being
+unmeasured. And the earlier claim in this session that a 50 995 m lateral miss
+was the +-50 km corridor showing through was two numbers that happened to match,
+which the owner said at the time and was right about.
+
+The recording could not answer any of this on its own. The roll loop published
+its demand and nothing else - no authority, no integrator state, no measured
+rate - while pitch has had all three since the day a pitch problem needed
+diagnosing. That gap is why this took a flight and an afternoon instead of one
+line of a file, and it is closed: r_avail, r_int and r_rate are now columns.
