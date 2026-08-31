@@ -247,7 +247,7 @@ void FlightRecorder::start(const std::string &vesselName) {
                // line, the corridor half width, how far ahead the reversal
                // leads, which way the sign is set, and whether a reversal is
                // due at this instant.
-               "aim_cross,aim_corr,aim_lead,bank_sign,rev_pend\n");
+               "aim_cross,aim_corr,aim_lead,aim_exc,bank_sign,rev_pend,lat_pos\n");
   oapiWriteLogV("DeorbMFD: flight recorder writing %s", path_.c_str());
 }
 
@@ -320,15 +320,17 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
   // nowhere, so the one loop that decides where the vehicle ends up across its
   // track could not be read back from any recording - the same gap that hid the
   // roll integral, on the loop that inherited the suspicion from it.
-  double aimCross = 0.0, aimCorr = 0.0, aimLead = 0.0;
-  int bankSign = 0, revPending = 0;
+  double aimCross = 0.0, aimCorr = 0.0, aimLead = 0.0, aimExc = 0.0;
+  int bankSign = 0, revPending = 0, posLaw = 0;
   if (dpg) {
     const guidance::Diagnostics &d = dpg->diagnostics();
     aimCross = d.aimCrossTrack;
     aimCorr = d.aimCorridor;
     aimLead = d.aimLead;
+    aimExc = d.aimExcursion;
     bankSign = d.bankSign;
     revPending = d.lateralReversalPending ? 1 : 0;
+    posLaw = d.lateralPositionLaw ? 1 : 0;
   }
 
   double hacR = 0.0, hacTrim = 0.0, eErr = 0.0, qMin = 0.0;
@@ -385,7 +387,7 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                "%.0f,%.0f,%.0f,%.2f,"
                "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,"
                "%.3f,%d,%d,%d,%d,%.4f,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,"
-               "%.4f,%.0f,%.0f,%.1f,%d,%.5f,%.3f,%.1f,%.1f,%.1f,%.1f,%.5f,%.0f,%.0f,%d,%.0f,%.0f,%.5f,%.5f,%.5f,%.0f,%.0f,%.0f,%d,%d\n",
+               "%.4f,%.0f,%.0f,%.1f,%d,%.5f,%.3f,%.1f,%.1f,%.1f,%.1f,%.5f,%.0f,%.0f,%d,%.0f,%.0f,%.5f,%.5f,%.5f,%.0f,%.0f,%.0f,%.0f,%d,%d,%d\n",
                simt, state.lat * kRadToDeg, state.lon * kRadToDeg, state.altitude,
                // The datum, and the height that is actually regulated.
                //
@@ -517,7 +519,7 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                // rate. Without these three the flat 41 degree bank error of
                // 2026-08-31 could not be attributed to anything.
                effectors.rollAvail, effectors.rollIntegral, effectors.rollRate,
-               aimCross, aimCorr, aimLead, bankSign, revPending);
+               aimCross, aimCorr, aimLead, aimExc, bankSign, revPending, posLaw);
 }
 
 }  // namespace adapter

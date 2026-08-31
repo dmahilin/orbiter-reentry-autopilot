@@ -67,7 +67,29 @@ struct Diagnostics {
   // heading closes. The law switches at aimCorridor - aimLead, and the
   // difference is not small - measured, switching at the edge itself let the
   // vehicle run to 4.4 times it.
-  double aimLead = 0.0;          // [m]
+  double aimLead = 0.0;          // [m], zero unless the position law is flying
+
+  // The same prediction, published whichever law is flying, because it is also
+  // the test that decides WHICH law flies: the position law is used only where
+  // the excursion fits inside the corridor. Capped at 1e9 so a recording stays
+  // numeric when the vehicle has no lateral acceleration at all.
+  double aimExcursion = 0.0;     // [m]
+
+  // Which of the two lateral laws is flying.
+  //
+  // The position law holds a corridor about the aim line. It can only do that
+  // where the vehicle can arrest its outward motion inside the corridor, and at
+  // entry speed it cannot: measured on 2026-08-31, the vehicle spent 5.6 per
+  // cent of one entry inside its own +-50 km corridor, wandering to 369 km
+  // either side, with a reversal "pending" for 97 per cent of the flight and
+  // three reversals actually taken. The corridor was not a band; it was a line
+  // the vehicle crossed on the way past.
+  //
+  // So above the crossover the AZIMUTH law flies instead - a deadband on the
+  // heading error, scheduled on speed, which is a quantity the vehicle can
+  // hold. The crossover needs no constant of its own: it is aimLead against
+  // aimCorridor, the predicted excursion against the band it has to fit in.
+  bool lateralPositionLaw = false;
 
   // Whether the range demand is flyable at all, and by how much it is not.
   //

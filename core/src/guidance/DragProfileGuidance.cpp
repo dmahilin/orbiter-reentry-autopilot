@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace deorb {
@@ -52,6 +53,7 @@ constexpr double kMinDrag = 1e-3;  // [m/s^2]
 // the outward rate by a lateral acceleration that is not there returns thousands
 // of kilometres, which the clamp to the corridor would then swallow in silence.
 // Named so the degenerate case is visible.
+constexpr double kNoOutwardRate = 1e-6;  // [m/s]
 constexpr double kMinLateralAccel = 0.01;  // [m/s^2]
 
 // Largest azimuth offset the range recovery may ask the lateral loop to hold.
@@ -198,12 +200,15 @@ void DragProfileGuidance::updateBankSign(const VehicleState &state,
     const double outward = -state.groundSpeed * std::sin(
         nav::wrapPi(state.heading - aimLineBearing_));
 
-    double lead = 0.0;
-    if (outward * across > 0.0) {
-      // Only when the vehicle is moving AWAY from the line. Coming back it
-      // needs no lead at all, and adding one there would reverse early and
-      // start the hunt this is meant to end.
-      const double bank = std::fabs(commandedBank_);
+    // The excursion the vehicle will add AFTER the command to reverse: the
+    // drift while the bank rolls across, plus the distance it takes to stop the
+    // outward rate once the new bank is in. It is computed whichever way the
+    // vehicle is going, because it is now two things at once - the lead the
+    // position law reverses on, and the test of whether the position law can be
+    // used at all.
+    const double bank = std::fabs(commandedBank_);
+    double excursion = std::numeric_limits<double>::infinity();
+    {
       const double rollRate = vehicle_.maxBankRate > 0.0 ? vehicle_.maxBankRate : 0.1;
       const double rollTime = 2.0 * bank / rollRate;
 
@@ -213,36 +218,88 @@ void DragProfileGuidance::updateBankSign(const VehicleState &state,
                                   vehicle_.aero.liftToDrag(state.mach, state.aoa) *
                                   std::sin(bank);
       const double drift = std::fabs(outward) * rollTime;
-      const double arrest = lateralAccel > kMinLateralAccel
-                                ? outward * outward / (2.0 * lateralAccel)
-                                : 0.0;
-      lead = drift + arrest;
-
-      // Never more than the corridor itself. A lead larger than the band would
-      // demand a reversal before the vehicle has left the centre, which is not
-      // a weave but a shimmy - and it is exactly what happens deep in the
-      // entry, where the drag is small and the arrest term runs away.
-      lead = std::min(lead, aimCorridor_);
+      if (lateralAccel > kMinLateralAccel) {
+        excursion = drift + outward * outward / (2.0 * lateralAccel);
+      } else if (std::fabs(outward) < kNoOutwardRate) {
+        // No acceleration to turn with AND nothing to turn: the vehicle is
+        // running along the line, so there is no excursion to predict and the
+        // missing acceleration decides nothing. Written out because the
+        // quotient below is 0/0 here, and reading that as "cannot be brought
+        // back at any distance" would hand a vehicle that is exactly on course
+        // to the wrong law.
+        excursion = drift;
+      }
     }
 
-    const double edge = aimCorridor_ - lead;
+    // Published finite. An excursion of infinity is honest - it means the
+    // vehicle has no lateral acceleration at all and cannot be brought back by
+    // any distance - but a recording with "inf" in a column is a recording that
+    // will not parse, and the point of this column is to be read.
+    diagnostics_.aimExcursion = std::min(excursion, 1.0e9);
+    diagnostics_.aimLead = 0.0;
 
-    // Positive is to the LEFT of the line's course, so a vehicle out there has
-    // to turn right to come back, and a positive bank sign turns it right.
-    if (across > edge) {
-      bankSign_ = 1;
-    } else if (across < -edge) {
-      bankSign_ = -1;
+    // THE CROSSOVER, and it is the whole of the owner's decision of 2026-08-31.
+    //
+    // A corridor law reverses on POSITION, and that only means something where
+    // the vehicle can stop itself inside the corridor. At entry speed it
+    // cannot, and the first recording that ever contained the lateral state
+    // said so without ambiguity: over one entry the vehicle was inside its own
+    // +-50 km corridor for 5.6 per cent of the samples, its median offset from
+    // the line was 239 km and its worst 369, a reversal was "pending" for 97.1
+    // per cent of the flight, and three reversals were taken in the whole
+    // descent. The width decided nothing. What set the amplitude was how fast
+    // the vehicle can turn, and the stated band was a line it crossed on the
+    // way past.
+    //
+    // Worse than useless, it was harmful: where the weave happens to be when
+    // the energy runs out is then the lateral miss, and the same scenario flown
+    // twice gave +31 m and +46 km.
+    //
+    // So the position law flies only when the predicted excursion FITS in the
+    // corridor. Above that the azimuth law flies - a deadband on the heading
+    // error, scheduled on speed, which is a quantity this vehicle can actually
+    // hold. The crossover introduces no constant: it is the excursion against
+    // the corridor, both already computed, and it falls where the position law
+    // stops being able to do its job.
+    //
+    // The clamp that used to stand here, lead = min(lead, corridor), was this
+    // same comparison used to hide the answer instead of act on it. When it
+    // bound, the edge went to zero and the law asked for a reversal at the
+    // centre line - and it bound for most of every entry.
+    if (!(excursion < aimCorridor_)) {
+      diagnostics_.lateralPositionLaw = false;
+      diagnostics_.bankSign = bankSign_;
+    } else {
+      diagnostics_.lateralPositionLaw = true;
+
+      // Coming back towards the line needs no lead at all, and adding one there
+      // would reverse early and start the hunt the lead exists to end.
+      const double lead = outward * across > 0.0 ? excursion : 0.0;
+      const double edge = aimCorridor_ - lead;
+      diagnostics_.aimLead = lead;
+
+      // Positive is to the LEFT of the line's course, so a vehicle out there
+      // has to turn right to come back, and a positive bank sign turns it
+      // right.
+      if (across > edge) {
+        bankSign_ = 1;
+      } else if (across < -edge) {
+        bankSign_ = -1;
+      }
+
+      diagnostics_.bankSign = bankSign_;
+      diagnostics_.lateralReversalPending = std::fabs(across) > edge;
+      return;
     }
-
-    diagnostics_.bankSign = bankSign_;
-    diagnostics_.aimLead = lead;
-    diagnostics_.lateralReversalPending = std::fabs(across) > edge;
-    return;
+    // Falls through to the azimuth law below, with the corridor numbers left
+    // published so a recording shows what the position law would have seen.
+  } else {
+    diagnostics_.aimCrossTrack = 0.0;
+    diagnostics_.aimCorridor = 0.0;
+    diagnostics_.aimLead = 0.0;
+    diagnostics_.aimExcursion = 0.0;
+    diagnostics_.lateralPositionLaw = false;
   }
-  diagnostics_.aimCrossTrack = 0.0;
-  diagnostics_.aimCorridor = 0.0;
-  diagnostics_.aimLead = 0.0;
 
   const double deadband = std::max(params_.azimuthDeadband(state.groundSpeed), deadbandFloor);
 

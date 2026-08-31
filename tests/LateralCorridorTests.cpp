@@ -63,6 +63,13 @@ VehicleState onEntry(double metresLeftOfLine) {
   s.fpa = -0.5 * kDeg;
   s.dragAccel = 8.0;
   s.liftAccel = 6.0;
+  // The entry attitude. It was left at zero here for as long as the lateral
+  // law only needed a position and a heading, and that stopped being true when
+  // the law started asking how hard the vehicle can turn: at zero angle of
+  // attack this airframe has no lift, so it has no lateral acceleration, and a
+  // vehicle that cannot turn is correctly refused the position law. Forty
+  // degrees is the attitude the entry is actually flown at.
+  s.aoa = 40.0 * kDeg;
   s.dynPressure = 2000.0;
   s.density = 1.6e-4;
   s.lat = metresLeftOfLine / kRadius;
@@ -326,9 +333,45 @@ TEST(TheLeadSurvivesTheDegenerateStates) {
   CHECK(g.diagnostics().aimLead <= kCorridor + 1e-9);
 
   // Straight across the line at ninety degrees, which is the largest outward
-  // rate there is.
+  // rate there is - and therefore the case the position law cannot serve. The
+  // excursion it would need is far past the corridor, so the azimuth law takes
+  // over and there is no lead to apply.
   VehicleState across = leaving(10000.0, 90.0);
   for (int i = 0; i < 200; ++i) signFor(g, across);
-  CHECK(g.diagnostics().aimLead > 0.0);
-  CHECK(g.diagnostics().aimLead <= kCorridor + 1e-9);
+  CHECK(!g.diagnostics().lateralPositionLaw);
+  CHECK_NEAR(g.diagnostics().aimLead, 0.0, 1e-9);
+  CHECK(g.diagnostics().aimExcursion > kCorridor);
+}
+
+// The crossover between the two lateral laws, which is the one thing that
+// decides whether the corridor means anything at a given speed.
+//
+// It carries no constant. The position law flies where the predicted excursion
+// FITS in the corridor and the azimuth law flies where it does not, so the
+// switch falls exactly where holding a position stops being possible. Measured
+// on the entry of 2026-08-31, before this existed: the vehicle was inside its
+// stated +-50 km corridor for 5.6 per cent of one descent and wandered to 369
+// km either side, with a reversal pending 97 per cent of the time.
+TEST(ThePositionLawFliesOnlyWhereItsExcursionFitsTheCorridor) {
+  guidance::DragProfileGuidance g = configured();
+
+  // Barely leaving the line: a small outward rate is arrested in metres, so the
+  // corridor is holdable and the position law has it.
+  // Two hundred steps because the bank the prediction uses is the one the
+  // guidance settled on, and it takes that long to settle. With the bank still
+  // at zero there is no lateral acceleration and no turn to predict, which is
+  // true and is not what this test is about.
+  VehicleState gentle = leaving(10000.0, 0.2);
+  for (int i = 0; i < 200; ++i) signFor(g, gentle);
+  CHECK(g.diagnostics().lateralPositionLaw);
+  CHECK(g.diagnostics().aimExcursion < kCorridor);
+
+  // Leaving hard: the excursion runs past the band, so the azimuth law takes
+  // the sign and the corridor numbers are still published for the record.
+  VehicleState hard = leaving(10000.0, 40.0);
+  for (int i = 0; i < 200; ++i) signFor(g, hard);
+  CHECK(!g.diagnostics().lateralPositionLaw);
+  CHECK(g.diagnostics().aimExcursion > kCorridor);
+  CHECK_NEAR(g.diagnostics().aimCorridor, kCorridor, 1e-9);
+  CHECK(g.diagnostics().bankSign == 1 || g.diagnostics().bankSign == -1);
 }
