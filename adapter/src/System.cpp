@@ -176,18 +176,14 @@ double batchTimeWarp(bool headless, const VehicleState &state, const Command &co
   constexpr double kCoastStepCeiling = 1.67;   // rendered, 100x at 60 frames
   constexpr double kAirStepCeiling = 0.167;    // rendered, 10x at 60 frames
   constexpr double kCoastAltitude = 90000.0;
-  // IN VACUUM THE CEILING IS THE TARGET, in air it is a bound on one.
-  //
-  // Written as a bound on both, it never once bound in vacuum: the default
-  // target is 0.02 s and the coast ceiling is 1.67, so the minimum of the two
-  // is always the target and the coast ran at an air-sized step. That is a
-  // coast of thousands of seconds flown eighty times more finely than it needs,
-  // and it is why a single slow frame could drop the acceleration to one out
-  // there - reported from the cockpit on 2026-09-01. Nothing is being
-  // integrated finely up there because nothing is happening: no air, no
-  // control, a Kepler arc.
-  target = state.altitude > kCoastAltitude ? kCoastStepCeiling
-                                           : std::min(target, kAirStepCeiling);
+  // REVERTED on 2026-09-01. Making the ceiling the target in vacuum is
+  // probably right - a Kepler coast needs no fine integration - but it was
+  // changed together with the frame-rate estimator and the pair made the
+  // throughput worse, not better: the Habana deorbit flew a thousand seconds
+  // in two minutes of wall clock. Both go back until one of them can be
+  // measured on its own.
+  target = std::min(target, state.altitude > kCoastAltitude ? kCoastStepCeiling
+                                                            : kAirStepCeiling);
 
   // The coast ceiling only applies while the vehicle will STILL BE coasting at
   // the end of the step. Otherwise the step is capped by the time left to the
@@ -877,21 +873,20 @@ void System::step(double simt, double simdt) {
       {
         const double warpNow = oapiGetTimeAcceleration();
         if (simdt > 0.0 && warpNow > 0.0 && wallSeconds() - ctx.lastWarpChange > 0.5) {
-          // A PEAK HOLD ON THE WALL DURATION OF A FRAME, decaying over about a
-          // second. Rises the instant a frame is slow, because that is the
-          // frame the acceleration has to survive, and falls back gently so a
-          // single outlier costs a second of caution rather than the flight.
+          // REVERTED to the filtered mean on 2026-09-01.
           //
-          // The first version of this took the worst frame of a whole second
-          // outright, which collapsed the acceleration to one on a single slow
-          // frame - visible in the vacuum coast, where it is pure waste.
-          const double now = wallSeconds();
-          const double frameWall = simdt / warpNow;
-          const double elapsed = ctx.slowestFrameAt > 0.0 ? now - ctx.slowestFrameAt : 0.0;
-          const double decayed = ctx.slowestFrameWall * std::exp(-std::max(elapsed, 0.0));
-          ctx.slowestFrameWall = std::max(frameWall, decayed);
-          ctx.slowestFrameAt = now;
-          ctx.frameRate = ctx.slowestFrameWall > 0.0 ? 1.0 / ctx.slowestFrameWall : 0.0;
+          // The reasoning for a peak hold stands and the owner's rule stands
+          // with it - the harness may not deliver a step the simulator would
+          // not - but two attempts at it both cost more than they bought. Worst
+          // of a whole second collapsed the acceleration to one on a single
+          // slow frame; a peak hold with a second of decay, changed at the same
+          // time as the vacuum target, left the Habana deorbit flying a
+          // thousand seconds in two minutes of wall clock. What survives is the
+          // DIAGNOSTIC: the delivered step is in the log line, so the next
+          // attempt is judged on a number instead of on an argument.
+          const double sample = warpNow / simdt;
+          ctx.frameRate = ctx.frameRate > 0.0 ? ctx.frameRate + 0.1 * (sample - ctx.frameRate)
+                                              : sample;
         }
       }
 

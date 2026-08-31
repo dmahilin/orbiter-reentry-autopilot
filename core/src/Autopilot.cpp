@@ -697,8 +697,19 @@ void Autopilot::updateRoute(const VehicleState &state, double dt) {
   // along the path rather than along a great circle that charges for no turn.
   const double entryRemaining = std::max(routeTracking_.remaining - route_.terminalLength, 0.0);
 
-  guidance_->setRouteCommand(true, routeTracking_.commandedBank, routeEnergy_.aoa,
-                             routeEnergy_.speedbrake, entryRemaining);
+  // COMPUTED AND PUBLISHED, BUT NOT FLOWN, as of 2026-09-01.
+  //
+  // The first flight with the route in command was a clear regression: two
+  // vehicles destroyed, Habana eighteen thousand kilometres out, and only the
+  // two scenarios that start below the route's domain landed at all. Until that
+  // is understood the levers stay where they were, and the route is still
+  // built, tracked and priced every cycle so it appears in the recordings and
+  // can be read against what the old machinery actually did.
+  //
+  // Turning it back on is one line, and it is the line to change once the
+  // recordings say why.
+  (void)entryRemaining;
+  guidance_->setRouteCommand(false, 0.0, 0.0, 0.0, 0.0);
 }
 
 void Autopilot::buildPlan(const VehicleState &state) {

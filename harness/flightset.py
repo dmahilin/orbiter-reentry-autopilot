@@ -181,8 +181,23 @@ def kill_orbiter():
 def fly(orbiter, scenario, deadline, step, wall_limit):
     """Run one scenario headless and return the recording path, or None."""
     csv_path = os.path.join(orbiter, "deorb_flight_DeltaGlider.csv")
-    if os.path.exists(csv_path):
-        os.remove(csv_path)
+
+    # An Orbiter from a previous case can still hold the recording open for a
+    # moment after it is killed, and Windows refuses the delete rather than
+    # queueing it. Killing again and waiting is the whole fix; giving up here
+    # aborts a set that had nothing wrong with it, which cost two runs on
+    # 2026-09-01.
+    for attempt in range(10):
+        if not os.path.exists(csv_path):
+            break
+        try:
+            os.remove(csv_path)
+            break
+        except OSError:
+            kill_orbiter()
+            time.sleep(1.0)
+    else:
+        return None, "the previous recording could not be deleted; something still holds it"
 
     env = dict(os.environ)
     env["DEORB_AUTOENGAGE"] = "1"
