@@ -754,3 +754,71 @@ the turn entry, because the arc is the absorber and refusing it when there is
 surplus takes the instrument away exactly when it is wanted; and the acquisition
 leg picks its tangent by checking both candidates instead of from a sign that
 chose the touch point beyond the rollout.
+
+## 2026-08-31, evening - the burn learns what capture costs
+
+The owner flew the SLF deorbit in the renderer, watched it overfly the Cape and
+land three thousand kilometres beyond, and asked the question that reframed the
+whole manoeuvre: why does the solver compute an impulse that cannot brake the
+vehicle on the first pass? Then the design, theirs: find the impulse such that
+the vehicle, holding the agreed limits, arrives in the valid TAEM zone - an
+energy approach. And the refusal rule, also theirs: an empty corridor refuses
+the burn.
+
+The old law never asked about capture. It bisected the burn until the interface
+RANGE equalled the footprint's nominal - and a long range wants a shallow entry,
+so it parked every solution against the guessed -0.5 degree wall. The SLF flight
+got -0.53 degrees, perigee 88 km, and skipped.
+
+THE CORRIDOR. Two walls, both physical. Capture: the shallowest perigee whose
+single pass removes enough energy to bring the apoapsis down to the interface.
+Load: the deepest perigee whose peak load stays inside the airframe's limit.
+The pass energy comes from integrating drag along the unperturbed Kepler arc
+through the sampled atmosphere - a model with no new constants, validated
+against the one flown pass there is: it says that pass needed 6.5e5 J/kg to
+capture and removed 6.1e5, which is exactly the skip that happened; it reads
+1.42 times high against the measured apogee drop, and the factor-two margin
+carries that. For the flight's own orbit the corridor came out 61.9 to 85.4 km,
+within half a kilometre of the python prototype at both walls.
+
+FOUR MEASURED LESSONS ON THE WAY, all flown the same afternoon:
+
+The site-ahead rejection must live in the perigee solve just as it lived in the
+range sweep. Left out, the first ignition point produced a trajectory that
+overflew the Cape at 242 km altitude, 305 km abeam, crossed the interface six
+thousand kilometres beyond it flying away - and every remaining check passed,
+because a great-circle range has no direction and the crossrange of a target
+dead astern is the sine of 179 degrees. The vehicle flew the entry faithfully
+to a runway behind it and landed in the southern Indian Ocean.
+
+First-that-fits is wrong for this law. It was right when the burn size varied
+and ranking cost propellant; the corridor burn is the same 96 m/s everywhere,
+so ranking is free, and the earliest passing point sat on both window edges at
+once - 16116 km of range, 2208 km of crossrange - and landed 224 km short and
+213 off. Scored by crossrange and distance-from-nominal, the same orbit gives
+9786 km and -1054, and lands at -104/-10.7.
+
+The corridor MIDDLE beats the shallow quarter, and the energy argument lost to
+a control argument. The middle removes thirteen times what capture needs, so a
+shallower target - 79.5 km, five times capture - looked better on paper. Flown,
+it was twenty times worse: -2074 km against -104, because a shallow pass grazes
+thin air for longer and the vehicle porpoises through it. What the dive loses
+in energy the graze loses in control.
+
+And the two-day mystery of this scenario "not landing" was never guidance at
+all: the harness deadline of 6000 s was cutting the run at t=6761 with the
+vehicle at 174 km, still descending. Its own solver says interface at 7247 s.
+
+WHERE IT STANDS: every scenario in the shipped set now lands. The deorbits
+carry a systematic shortfall - about one per cent of the entry range, -104 km
+on the long SLF flight, -10 km on Habana - that scales with the deep dive's
+extra energy cost, is not yet charged to the range solve, and is the next
+measured item.
+
+Also measured today, from the owner's corridor question: at plasma speed the
++-50 km lateral corridor is unholdable by any law - it can arrest only 5.9
+degrees of heading error at 7500 m/s, and the interface hands the entry more
+than that by design. The reversal-lead law already does the physics maximum;
+the fifty kilometre number simply is not the envelope at speed. Two candidate
+answers await the owner: a speed-dependent width, or holding course-to-line
+where the arrest distance exceeds the band.

@@ -165,6 +165,18 @@ void Autopilot::describeBurn(const deorbit::Problem &problem,
     std::snprintf(line, sizeof(line), "ignition in %.0f s, %.1f m/s, burn %.0f s",
                   burn_.timeToIgnition, burn_.deltaV, burn_.burnDuration);
     burnReport_.push_back(line);
+    if (burn_.corridorCaptureAlt > 0.0) {
+      // The corridor and where in it the burn landed, so a skip or an overload
+      // can be read off the log instead of reconstructed from the wreck.
+      std::snprintf(line, sizeof(line),
+                    "corridor %.1f to %.1f km, perigee %.1f km, pass %.0f%% of capture",
+                    burn_.corridorLoadAlt / 1000.0, burn_.corridorCaptureAlt / 1000.0,
+                    burn_.perigeeAltitude / 1000.0,
+                    burn_.passEnergyNeeded > 0.0
+                        ? 100.0 * burn_.passEnergyModel / burn_.passEnergyNeeded
+                        : 0.0);
+      burnReport_.push_back(line);
+    }
     std::snprintf(line, sizeof(line), "interface at %.0f s, fpa %.2f deg, %.0f m/s",
                   burn_.timeToEntry, burn_.entryFpa * 180.0 / 3.14159265358979323846,
                   burn_.entrySpeed);
@@ -281,6 +293,19 @@ bool Autopilot::engage(const VehicleState &state) {
     // entry pays for it half an hour later.
     problem.steepestEntryFpa = profile_.entryFpaSteepest;
     problem.shallowestEntryFpa = profile_.entryFpaShallowest;
+
+    // The vehicle as the capture corridor needs it: the air the entry attitude
+    // presents per kilogram, and the load the airframe may take. Hypersonic,
+    // at the entry attitude - the corridor is about the pass, and the pass is
+    // flown at forty degrees whatever else happens.
+    if (state.mass > 0.0 && profile_.referenceArea > 0.0) {
+      const double cd = profile_.aero.drag(25.0, profile_.entryAoa);
+      const double cl = profile_.aero.lift(25.0, profile_.entryAoa);
+      problem.dragAreaOverMass = profile_.referenceArea * cd / state.mass;
+      problem.aeroAreaOverMass =
+          profile_.referenceArea * std::sqrt(cd * cd + cl * cl) / state.mass;
+      problem.maxLoadFactor = profile_.maxLoadFactor;
+    }
     // Aim at the range the profile flies at its own scale, not at the midpoint
     // between the extremes it can be stretched to. The window stays the window;
     // only what targeting aims at inside it changes.

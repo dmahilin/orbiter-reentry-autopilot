@@ -49,6 +49,13 @@ deorb::PlanetModel earth() {
   p.surfaceDensity = 1.225;
   p.scaleHeight = 8500.0;
   p.speedOfSoundSL = 340.0;
+
+  // The sampled atmosphere, because the capture corridor integrates a pass
+  // through it. On the exponential fallback the probe would compute a different
+  // corridor than the flight and answer a different question.
+  std::ifstream atm("config/planets/Earth.atm");
+  std::string error;
+  if (atm) deorb::loadAtmosphere(atm, p, error);
   return p;
 }
 

@@ -12,6 +12,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <string>
 
 #include "TestFramework.h"
@@ -262,4 +263,108 @@ TEST(AFiniteBurnIgnitesEarlierThanTheImpulseItStandsFor) {
   // Half the burn duration earlier, so the midpoint of the real burn sits where
   // the impulse was assumed to be.
   CHECK_NEAR(finite.timeToIgnition, impulsive.timeToIgnition - 30.0, 1e-9);
+}
+
+// The capture corridor, pinned to the one flown pass there is.
+//
+// SLF deorbit, 2026-08-31: the range-targeting law burned to a perigee of
+// 88.3 km from a 400.2 km apogee, and the pass removed 6.09e5 J/kg - measured
+// from the apogee drop, 400190 m to 138182 m - against the 6.5e5 capture needs.
+// The vehicle skipped back out and aerobraked for another revolution. The
+// project owner flew it and landed three thousand kilometres past the Cape.
+
+namespace {
+
+Problem corridorProblem() {
+  Problem p = shuttleLandingFacility();
+  // The window the FLIGHT publishes, not the narrow one the range-law fixture
+  // uses. The corridor law fixes the burn's depth, so the interface range comes
+  // from ignition phasing alone; a window tuned for a law that could steepen
+  // the descent at will is unreachable by phasing from the fixture's orbit, and
+  // the first version of this test failed on exactly that.
+  p.minRange = 6.011e6;
+  p.maxRange = 19.77e6;
+  p.maxCrossrange = 2.295e6;
+  // The DeltaGlider at its entry attitude, hypersonic: CD 0.2481, CL 0.4571
+  // from the shipped table at 40 degrees, S = 90 m^2, m = 12212 kg.
+  p.dragAreaOverMass = 90.0 * 0.2481 / 12212.0;
+  p.aeroAreaOverMass = 90.0 * std::sqrt(0.2481 * 0.2481 + 0.4571 * 0.4571) / 12212.0;
+  p.maxLoadFactor = 3.0;
+  p.entryAltitude = 99000.0;
+
+  // The corridor question needs the real air. The exponential fit is wrong by
+  // factors up the entry, and the pass integral lives exactly there.
+  std::ifstream atm(DEORB_EARTH_ATMOSPHERE);
+  std::string error;
+  CHECK(loadAtmosphere(atm, p.planet, error));
+  return p;
+}
+
+}  // namespace
+
+TEST(ThePassModelBracketsTheFlownPass) {
+  const Problem p = corridorProblem();
+
+  // The measured energy of the flown pass, from its own apogee drop.
+  const double rp = kRadius + 88300.0;
+  const double measured = p.planet.mu / (rp + kRadius + 138182.0) -
+                          p.planet.mu / (rp + kRadius + 400190.0);
+  CHECK_NEAR(measured, 6.09e5, 0.05e5);
+
+  // The model reads HIGH by construction - the arc does not decelerate - and
+  // the flown ratio was 1.42. Pin it inside [1.0, 1.7]: below one it would call
+  // real skips captures, above 1.7 the margin of two stops covering it.
+  const double model = passEnergyRemoved(
+      p.planet, rp, kRadius + 400190.0, p.dragAreaOverMass);
+  CHECK(model > measured);
+  CHECK(model < 1.7 * measured);
+}
+
+TEST(TheCorridorCallsTheFlownSkipASkip) {
+  const Problem p = corridorProblem();
+  const Corridor c = captureCorridor(p, kRadius + 400190.0);
+
+  CHECK(c.valid);
+  // The flown 88.3 km perigee skipped, so the capture wall must be DEEPER.
+  CHECK(c.captureAlt < 88300.0);
+  // And the walls must be ordered with real room between them.
+  CHECK(c.captureAlt - c.loadAlt > 5000.0);
+  // The load wall must be where the arc's own peak load crosses three g, which
+  // the prototype put near 62 km; give it the model's honest slack.
+  CHECK(c.loadAlt > 50000.0);
+  CHECK(c.loadAlt < 70000.0);
+}
+
+TEST(TheSolverBurnsToTheCorridorMiddleAndSaysSo) {
+  const Problem p = corridorProblem();
+  // The scenario's own state: the 400 km orbit the SLF deorbit starts from.
+  const nav::StateVector state =
+      circularOrbitOver(-34.4239 * kDeg, 91.962 * kDeg, 400000.0, 76.0 * kDeg);
+
+  const Solution s = solve(state, p);
+  CHECK(s.valid);
+  CHECK(s.siteAhead);
+  CHECK(s.corridorCaptureAlt > 0.0);
+  CHECK(s.corridorLoadAlt > 0.0);
+
+  // The middle, and it was MEASURED against the shallow quarter: middle landed
+  // -104 km/-10.7 km, shallow quarter -2074 km/+786 km, because a shallow pass
+  // grazes thin air for longer and loses control where the dive loses energy.
+  const double wanted = 0.5 * (s.corridorCaptureAlt + s.corridorLoadAlt);
+  CHECK_NEAR(s.perigeeAltitude, wanted, 2000.0);
+
+  // And the pass it predicts removes at least the margin times the need.
+  CHECK(s.passEnergyModel >= 2.0 * s.passEnergyNeeded * 0.99);
+}
+
+TEST(AnEmptyCorridorRefusesTheBurnByName) {
+  Problem p = corridorProblem();
+  // An airframe that may not take even a tenth of a g cannot capture at all:
+  // the load wall climbs above the capture wall and the corridor closes.
+  p.maxLoadFactor = 0.02;
+  const nav::StateVector state = approachingOrbit(300000.0);
+
+  const Solution s = solve(state, p);
+  CHECK(!s.valid);
+  CHECK(std::string(s.failure).find("corridor") != std::string::npos);
 }

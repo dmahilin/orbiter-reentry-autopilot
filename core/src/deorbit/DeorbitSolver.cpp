@@ -34,7 +34,124 @@ constexpr double kRangeTolerance = 0.001;
 // more than an order of magnitude.
 constexpr int kVelocitySamples = 160;
 
+// Steps of the pass-energy integral. The integrand is smooth and the answer is
+// used against a factor-two margin, so this does not need to be fine.
+constexpr int kPassSteps = 1500;
+
 }  // namespace
+
+// The energy a pass removes, per unit mass, along the UNPERTURBED Kepler arc.
+//
+// dE/dt = -rho(h) v^3 (S CD / 2m), integrated in true anomaly between the
+// crossings of the apoapsis-or-200-km bound. First order in the energy removed:
+// the real trajectory decelerates as it descends and the arc does not, so the
+// model reads HIGH - measured at 1.42 times the flown pass of 2026-08-31
+// (8.64e5 J/kg against 6.09e5 from the apogee drop, perigee 88.3 km, apogee
+// 400.2 km, forty degrees of attitude throughout). captureMargin covers it.
+double passEnergyRemoved(const PlanetModel &planet, double perigeeRadius,
+                         double apoapsisRadius, double dragAreaOverMass) {
+  if (!(dragAreaOverMass > 0.0) || apoapsisRadius <= perigeeRadius) return 0.0;
+  const double a = 0.5 * (perigeeRadius + apoapsisRadius);
+  const double e = (apoapsisRadius - perigeeRadius) / (apoapsisRadius + perigeeRadius);
+  if (!(e > 1e-9)) return 0.0;
+  const double p = a * (1.0 - e * e);
+  const double hMom = std::sqrt(planet.mu * p);
+
+  const double rTop = std::min(apoapsisRadius, planet.meanRadius + 200000.0);
+  const double cosNuTop = std::clamp((p / rTop - 1.0) / e, -1.0, 1.0);
+  const double nuTop = std::acos(cosNuTop);
+
+  double total = 0.0;
+  const double dnu = 2.0 * nuTop / kPassSteps;
+  for (int i = 0; i < kPassSteps; ++i) {
+    const double nu = -nuTop + (i + 0.5) * dnu;
+    const double r = p / (1.0 + e * std::cos(nu));
+    const double v2 = planet.mu * (2.0 / r - 1.0 / a);
+    if (!(v2 > 0.0)) continue;
+    const double v = std::sqrt(v2);
+    const double dt = r * r / hMom * dnu;
+    total += 0.5 * planet.density(r - planet.meanRadius) * v2 * v * dragAreaOverMass * dt;
+  }
+  return total;
+}
+
+// The corridor of perigee depths this orbit may be burned into.
+//
+// Two walls, both physical. The CAPTURE wall is the shallowest perigee whose
+// single pass removes enough energy to bring the apoapsis down to the entry
+// interface - with the margin - so the vehicle does not skip back out the way
+// the SLF deorbit of 2026-08-31 did from 88.3 km. The LOAD wall is the deepest
+// perigee whose peak load factor, at the speed the arc has there, stays inside
+// the airframe's limit. Between them is where a burn may aim; the MIDDLE is
+// where it does aim, so neither wall is ridden the way targeting the nominal
+// range used to ride the shallow one.
+Corridor captureCorridor(const Problem &problem, double apoapsisRadius) {
+  Corridor out;
+  const double R = problem.planet.meanRadius;
+  const double mu = problem.planet.mu;
+  if (!(problem.dragAreaOverMass > 0.0) || !(problem.aeroAreaOverMass > 0.0) ||
+      !(problem.maxLoadFactor > 0.0)) {
+    return out;
+  }
+
+  // The load wall first: peak dynamic pressure sits at perigee, closed form.
+  const auto loadAt = [&](double perigeeAlt) {
+    const double rp = R + perigeeAlt;
+    const double a = 0.5 * (rp + apoapsisRadius);
+    const double v2 = mu * (2.0 / rp - 1.0 / a);
+    const double q = 0.5 * problem.planet.density(perigeeAlt) * v2;
+    return q * problem.aeroAreaOverMass / 9.80665;
+  };
+  double lo = 0.0, hi = problem.entryAltitude;
+  if (loadAt(hi) > problem.maxLoadFactor) return out;  // even the interface is over
+  if (loadAt(lo) > problem.maxLoadFactor) {
+    for (int i = 0; i < 48; ++i) {
+      const double mid = 0.5 * (lo + hi);
+      if (loadAt(mid) > problem.maxLoadFactor) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+  } else {
+    hi = 0.0;  // the ground itself is inside the load limit; nothing binds
+  }
+  out.loadAlt = hi;
+
+  // The capture wall: the energy one pass removes, against what capture needs.
+  // Capture means the apoapsis after the pass is at or below the entry
+  // interface, so the vehicle is in the entry regime and stays there.
+  const auto captured = [&](double perigeeAlt) {
+    const double rp = R + perigeeAlt;
+    const double after = -mu / (rp + apoapsisRadius);           // post-burn energy
+    const double capture = -mu / (rp + R + problem.entryAltitude);
+    const double needed = after - capture;
+    if (needed <= 0.0) return true;  // already bound below the interface
+    const double removed =
+        passEnergyRemoved(problem.planet, rp, apoapsisRadius, problem.dragAreaOverMass);
+    return removed >= problem.captureMargin * needed;
+  };
+  lo = out.loadAlt;
+  hi = problem.entryAltitude;
+  if (captured(hi)) {
+    out.captureAlt = hi;
+  } else if (!captured(lo)) {
+    return out;  // even the load wall does not capture: the corridor is empty
+  } else {
+    for (int i = 0; i < 48; ++i) {
+      const double mid = 0.5 * (lo + hi);
+      if (captured(mid)) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    out.captureAlt = lo;
+  }
+
+  out.valid = out.captureAlt > out.loadAlt;
+  return out;
+}
 
 Solution evaluate(const nav::StateVector &fixedState, const Problem &problem,
                   double timeToIgnition, double deltaV) {
@@ -156,6 +273,60 @@ namespace {
 // So the bracket is found by sweeping rather than assumed, and only crossings
 // with the site ahead are taken. Within one bracket the range is monotone and
 // a bisection is legitimate.
+// Solves the retrograde velocity that puts the post-burn osculating perigee at
+// a stated altitude. Monotone by construction - a bigger retrograde burn always
+// lowers the perigee - so this is a clean bisection with closed-form
+// evaluations, unlike the range solve below it.
+bool solveVelocityForPerigee(const nav::StateVector &fixed, const Problem &problem,
+                             double timeToIgnition, double perigeeAlt, Solution &best) {
+  const nav::StateVector inertial = nav::toInertial(fixed, problem.planet, 0.0);
+  const nav::StateVector atIgnition =
+      nav::propagate(inertial, problem.planet.mu, timeToIgnition);
+  const double speed = norm(atIgnition.velocity);
+  if (speed <= 0.0) return false;
+
+  const double wanted = problem.planet.meanRadius + perigeeAlt;
+  const auto perigeeFor = [&](double deltaV) {
+    nav::StateVector afterBurn = atIgnition;
+    afterBurn.velocity = atIgnition.velocity - atIgnition.velocity * (deltaV / speed);
+    const nav::OrbitalElements el = nav::elementsFromState(afterBurn, problem.planet.mu);
+    return el.semiMajorAxis * (1.0 - el.eccentricity);
+  };
+
+  double lo = 0.0;
+  double hi = std::min(problem.maxDeltaV, speed);
+  if (hi <= 0.0) return false;
+  if (perigeeFor(hi) > wanted) return false;  // the budget cannot reach this depth
+  if (perigeeFor(lo) < wanted) return false;  // already below it; not this manoeuvre
+
+  for (int i = 0; i < kVelocityIterations; ++i) {
+    const double mid = 0.5 * (lo + hi);
+    if (perigeeFor(mid) > wanted) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+
+  const Solution at = evaluate(fixed, problem, timeToIgnition, hi);
+
+  // The site must be AHEAD at the interface, and this check must live here just
+  // as it lives inside the range sweep - the acceptance block below does not
+  // repeat it. Left out, the very first ignition point of the SLF deorbit
+  // produced a trajectory that overflew the Cape at 242 km altitude, passing
+  // 305 km from the runway, and crossed the interface six thousand kilometres
+  // BEYOND it flying away. Every remaining check then passed: the great-circle
+  // range, 6041 km, sits inside the footprint because a range has no direction,
+  // and the crossrange read 62 km because the sine of a hundred and
+  // seventy-nine degrees is nearly zero. The vehicle flew the whole entry
+  // faithfully to a runway dead astern and landed seventeen thousand
+  // kilometres from it in the southern Indian Ocean.
+  if (!at.valid || !at.siteAhead) return false;
+  best = at;
+  best.perigeeAltitude = perigeeFor(hi) - problem.planet.meanRadius;
+  return true;
+}
+
 bool solveVelocity(const nav::StateVector &fixed, const Problem &problem, double timeToIgnition,
                    Solution &best) {
   // The propellant load is not a bracket.
@@ -264,6 +435,41 @@ Solution solve(const nav::StateVector &fixedState, const Problem &problem,
   const nav::StateVector inertial = nav::toInertial(fixedState, problem.planet, 0.0);
   const nav::OrbitalElements now = nav::elementsFromState(inertial, problem.planet.mu);
 
+  // The capture corridor, computed ONCE for the whole search.
+  //
+  // The apoapsis of the post-burn orbit is the radius of the burn point, and
+  // for the near-circular orbits a deorbit starts from that radius barely moves
+  // around the revolution - so the corridor is a property of the orbit, not of
+  // the ignition point, and computing it per point would spend two million
+  // density lookups inside one frame for the same answer. The one flight where
+  // a frame did expensive work in this module cost a 303 second integration
+  // step and the vehicle; see the aim-search comment in Autopilot::buildPlan.
+  const double hereRadius = norm(inertial.position);
+  const Corridor corridor = captureCorridor(problem, hereRadius);
+  const bool corridorWanted =
+      problem.dragAreaOverMass > 0.0 && problem.aeroAreaOverMass > 0.0 &&
+      problem.maxLoadFactor > 0.0;
+  if (corridorWanted && !corridor.valid) {
+    // The owner's decision of 2026-08-31: an empty corridor REFUSES the burn,
+    // with the reason named, rather than flying the nearest wrong thing.
+    best.failure = "capture corridor is empty: no perigee both captures in one "
+                   "pass and stays inside the load limit";
+    return best;
+  }
+  // The MIDDLE of the corridor, and both alternatives were flown before this
+  // settled. The shallow quarter - 79.5 km, a fifth of the corridor below the
+  // capture wall - looked attractive on energy grounds: the middle removes
+  // thirteen times what capture needs, and range is paid in energy. Flown, the
+  // shallow entry was twenty times worse: -2074 km along and +786 km off,
+  // against -104 km and -10.7 km from the middle. A shallow pass grazes the
+  // thin air for longer, the vehicle porpoises through it, and what the deep
+  // dive loses in energy the shallow one loses in CONTROL. The energy argument
+  // was real - the middle still lands about a hundred kilometres short - but
+  // it is the smaller of the two costs, and the remaining shortfall is its own
+  // open item rather than a reason to ride a wall.
+  const double targetPerigee =
+      corridor.valid ? 0.5 * (corridor.captureAlt + corridor.loadAlt) : 0.0;
+
   // Search a whole revolution unless told otherwise. Any ignition point repeats
   // after one, so a longer horizon only finds the same answers a period later,
   // and a shorter one can miss the only opportunity there is.
@@ -280,7 +486,30 @@ Solution solve(const nav::StateVector &fixedState, const Problem &problem,
   for (int i = 0; i <= kIgnitionSamples; ++i) {
     const double t = lead + i * step;
     Solution candidate;
-    const bool solved = solveVelocity(fixedState, problem, t, candidate);
+    // Into the corridor middle when there is a corridor; the old range
+    // targeting only for problems without the vehicle's aero data, which are
+    // replayed recordings and tests of the range law itself.
+    //
+    // The difference is the whole redesign. Targeting the nominal range picks
+    // the shallowest interface the gates allow, because a long range NEEDS a
+    // shallow entry - the SLF deorbit got -0.53 degrees against a guessed
+    // -0.5 limit, perigee 88 km, and skipped back out. Targeting the corridor
+    // middle picks the perigee for CAPTURE, and the range becomes a check: the
+    // entry stretches its profile over a footprint three to one wide, so
+    // ignition timing has plenty of room to put the range inside it.
+    const bool solved =
+        corridor.valid ? solveVelocityForPerigee(fixedState, problem, t, targetPerigee, candidate)
+                       : solveVelocity(fixedState, problem, t, candidate);
+    if (solved && corridor.valid) {
+      candidate.corridorCaptureAlt = corridor.captureAlt;
+      candidate.corridorLoadAlt = corridor.loadAlt;
+      const double rp = problem.planet.meanRadius + candidate.perigeeAltitude;
+      candidate.passEnergyModel =
+          passEnergyRemoved(problem.planet, rp, hereRadius, problem.dragAreaOverMass);
+      candidate.passEnergyNeeded =
+          -problem.planet.mu / (rp + hereRadius) +
+          problem.planet.mu / (rp + problem.planet.meanRadius + problem.entryAltitude);
+    }
 
     Sample sample;
     sample.timeToIgnition = t;
@@ -333,8 +562,34 @@ Solution solve(const nav::StateVector &fixedState, const Problem &problem,
     // hundred metres per second of propellant and an interface crossing at
     // seven and a half degrees for it.
     //
-    // Earliest, therefore, only because the sweep runs forward in time and
-    // there is no reason to keep looking once the answer is in hand.
+    // Earliest for the RANGE law, best-placed for the CORRIDOR law, and the
+    // difference is not a preference, it is what changed underneath.
+    //
+    // The no-ranking rule was written for a law whose burn size varied with the
+    // ignition point, where ranking bought lateral margin with propellant -
+    // eleven hundred metres per second of it, once. The corridor law burns the
+    // same ninety-odd metres per second at every point, so choosing between
+    // them is free, and taking the first was measured to be expensive on
+    // 2026-08-31: the earliest passing point sat at 16116 km of range against a
+    // nominal of 10889 and 2208 km of crossrange against a bound of 2295 -
+    // both edges at once - and the entry it produced landed 224 km short and
+    // 213 km off. The interface is priced in what the entry pays for: the
+    // crossrange it must weave out, and the stretch away from the scale the
+    // profile prefers.
+    if (corridor.valid) {
+      const double crossScore =
+          problem.maxCrossrange > 0.0 ? cross / problem.maxCrossrange : 0.0;
+      const double span = std::max(problem.maxRange - problem.minRange, 1.0);
+      const double rangeScore =
+          std::fabs(candidate.entryRange - problem.desiredRange) / span;
+      const double score = crossScore + rangeScore;
+      if (!haveBest || score < bestCross) {
+        best = candidate;
+        bestCross = score;
+        haveBest = true;
+      }
+      continue;
+    }
     if (!haveBest) {
       best = candidate;
       bestCross = cross;

@@ -58,6 +58,29 @@ struct Problem {
   double shallowestEntryFpa = 0.0;  // [rad], reject anything shallower
 
   double maxDeltaV = 0.0;      // what the vehicle can actually spend [m/s]
+
+  // The vehicle, as the capture corridor needs it: how much air the entry
+  // attitude presents per kilogram, and how much load the airframe may take.
+  //
+  // dragAreaOverMass is S*CD/m at the entry attitude and hypersonic Mach;
+  // aeroAreaOverMass is S*sqrt(CD^2+CL^2)/m, which is what the load factor
+  // scales with. Zero for either disables the corridor and the solver falls
+  // back to targeting the footprint's nominal range - kept only for tools that
+  // replay old problems, because that law is how a vehicle got parked on the
+  // corridor's edge and skipped out.
+  double dragAreaOverMass = 0.0;  // [m^2/kg]
+  double aeroAreaOverMass = 0.0;  // [m^2/kg]
+  double maxLoadFactor = 0.0;     // [g]
+
+  // Safety factor on the pass-energy model. CANDIDATE, calibrated against the
+  // one flown pass there is: on the SLF deorbit of 2026-08-31 the model
+  // overestimates the energy a pass removes by 1.42 (8.64e5 J/kg along the
+  // Kepler arc against 6.09e5 measured from the apogee drop), because the real
+  // trajectory decelerates as it descends and the arc does not. Two covers
+  // that with room, and the energy removed grows so steeply with depth - about
+  // a factor 2.3 per five kilometres - that the whole margin costs only a few
+  // kilometres of perigee.
+  double captureMargin = 2.0;
   // searchHorizon was removed on 2026-08-27. It was read once, in
   // DeorbitSolver.cpp, behind a fallback to the orbital period, and written by
   // nobody - not the autopilot, not the harness, not a test - so the solver
@@ -99,6 +122,15 @@ struct Solution {
   double entryRange = 0.0;       // ground range from the interface to the site [m]
   double entryCrossrange = 0.0;  // signed, positive means the site lies right [m]
 
+  // The capture corridor this burn was aimed into, and where in it the burn
+  // landed. All altitudes above the mean radius; zero when the corridor
+  // machinery was disabled.
+  double perigeeAltitude = 0.0;   // osculating, after the burn [m]
+  double corridorCaptureAlt = 0.0;  // shallowest perigee that still captures [m]
+  double corridorLoadAlt = 0.0;     // deepest perigee the load limit allows [m]
+  double passEnergyModel = 0.0;     // what the model says one pass removes [J/kg]
+  double passEnergyNeeded = 0.0;    // what capture requires, before the margin [J/kg]
+
   // Whether the site is in front of the vehicle at the interface.
   //
   // A great-circle range is a distance and says nothing about direction, so a
@@ -122,6 +154,21 @@ struct Sample {
   const char *rejected = "";   // why the search discarded it, empty if kept
   Solution candidate;
 };
+
+// The energy one atmospheric pass removes per unit mass, along the unperturbed
+// Kepler arc, and the corridor of perigee depths a burn may aim into. Public
+// because the tests pin them to the one flown pass there is, and because the
+// probe tool prints them; the documentation of both lives at the definitions.
+double passEnergyRemoved(const PlanetModel &planet, double perigeeRadius,
+                         double apoapsisRadius, double dragAreaOverMass);
+
+struct Corridor {
+  double captureAlt = 0.0;  // shallowest perigee that still captures [m]
+  double loadAlt = 0.0;     // deepest perigee the load limit allows [m]
+  bool valid = false;
+};
+
+Corridor captureCorridor(const Problem &problem, double apoapsisRadius);
 
 // Solves for the ignition time and retrograde delta-v. The state is
 // planet-fixed, as everything in core is.
