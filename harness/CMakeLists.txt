@@ -17,6 +17,10 @@ add_executable(deorb_zone src/ZoneReport.cpp)
 target_link_libraries(deorb_zone PRIVATE deorb::core)
 set_target_properties(deorb_zone PROPERTIES FOLDER harness)
 
+add_executable(deorb_route src/RouteReport.cpp)
+target_link_libraries(deorb_route PRIVATE deorb::core)
+set_target_properties(deorb_route PROPERTIES FOLDER harness)
+
 add_executable(deorb_probe src/DeorbitProbe.cpp)
 target_link_libraries(deorb_probe PRIVATE deorb::core)
 set_target_properties(deorb_probe PROPERTIES FOLDER harness)

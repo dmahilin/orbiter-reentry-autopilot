@@ -162,11 +162,33 @@ works - it flew seven of seven onto the strip on 2026-08-31. What it gains
 is the route's true length, turns included, in place of a great circle
 range.
 
-## One plan, computed once, drawn as computed
+## What is frozen and what is re-solved every cycle
 
-The route is computed ONCE at TAEM start (Mach 9) and then flown.
-Changing the runway end or other discrete choices mid-flight is future
-work; in this version the choice is fixed at computation.
+Corrected by the owner on 2026-08-31, and the correction matters: the
+vehicle arrives at TAEM with an error, and from Mach 9 it still has some
+eight hundred kilometres to fly, so a plan computed once and never touched
+is stale long before the cone. The route splits by CHARACTER, not by time.
+
+FROZEN at TAEM start: the discrete choices - runway end, cone side,
+direction of the first turn. Re-choosing these mid-flight is exactly what
+the old machinery did, and it is why the vehicle swung between plans and
+crossed the approach axis twice on the flight that started this rewrite.
+
+RE-SOLVED every cycle: the join distance, the one continuous parameter.
+One dimension, one equation, solved in microseconds, and it moves smoothly,
+so the geometry flows rather than jumping. This slider is what absorbs the
+accumulated error: arriving with surplus pushes the join further out,
+arriving short pulls it in. The speedbrake stays as the fine trim inside
+whatever join the slider has settled on.
+
+FROZEN AGAIN once the vehicle enters the final turn. The join circle must
+not move under a vehicle that is already on it; from that moment only the
+brake trims.
+
+And if the slider reaches its stop with nothing admissible, a full replan of
+the discrete choices is allowed - but as a rare, named event with hysteresis
+and a log line saying the old plan became unflyable, never as per-cycle
+behaviour.
 
 The MFD draws THE COMPUTED ROUTE - the actual arcs, tangent, cone arc and
 final of the chosen candidate - not a decorative cone nobody plans to fly.
