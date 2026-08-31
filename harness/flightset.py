@@ -65,7 +65,15 @@ DESIGN_SINK = 2.0
 # A name in this list that fails that check is not flown.
 CASES = [
     ("Deorbit from 400 km to Habana", 6000),
-    ("Deorbit from a 400 km orbit to the Shuttle Landing Facility", 6000),
+    # 11000 s, and the number is the flight's own, not a guess. This scenario
+    # starts far from its ignition point: the solver reports ignition at
+    # t = 4890 s and the entry interface at t = 7247 s, after which the entry
+    # itself runs about two thousand seconds. A deadline of 6000 s cut the run
+    # off at t = 6761 with the vehicle still at 174 km, descending, having never
+    # reached the atmosphere - and every report of "did not land, 14390 km out"
+    # for this case was that cut, not a guidance failure. Measured 2026-08-31,
+    # after two days of looking for the fault in the guidance.
+    ("Deorbit from a 400 km orbit to the Shuttle Landing Facility", 11000),
     ("Deorbit from orbit to the Shuttle Landing Facility", 6000),
     ("Entry to the Shuttle Landing Facility", 4000),
     ("Entry from forty kilometres to the Shuttle Landing Facility", 1200),

@@ -226,7 +226,19 @@ void FlightRecorder::start(const std::string &vesselName) {
                // handover moves onto zone_in there is a history of what it
                // would have said on flights already flown.
                "mass,lift,wing_load,captured,simdt,wall,plan_to_go,plan_dh,plan_dv,plan_dcross,"
-               "ang_rate,zone_lo,zone_hi,zone_in\n");
+               //
+               // The osculating orbit, every sample. peri and apo are the
+               // perigee and apogee altitudes of the orbit the vehicle is on at
+               // that instant, and together they say whether the entry is
+               // CAPTURED: a perigee inside the atmosphere is not enough on its
+               // own, because if the pass removes too little energy before
+               // perigee then the apogee after it is still outside and the
+               // vehicle leaves. Reconstructing the pair by hand from a
+               // recording is what this replaces - and doing that with the
+               // ground speed instead of the inertial one, which is the easy
+               // mistake, puts the perigee hundreds of kilometres underground
+               // and hides the case entirely.
+               "ang_rate,zone_lo,zone_hi,zone_in,peri,apo\n");
   oapiWriteLogV("DeorbMFD: flight recorder writing %s", path_.c_str());
 }
 
@@ -269,6 +281,9 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
 
   VESSEL *v = const_cast<VESSEL *>(vessel);
   const nav::NavSolution &nav = autopilot.navSolution();
+
+  double perigee = 0.0, apogee = 0.0;
+  nav::osculatingOrbit(state, autopilot.planet(), perigee, apogee);
   const plan::BoundaryState *planTarget = autopilot.flightPlan().nextBoundary(nav.rangeToGo);
 
   // Guidance and terminal diagnostics, taken through the concrete strategies
@@ -346,7 +361,7 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                "%.0f,%.0f,%.0f,%.2f,"
                "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,"
                "%.3f,%d,%d,%d,%d,%.4f,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,"
-               "%.4f,%.0f,%.0f,%.1f,%d,%.5f,%.3f,%.1f,%.1f,%.1f,%.1f,%.5f,%.0f,%.0f,%d\n",
+               "%.4f,%.0f,%.0f,%.1f,%d,%.5f,%.3f,%.1f,%.1f,%.1f,%.1f,%.5f,%.0f,%.0f,%d,%.0f,%.0f\n",
                simt, state.lat * kRadToDeg, state.lon * kRadToDeg, state.altitude,
                // The datum, and the height that is actually regulated.
                //
@@ -452,7 +467,7 @@ void FlightRecorder::sample(const VESSEL *vessel, const Autopilot &autopilot,
                effectors.angularRate * kRadToDeg,
                autopilot.zoneWindow().open() ? autopilot.zoneWindow().heightLow : 0.0,
                autopilot.zoneWindow().open() ? autopilot.zoneWindow().heightHigh : 0.0,
-               autopilot.inCaptureZone() ? 1 : 0);
+               autopilot.inCaptureZone() ? 1 : 0, perigee, apogee);
 }
 
 }  // namespace adapter

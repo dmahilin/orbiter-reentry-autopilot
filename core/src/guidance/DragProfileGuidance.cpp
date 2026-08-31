@@ -325,7 +325,57 @@ Command DragProfileGuidance::update(const VehicleState &state,
 
     if (state.dragAccel < threshold) {
       phase_ = Phase::Preentry;
-      command.bank = 0.0;
+
+      // Wings level is not neutral. It is FULL LIFT UP, and on the way in that
+      // is the one attitude that undoes the burn.
+      //
+      // The comment on the threshold above already said so - "the bank still at
+      // zero, which is full lift up and the very thing holding it out of the
+      // atmosphere" - and it happened again, measured this time. On the SLF
+      // deorbit of 2026-08-31 the burn placed the osculating perigee at 87.7 km
+      // and it stayed there through the whole coast: 87682, 87674, 87695,
+      // 87694, 87690, 87734, 87676, 87686, 87714, 87730, 87735 m. Then over the
+      // last ten kilometres of descent, with drag rising from 0.018 to
+      // 0.093 m/s2 and the bank still at zero, the lift raised the perigee to
+      // 88176 and then 91633 m. The vehicle bottomed at 91.7 km and left the
+      // atmosphere. Four kilometres of perigee, thrown away by an attitude the
+      // guidance was holding because it had decided it was not steering yet.
+      //
+      // So preentry holds ZERO VERTICAL LIFT instead: the same open loop, the
+      // same entry attitude presented to the flow, but the lift vector on its
+      // side where it can neither raise the perigee nor lower it. The sign
+      // follows the lateral channel so that the roll is already where the first
+      // steering command will want it.
+      //
+      // ONLY while the trajectory can still be thrown away, and that has a
+      // sharp physical boundary: the osculating perigee.
+      //
+      // Above the surface the vehicle is on an orbit that comes back, and lift
+      // up is what keeps it coming back. Below the surface it is going to hit
+      // the ground whatever attitude it holds, nothing can be protected, and
+      // wings level is the calmer place to wait.
+      //
+      // The two flown cases sit on opposite sides of it and were measured
+      // rather than assumed. The SLF deorbit of 2026-08-31 coasted with a
+      // perigee of +88045 m - an orbit that returns - and wings level pushed it
+      // to 91633 m and out. The entry-interface scenario starts with a perigee
+      // of -31719 m, thirty-one kilometres inside the planet, and holding zero
+      // vertical lift there only made it dive early: flown with the bank on
+      // regardless it landed 124.5 km short and 122.0 km off, against 625 m and
+      // 1 m with wings level.
+      //
+      // What this does NOT do, and the project owner named it before the fix
+      // was flown: zero vertical lift only stops the perigee being pushed UP.
+      // If the pass removes too little energy before perigee, the apogee after
+      // it is still outside the atmosphere and the vehicle leaves anyway - it
+      // aerobrakes over several passes instead. Measured on that same deorbit:
+      // one pass took the apogee from 400190 m to 138182 m, and the vehicle
+      // went round again. That is a burn-targeting condition, not an attitude
+      // one, and it needs the osculating apogee - which is why the recorder now
+      // carries both.
+      double perigee = 0.0, apogee = 0.0;
+      nav::osculatingOrbit(state, planet_, perigee, apogee);
+      command.bank = perigee > 0.0 ? bankSign_ * vehicle_.maxBankAngle : 0.0;
       command.valid = true;
       diagnostics_.reference = 0.0;
       diagnostics_.actual = state.dragAccel;

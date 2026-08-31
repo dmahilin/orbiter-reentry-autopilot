@@ -74,6 +74,21 @@ double gravity(const PlanetModel &planet, double radius);
 double crossTrackToLine(double lat, double lon, double lineLat, double lineLon,
                         double lineBearing, double radius);
 
+// The osculating perigee and apogee of the orbit the vehicle is on right now,
+// as altitudes above the mean radius.
+//
+// This is the pair that says whether an entry is CAPTURED. A perigee inside the
+// atmosphere is not enough on its own: if the pass removes too little energy
+// before perigee, the apogee after it is still outside and the vehicle skips
+// back out. Both numbers together are the condition, and neither alone is.
+//
+// Computed from the INERTIAL velocity - the ground velocity plus the surface
+// rotation - because an osculating orbit is an inertial object. Using the
+// ground speed puts the perigee hundreds of kilometres underground and hides
+// exactly the case this exists to show.
+void osculatingOrbit(const VehicleState &state, const PlanetModel &planet,
+                     double &perigeeAltitude, double &apogeeAltitude);
+
 NavSolution solve(const VehicleState &state, const Target &target, const PlanetModel &planet);
 
 }  // namespace nav

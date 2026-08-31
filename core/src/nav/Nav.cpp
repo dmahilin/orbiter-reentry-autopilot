@@ -143,6 +143,35 @@ double crossTrackToLine(double lat, double lon, double lineLat, double lineLon,
   return radius * std::asin(std::clamp(dot(point, normal), -1.0, 1.0));
 }
 
+void osculatingOrbit(const VehicleState &state, const PlanetModel &planet,
+                     double &perigeeAltitude, double &apogeeAltitude) {
+  perigeeAltitude = 0.0;
+  apogeeAltitude = 0.0;
+  const double r = state.radius > 0.0 ? state.radius : planet.meanRadius + state.altitude;
+  if (!(r > 0.0) || !(planet.mu > 0.0)) return;
+
+  // Ground velocity to inertial: add the velocity of the surface under it.
+  const HorizonFrame f = horizonFrame(state.lat, state.lon);
+  const Vec3 inertial = state.groundVelocity + f.east * (planet.rotationRate * r *
+                                                         std::cos(state.lat));
+  const double v = norm(inertial);
+  if (!(v > 0.0)) return;
+
+  const double energy = 0.5 * v * v - planet.mu / r;
+  if (energy >= 0.0) return;  // escaping; there is no apogee to report
+
+  const double a = -planet.mu / (2.0 * energy);
+  const Vec3 position = state.position.x != 0.0 || state.position.y != 0.0
+                            ? state.position
+                            : sphericalToCartesian(state.lat, state.lon, r);
+  const double h = norm(cross(position, inertial));
+  const double e = std::sqrt(std::max(
+      0.0, 1.0 + 2.0 * energy * h * h / (planet.mu * planet.mu)));
+
+  perigeeAltitude = a * (1.0 - e) - planet.meanRadius;
+  apogeeAltitude = a * (1.0 + e) - planet.meanRadius;
+}
+
 NavSolution solve(const VehicleState &state, const Target &target, const PlanetModel &planet) {
   NavSolution s;
 
