@@ -80,10 +80,18 @@ struct Route {
   double dissipationMost = 0.0;
 
   // Where the route joins the steep glide slope: distance from the threshold
-  // along the axis [m]. finalDistance for every cone route; possibly less for
-  // a direct join, but never closer than the stabilisation margin before the
-  // flare (kJoinFloorBeforeFlare in the builder; CANDIDATE).
+  // along the axis [m]. finalDistance for a cone route; less for a direct join,
+  // but never closer than the stabilisation margin before the flare (kJoinFloor
+  // in the builder; CANDIDATE).
   double joinDistance = 0.0;
+
+  // The energy actually carried when this candidate was priced, as a height
+  // above the runway [J/kg expressed in metres], and where it falls in the
+  // band. Zero at the clean end, one at the fully braked end; the selection
+  // aims below the middle.
+  double energyAvailable = 0.0;
+  double bandPosition = 0.0;
+  bool admissible = false;
 };
 
 }  // namespace plan

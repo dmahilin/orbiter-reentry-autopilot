@@ -1,0 +1,116 @@
+// The planner for the horizontal path from TAEM start to the glide slope.
+//
+// Agreed with the project owner on 2026-08-31; the design is in
+// doc/taem-route-plan.md and the geometry was reviewed as drawings before any
+// of this was written.
+//
+// WHAT IT ANSWERS. Given where the vehicle is, which way it is pointing, how
+// fast it is going and how much energy it is carrying, which of the candidate
+// paths onto the runway should be flown - and the path itself, as legs, so that
+// one tracking law can fly it and the MFD can draw the thing that is actually
+// planned rather than a decorative circle.
+//
+// THE CANDIDATES. Two runway ends, two cones per end, two initial turn
+// directions, and for each of those the direct joins in which the second circle
+// is not the cone but a circle tangent to the runway axis at a chosen distance,
+// sliding between the cone point and a floor that leaves room to stabilise
+// before the flare. The direct join is not a special case: at the top of its
+// travel it IS the cone, so the family is continuous and the selection can
+// slide along it.
+//
+// THE SELECTION. Each candidate has an energy band - what the approach needs on
+// that track, plus and minus what the speedbrake can still spend - and both
+// numbers come from terminal::glideSlopeAltitude and terminal::corridorHalfWidth
+// rather than from anything invented here, because the capture zone and the
+// approach selection already price the same corridor and a third opinion would
+// admit paths the flying code rejects. A candidate is admissible when the
+// energy actually carried lies inside its band. Among the admissible ones the
+// owner chose to prefer a requirement BELOW the middle of the band: near the
+// clean end so the brake has little to do, but with margin on both sides,
+// because surplus can be absorbed and deficit cannot.
+
+#ifndef DEORB_CORE_PLAN_ROUTEBUILDER_H
+#define DEORB_CORE_PLAN_ROUTEBUILDER_H
+
+#include <vector>
+
+#include "deorb/core/Types.h"
+#include "deorb/core/VehicleProfile.h"
+#include "deorb/core/nav/Runway.h"
+#include "deorb/core/plan/Route.h"
+#include "deorb/core/terminal/HacGeometry.h"
+
+namespace deorb {
+namespace plan {
+
+class RouteBuilder {
+ public:
+  void configure(const VehicleProfile &profile, const PlanetModel &planet,
+                 const terminal::HacGeometry &hac, const nav::Runway &runway);
+
+  bool ready() const { return ready_; }
+
+  // The route to fly. altitude is above the mean radius, as VehicleState uses;
+  // the energy is taken against the runway's own elevation.
+  //
+  // preferredEnd names a threshold the answer must use, or -1 for any. It is
+  // honoured the way it is everywhere else in this project: a pilot who names a
+  // runway has named an END, and has not chosen which side of it to fly.
+  Route build(double lat, double lon, double heading, double speed, double altitude,
+              int preferredEnd = -1) const;
+
+  // Every candidate, scored, for the tests and for anything that wants to show
+  // the alternatives. Ordered as they were generated, not by score.
+  std::vector<Route> candidates(double lat, double lon, double heading, double speed,
+                                double altitude, int preferredEnd = -1) const;
+
+  // The local plane the route is expressed in, so a caller can draw it or
+  // compare a position against it.
+  void toPlane(double lat, double lon, double &x, double &y) const;
+  void fromPlane(double x, double y, double &lat, double &lon) const;
+
+  // The seam: the speed the glide slope is flown at where a route joins it at
+  // this distance from the threshold, and the turn radius that speed needs at
+  // the nominal bank. Public because they are the whole of the derived
+  // geometry and the tests check them directly.
+  double seamSpeed(double joinDistance) const;
+  double joinRadius(double joinDistance) const;
+
+  // The energy the approach needs on a track of this length, and the half width
+  // of the band around it. Both delegate to the terminal's own functions.
+  double requiredEnergy(double trackLength) const;
+  double bandHalfWidth(double trackLength) const;
+
+ private:
+  struct Approach {
+    int end = 0;
+    int side = 1;
+    double thresholdX = 0.0, thresholdY = 0.0;
+    double outX = 0.0, outY = 0.0;  // away from the runway along the approach
+  };
+
+  // One join circle: tangent to the axis of this approach at joinDistance from
+  // its threshold, flown so that the vehicle leaves it pointing at the runway.
+  void joinCircle(const Approach &a, double joinDistance, double &cx, double &cy,
+                  double &radius, int &direction, double &exitX, double &exitY) const;
+
+  void addCandidates(const Approach &a, double joinDistance, double px, double py,
+                     double hx, double hy, double speed, double energy,
+                     std::vector<Route> &out) const;
+
+  bool ready_ = false;
+  VehicleProfile vehicle_;
+  PlanetModel planet_;
+  terminal::HacGeometry hac_;
+  Approach approaches_[4];
+
+  double lat0_ = 0.0, lon0_ = 0.0;
+  double metresPerRadLat_ = 0.0, metresPerRadLon_ = 0.0;
+  double elevation_ = 0.0;
+  double gravity_ = 9.81;
+};
+
+}  // namespace plan
+}  // namespace deorb
+
+#endif

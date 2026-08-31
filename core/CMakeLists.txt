@@ -22,6 +22,9 @@ add_library(deorb_core STATIC
   include/deorb/core/plan/Boundary.h
   include/deorb/core/plan/CaptureWindow.h
   include/deorb/core/plan/CaptureZone.h
+  include/deorb/core/plan/CircleTangent.h
+  include/deorb/core/plan/Route.h
+  include/deorb/core/plan/RouteBuilder.h
   include/deorb/core/plan/Constraints.h
   include/deorb/core/plan/EntryChain.h
   include/deorb/core/plan/FlightPlan.h
@@ -36,6 +39,8 @@ add_library(deorb_core STATIC
   src/Phase.cpp
   src/Types.cpp
   src/plan/CaptureZone.cpp
+  src/plan/CircleTangent.cpp
+  src/plan/RouteBuilder.cpp
   src/plan/Constraints.cpp
   src/plan/EntryChain.cpp
   src/plan/FlightPlan.cpp

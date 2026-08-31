@@ -1,0 +1,340 @@
+#include "deorb/core/plan/RouteBuilder.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "deorb/core/nav/Nav.h"
+#include "deorb/core/plan/CircleTangent.h"
+#include "deorb/core/terminal/ApproachSelector.h"
+
+namespace deorb {
+namespace plan {
+
+namespace {
+
+// The bank the turns are PLANNED at.
+//
+// Not the limit. approach_bank_limit_deg is 40 degrees and that is where the
+// vehicle runs out of authority; planning every circle there would leave the
+// tracking loop nothing to hold the radius with, and a route the vehicle can
+// only fly by being perfect is a route it cannot fly. Thirty degrees keeps
+// about a third of the turn rate in reserve.
+//
+// CANDIDATE. It sets the radius of every circle in the plan, so the harness
+// should sweep it; what it must not be is equal to the limit.
+constexpr double kNominalBank = 30.0 * 3.14159265358979323846 / 180.0;
+
+// Where along the glide slope a direct join is allowed to finish, as a distance
+// from the threshold.
+//
+// Below the cone point the route can join the slope closer in, which is how a
+// vehicle short of energy saves track. The floor is not geometric but a
+// stabilisation margin: the vehicle has to leave the turn, settle its heading
+// and its speed, and only then meet the flare. At this distance the slope is
+// about 1.6 km up and the flare begins at 800 m, so the floor leaves roughly
+// two and a half kilometres of straight.
+//
+// CANDIDATE, and the owner named the quantity it has to buy rather than the
+// number: enough final to stabilise on.
+constexpr double kJoinFloor = 6500.0;  // [m] from the threshold
+
+// How finely the join point is searched along the axis.
+//
+// Coarse on purpose. This runs once per plan and the answer is smooth in the
+// join distance, so the scan is a bracket rather than a solution; nothing here
+// needs the precision that would cost frames. Forty steps over the eight and a
+// half kilometres between the floor and the cone point is 210 m of resolution,
+// which is far below what the energy band can distinguish.
+constexpr int kJoinSteps = 40;
+
+// Where in its band the selection wants the requirement to sit.
+//
+// Zero is the clean end, where the speedbrake is not needed at all and any
+// shortfall is unrecoverable; one is the braked end, where the brake is out the
+// whole way and any surplus is unrecoverable. The owner chose BELOW the middle:
+// near the clean side, because surplus can be absorbed and deficit cannot, but
+// not against the wall.
+constexpr double kBandTarget = 0.30;
+
+}  // namespace
+
+void RouteBuilder::configure(const VehicleProfile &profile, const PlanetModel &planet,
+                             const terminal::HacGeometry &hac, const nav::Runway &runway) {
+  ready_ = false;
+  vehicle_ = profile;
+  planet_ = planet;
+  hac_ = hac;
+  if (!runway.valid || !hac.valid()) return;
+
+  const Target ends[2] = {runway.target(0), runway.target(1)};
+  if (!ends[0].valid || !ends[1].valid) return;
+
+  elevation_ = runway.elevation;
+  const double radius = planet_.meanRadius + elevation_;
+  if (radius <= 0.0) return;
+  gravity_ = planet_.meanRadius > 0.0 ? planet_.mu / (planet_.meanRadius * planet_.meanRadius)
+                                      : 9.81;
+
+  // Anchored at the runway midpoint, the same frame the capture zone uses, so
+  // that a route and a window can be compared without a second projection.
+  lat0_ = 0.5 * (ends[0].lat + ends[1].lat);
+  lon0_ = ends[0].lon + 0.5 * nav::wrapPi(ends[1].lon - ends[0].lon);
+  metresPerRadLat_ = radius;
+  metresPerRadLon_ = radius * std::cos(lat0_);
+  if (std::fabs(metresPerRadLon_) < 1.0) return;  // a runway at a pole
+
+  int n = 0;
+  for (int end = 0; end < 2; ++end) {
+    double tx = 0.0, ty = 0.0, ox = 0.0, oy = 0.0;
+    toPlane(ends[end].lat, ends[end].lon, tx, ty);
+    toPlane(ends[1 - end].lat, ends[1 - end].lon, ox, oy);
+
+    // Outward along the approach, taken from the chord rather than from the
+    // stated heading so the two ends are exactly anti-parallel in the plane.
+    const double dx = tx - ox;
+    const double dy = ty - oy;
+    const double len = std::sqrt(dx * dx + dy * dy);
+    if (len < 1.0) return;
+
+    for (int side = -1; side <= 1; side += 2) {
+      Approach &a = approaches_[n++];
+      a.end = end;
+      a.side = side;
+      a.thresholdX = tx;
+      a.thresholdY = ty;
+      a.outX = dx / len;
+      a.outY = dy / len;
+    }
+  }
+
+  ready_ = true;
+}
+
+void RouteBuilder::toPlane(double lat, double lon, double &x, double &y) const {
+  x = nav::wrapPi(lon - lon0_) * metresPerRadLon_;
+  y = (lat - lat0_) * metresPerRadLat_;
+}
+
+void RouteBuilder::fromPlane(double x, double y, double &lat, double &lon) const {
+  lat = lat0_ + y / metresPerRadLat_;
+  lon = nav::wrapPi(lon0_ + x / metresPerRadLon_);
+}
+
+double RouteBuilder::seamSpeed(double joinDistance) const {
+  // The speed the glide slope is flown at where the route meets it.
+  //
+  // The slope holds a constant dynamic pressure, so its true airspeed rises
+  // with height, and the height is the slope's own at this distance. This is
+  // what makes the join seamless in speed as well as in position and heading -
+  // the owner's requirement that nothing sudden touch the energy at the seam.
+  const double h = terminal::glideSlopeAltitude(hac_, joinDistance);
+  const double rho = planet_.density(h + elevation_);
+  if (!(rho > 0.0) || !(hac_.referenceDynPressure > 0.0)) return hac_.approachSpeed;
+  return std::sqrt(2.0 * hac_.referenceDynPressure / rho);
+}
+
+double RouteBuilder::joinRadius(double joinDistance) const {
+  const double v = seamSpeed(joinDistance);
+  const double t = std::tan(kNominalBank);
+  if (!(t > 0.0) || !(gravity_ > 0.0)) return hac_.radius;
+  return v * v / (gravity_ * t);
+}
+
+double RouteBuilder::requiredEnergy(double trackLength) const {
+  const double head = hac_.approachSpeed * hac_.approachSpeed / (2.0 * gravity_);
+  return terminal::glideSlopeAltitude(hac_, trackLength) + head;
+}
+
+double RouteBuilder::bandHalfWidth(double trackLength) const {
+  return terminal::corridorHalfWidth(vehicle_, planet_, hac_, trackLength);
+}
+
+void RouteBuilder::joinCircle(const Approach &a, double joinDistance, double &cx, double &cy,
+                              double &radius, int &direction, double &exitX,
+                              double &exitY) const {
+  radius = joinRadius(joinDistance);
+
+  // The point on the axis the circle touches, and where the vehicle leaves it.
+  exitX = a.thresholdX + joinDistance * a.outX;
+  exitY = a.thresholdY + joinDistance * a.outY;
+
+  // Beside the centreline, on the right of the LANDING direction for side +1.
+  // Landing runs against outward, so a quarter turn anticlockwise from outward
+  // points at the circle on that side.
+  cx = exitX + a.side * radius * (-a.outY);
+  cy = exitY + a.side * radius * (a.outX);
+
+  // A circle on the right is flown clockwise: the vehicle comes off it at the
+  // touch point already pointing down the runway. That is the whole reason the
+  // exit is seamless in heading.
+  direction = -a.side;
+}
+
+void RouteBuilder::addCandidates(const Approach &a, double joinDistance, double px, double py,
+                                 double hx, double hy, double speed, double energy,
+                                 std::vector<Route> &out) const {
+  double cx = 0.0, cy = 0.0, r2 = 0.0, ex = 0.0, ey = 0.0;
+  int d2 = 1;
+  joinCircle(a, joinDistance, cx, cy, r2, d2, ex, ey);
+
+  const OrientedCircle join{cx, cy, r2, d2};
+
+  // The vehicle's own turn circle. Its radius is the one the speed it HAS
+  // needs, which is exact: this arc is flown first, and flown while the vehicle
+  // is still at that speed. It decelerates along the arc, so the radius drawn
+  // is the largest the vehicle will need - it can always turn tighter than the
+  // plan, never wider.
+  const double t = std::tan(kNominalBank);
+  const double r1 = (t > 0.0 && gravity_ > 0.0) ? speed * speed / (gravity_ * t) : 0.0;
+  if (!(r1 > 0.0)) return;
+
+  for (int d1 = -1; d1 <= 1; d1 += 2) {
+    // d1 = +1 puts the centre to the left and the vehicle runs anticlockwise.
+    const OrientedCircle start{px - d1 * r1 * hy, py + d1 * r1 * hx, r1, d1};
+
+    CircleTangent tangents[2];
+    const int found = orientedTangents(start, join, tangents);
+    for (int i = 0; i < found; ++i) {
+      const CircleTangent &tg = tangents[i];
+
+      const double sweep1 = arcSweep(start, px, py, tg.fromX, tg.fromY);
+      const double sweep2 = arcSweep(join, tg.toX, tg.toY, ex, ey);
+      const double length = sweep1 * r1 + tg.length + sweep2 * r2;
+
+      Route route;
+      route.valid = true;
+      route.runwayEnd = a.end;
+      route.coneSide = a.side;
+      route.firstTurn = d1;
+      route.joinDistance = joinDistance;
+
+      RouteLeg arc1;
+      arc1.kind = RouteLeg::Kind::Arc;
+      arc1.startX = px;
+      arc1.startY = py;
+      arc1.endX = tg.fromX;
+      arc1.endY = tg.fromY;
+      arc1.centreX = start.x;
+      arc1.centreY = start.y;
+      arc1.radius = r1;
+      arc1.direction = d1;
+      arc1.length = sweep1 * r1;
+      arc1.entrySpeed = speed;
+      route.legs.push_back(arc1);
+
+      RouteLeg line;
+      line.kind = RouteLeg::Kind::Line;
+      line.startX = tg.fromX;
+      line.startY = tg.fromY;
+      line.endX = tg.toX;
+      line.endY = tg.toY;
+      line.length = tg.length;
+      line.entrySpeed = speed;
+      route.legs.push_back(line);
+
+      RouteLeg arc2;
+      arc2.kind = RouteLeg::Kind::Arc;
+      arc2.startX = tg.toX;
+      arc2.startY = tg.toY;
+      arc2.endX = ex;
+      arc2.endY = ey;
+      arc2.centreX = cx;
+      arc2.centreY = cy;
+      arc2.radius = r2;
+      arc2.direction = d2;
+      arc2.length = sweep2 * r2;
+      arc2.entrySpeed = seamSpeed(joinDistance);
+      route.legs.push_back(arc2);
+
+      // The track the energy is priced against includes the glide slope itself,
+      // because that is what glideSlopeAltitude is a function of.
+      route.totalLength = length + joinDistance;
+
+      const double need = requiredEnergy(route.totalLength);
+      const double half = bandHalfWidth(route.totalLength);
+      route.dissipationLeast = need - half;
+      route.dissipationMost = need + half;
+      route.energyAvailable = energy;
+      route.admissible = energy >= route.dissipationLeast && energy <= route.dissipationMost;
+      route.bandPosition = half > 0.0 ? (energy - route.dissipationLeast) / (2.0 * half) : 0.0;
+
+      out.push_back(route);
+    }
+  }
+}
+
+std::vector<Route> RouteBuilder::candidates(double lat, double lon, double heading,
+                                            double speed, double altitude,
+                                            int preferredEnd) const {
+  std::vector<Route> out;
+  if (!ready_ || !(speed > 0.0)) return out;
+
+  double px = 0.0, py = 0.0;
+  toPlane(lat, lon, px, py);
+  const double hx = std::sin(heading);
+  const double hy = std::cos(heading);
+
+  // Energy above the runway, as a height: what is there to be spent.
+  const double energy =
+      (altitude - planet_.meanRadius - elevation_) + speed * speed / (2.0 * gravity_);
+
+  for (int i = 0; i < 4; ++i) {
+    const Approach &a = approaches_[i];
+    if (preferredEnd >= 0 && a.end != preferredEnd) continue;
+
+    // The cone point first, then the joins sliding in towards the threshold.
+    // The two families meet exactly at the cone point: at that distance the
+    // join circle IS the cone, so there is no seam in the candidate set and the
+    // selection can slide from one to the other without a discontinuity.
+    for (int step = 0; step <= kJoinSteps; ++step) {
+      const double joinDistance =
+          hac_.finalDistance - (hac_.finalDistance - kJoinFloor) * step / kJoinSteps;
+      if (joinDistance < kJoinFloor - 1.0) break;
+      addCandidates(a, joinDistance, px, py, hx, hy, speed, energy, out);
+    }
+  }
+  return out;
+}
+
+Route RouteBuilder::build(double lat, double lon, double heading, double speed,
+                          double altitude, int preferredEnd) const {
+  const std::vector<Route> all =
+      candidates(lat, lon, heading, speed, altitude, preferredEnd);
+
+  const Route *best = nullptr;
+  double bestScore = 0.0;
+  for (const Route &r : all) {
+    if (!r.admissible) continue;
+    const double score = std::fabs(r.bandPosition - kBandTarget);
+    if (!best || score < bestScore || (score == bestScore && r.totalLength < best->totalLength)) {
+      best = &r;
+      bestScore = score;
+    }
+  }
+  if (best) return *best;
+
+  // Nothing admissible. The answer is still a route - the vehicle has to fly
+  // somewhere - but it is marked so the caller can say so rather than fly it as
+  // though it were a plan. Which way it fails matters: short of energy the
+  // shortest is the only hope, and over it the longest is.
+  const Route *nearest = nullptr;
+  double nearestMiss = 0.0;
+  for (const Route &r : all) {
+    const double miss = r.energyAvailable < r.dissipationLeast
+                            ? r.dissipationLeast - r.energyAvailable
+                            : r.energyAvailable - r.dissipationMost;
+    if (!nearest || miss < nearestMiss) {
+      nearest = &r;
+      nearestMiss = miss;
+    }
+  }
+  Route out;
+  if (nearest) {
+    out = *nearest;
+    out.admissible = false;
+  }
+  return out;
+}
+
+}  // namespace plan
+}  // namespace deorb
