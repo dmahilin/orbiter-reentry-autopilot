@@ -1,0 +1,132 @@
+# TAEM route rewrite: the horizontal path from Mach 9 to wheel stop
+
+Agreed with the project owner on 2026-08-31, after the rendered Habana flight
+in which the terminal phase commanded an alignment turn onto a circle the
+vehicle could not hold, crossed the final approach axis twice in saturated
+circles, and met the ground 17 km short. The owner's verdict: the current
+leg machinery is to be replaced entirely, not patched further.
+
+## The design
+
+The horizontal route from TAEM start to touchdown is a single planned path
+made of legs:
+
+1. An arc onto the tangent line of the braking cone.
+2. A straight along that tangent, toward the cone.
+3. The cone turn, joining the final approach line.
+4. The final straight, which IS the steep glide slope: it begins at the
+   cone tangency point, `finalDistance` = 14098 m from the threshold at
+   about 4.4 km of height, and the vehicle leaves it only at the flare.
+5. The rollout.
+
+Degenerate forms are ordinary candidates, not exceptions:
+
+- Already on the tangent: leg 1 vanishes.
+- Nearly on the axis and nearly aligned: legs 1-3 collapse into one arc
+  joining the final line directly. The join may complete anywhere ON the
+  steep slope below its top, but no closer than a stabilisation margin
+  before the flare entry (2 km of straight before `flareStart`; CANDIDATE).
+
+The candidate set is the one the capture zone already enumerates in
+`core/plan`: two runway ends, two cones per end, two initial turn
+directions per cone - eight routes through common tangents of oriented
+circles, plus the degenerate direct joins.
+
+## Lever assignment: the whole point of starting at Mach 9
+
+Above Mach 9 the angle of attack is thermal protection, held at 40 degrees
+(the owner's hard limit), and BANK serves the drag/range loop. Below Mach 9
+the angle of attack is free, so the levers swap:
+
+- angle of attack + speedbrake -> the vertical/energy channel;
+- bank -> the route, entirely.
+
+TAEM therefore begins at Mach 9. There is no separate handover event at
+700 m/s any more; the route is flown continuously from Mach 9 to the
+ground by one tracking law. The 700 m/s capture-zone membership check
+remains as an assertion/report, not as a control transfer.
+
+## Minimum radius is speed-dependent, so the route needs a speed profile
+
+R_min = v^2 / (g tan(bank_limit)). At 40 degrees of bank:
+
+    2700 m/s (Mach 9)   ~886 km
+    1000 m/s            ~122 km
+     500 m/s             ~30 km
+     223 m/s            6.05 km  - the cone radius, holdable at last
+
+The planner therefore carries a predicted speed along the route (the
+approach plan already integrates the descent; reuse it) and gives each leg
+the radius of the speed the vehicle will actually have there. The initial
+arc at high Mach is nearly straight; the cone is flyable only near its
+end. The planner iterates geometry -> length -> speed profile -> radii to
+convergence (two or three passes suffice; verify in tests).
+
+## Selection by energy: below the middle of the band
+
+Each candidate route has a dissipation band: the least energy it can shed
+(clean glide at best lift-to-drag) and the most (full speedbrake, heavy
+attitude). A route is admissible when the energy to be shed lies inside
+the band. Among admissible routes the owner chose: prefer the route whose
+requirement sits BELOW the middle of its band - close to the clean side so
+the brake has little to do, but with a guaranteed margin on both sides,
+because the brake can absorb surplus and nothing can absorb deficit.
+
+If no route is admissible: deficit on all - refuse loudly and fly the
+shortest with a named warning (an energy delivery failure of the entry);
+surplus beyond even the longest - out of scope for this version (the
+S-turn question returns there; the zone height steering added on
+2026-08-31 should make it rare).
+
+## One plan, computed once, drawn as computed
+
+The route is computed ONCE at TAEM start (Mach 9) and then flown.
+Changing the runway end or other discrete choices mid-flight is future
+work; in this version the choice is fixed at computation.
+
+The MFD draws THE COMPUTED ROUTE - the actual arcs, tangent, cone arc and
+final of the chosen candidate - not a decorative cone nobody plans to fly.
+
+## Tracking: one law for every leg
+
+Each leg is an arc or a line. The single tracking law: cross-track error
+and its rate against the current leg, plus feed-forward bank on arcs
+(atan(v^2 / (g R))). Leg advance is by arc-length/geometry, not by state
+machine conditions. The vertical channel (glide slope, flare, rollout
+braking) is unchanged.
+
+## What is deleted
+
+- The Acquire heading law and the S-turn leg selection.
+- The HacTurn entry/exit conditions, including both gates added earlier
+  on 2026-08-31 (they defend a state machine that will no longer exist).
+- The terminal-phase lateral corridor law and the azimuth deadband use
+  below Mach 9.
+- The 700 m/s handover as a control transfer.
+
+## What is reused
+
+- The tangent geometry of `core/plan` (CaptureZone) for the eight
+  candidates.
+- The approach plan's descent integration for the speed profile and the
+  dissipation band.
+- The vertical machinery of TaemTerminal from glide slope capture down.
+- The approach selector's end/side scoring structure, rebuilt on the
+  energy band.
+
+## Implementation order
+
+1. `core/plan`: RouteBuilder - candidate construction (eight + degenerate
+   joins), speed profile iteration, per-leg radii, dissipation band,
+   selection. Pure geometry, unit-tested against drawn cases, no Orbiter.
+2. `core/terminal`: RouteTracker - the one tracking law, leg advance,
+   handoff to the unchanged vertical machinery at the flare. Unit tests
+   with the 3-DOF model.
+3. `core/guidance`: the lever swap at Mach 9 - drag to angle of attack
+   and brake, bank to the route. The drag reference's range-to-go becomes
+   the remaining ROUTE length.
+4. Autopilot wiring: compute at Mach 9, publish the route for the MFD and
+   the recorder; delete the old legs.
+5. `ui`: draw the computed route on the MAP page.
+6. Harness: fly the seven, then the owner flies Habana rendered - the
+   flight that started this.
