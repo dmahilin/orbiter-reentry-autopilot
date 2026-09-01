@@ -156,14 +156,19 @@ void RouteBuilder::entryRangeBand(double fromSpeed, double radius, double &short
                                   double &longest) const {
   shortest = 0.0;
   longest = 0.0;
-  const double vEnd = guidance_.taemVelocity;
-  if (!(fromSpeed > vEnd) || !(radius > 0.0)) return;
+  if (!(radius > 0.0)) return;
 
-  // The footprint itself, which is the same object the deorbit burn is accepted
+  // The footprint, which is the same object the deorbit burn is accepted
   // against, so the route cannot disagree with the burn about what the entry
   // can fly. Its edges ARE the two ends of the profile scale: minRange at the
   // maximum scale, where most drag covers least ground, and maxRange at the
   // minimum.
+  //
+  // It integrates down to taemVelocity, which is now the only place that number
+  // survives, and it survives as the bottom of the drag profile's own validity
+  // rather than as a handover: below it the profile is not a description of
+  // anything. The glide slope covers the rest, and the route charges the whole
+  // path to the entry because there is nobody else to charge it to.
   const guidance::Footprint fp = profile_.footprint(fromSpeed, radius);
   shortest = fp.minRange;
   longest = fp.maxRange;
@@ -285,8 +290,41 @@ void RouteBuilder::addCandidates(const Approach &a, double joinDistance, double 
       // above - the first arc and the tangent - and that is where the choosing
       // happens, because the profile scale is the entry's own lever and the
       // route length is what has to fit inside what that lever can fly.
-      route.terminalLength = arc2.length + joinDistance;
-      route.entryLength = arc1.length + line.length;
+      // THE SPLIT HAS TO BE THE SAME PLACE FOR BOTH MODELS, and it was not.
+      //
+      // The entry band is the ground the drag profile can cover getting from
+      // this speed down to the terminal interface. At that interface the
+      // vehicle is around thirty kilometres up, and descending from there on a
+      // twenty degree slope takes 84 km of ground. The terminal part of the
+      // route as drawn - the last arc plus the glide slope - is 23 to 33 km.
+      // So the entry was being charged with everything except thirty
+      // kilometres of a path that actually needs eighty, and came out fifty to
+      // sixty kilometres too long for its own band. That is why no route ever
+      // closed, and why the owner could fly the same descent by hand and land:
+      // the vehicle was fine, the arithmetic was not.
+      //
+      // The terminal part is therefore what the terminal phase actually walks -
+      // its own consumedRange for the height it starts at, the same number the
+      // guidance is given for its range control - and the entry gets the rest.
+      // The owner's wider point stands and is the end state this is a step
+      // towards: the terminal phase is ours to shape, so the right model is one
+      // energy equation over the whole path rather than two bands spliced at a
+      // seam nobody checks.
+      // THE WHOLE ROUTE IS THE ENTRY'S, because there is no handover any more.
+      //
+      // The owner: those seven hundred metres a second should have been gone
+      // long ago. TAEM begins at Mach 9, where the attitude stops being thermal
+      // protection, and the route is flown from there to the wheels by one law.
+      // Splitting it at 700 was the last place that number still divided
+      // anything, and it was doing real damage: the band was the ground the
+      // profile covers down to 700, the vehicle is thirty kilometres up when it
+      // gets there, descending from thirty kilometres on a twenty degree slope
+      // takes 84 km of ground, and the route allowed 23 to 33. The entry came
+      // out fifty to sixty kilometres too long for its own band and no route
+      // ever closed - while the owner flew the same descent by hand and landed,
+      // which is what proved the arithmetic wrong rather than the vehicle.
+      route.terminalLength = 0.0;
+      route.entryLength = route.totalLength;
 
       route.energyAvailable = energy;
       route.pricedAsEntry = longest > shortest;

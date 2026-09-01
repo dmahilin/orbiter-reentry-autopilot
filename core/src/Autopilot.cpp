@@ -644,6 +644,17 @@ void Autopilot::updateRoute(const VehicleState &state, double dt) {
   // mid-flight is what the old machinery did and why the vehicle swung between
   // plans and crossed the approach axis twice on the flight that began this
   // rewrite.
+  // AND CHOSEN AGAIN, WHOLE, WHILE NOTHING CLOSES.
+  //
+  // The owner's rule of 2026-09-01: if there is no admissible route, keep
+  // recomputing - one may appear. Freezing the discrete choices exists to stop
+  // the vehicle swinging between plans, and there is no plan to protect while
+  // none of them closes. So the freeze only takes hold once a route is
+  // admissible; until then the end, the side and the turn direction are open
+  // every cycle, and the moment the state moves far enough for one to close,
+  // the vehicle takes it.
+  if (!route_.admissible) routeChosen_ = false;
+
   if (!routeChosen_) {
     route_ = routeBuilder_.build(state.lat, state.lon, state.heading, state.groundSpeed,
                                  state.altitude, preferredEnd_);
