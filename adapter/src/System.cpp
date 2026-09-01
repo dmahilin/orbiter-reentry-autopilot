@@ -72,202 +72,147 @@ const char *const kDefaultSite = "Cape Canaveral";
 // DEORB_TIMESTEP names it, in seconds, defaulting to a value finer than any
 // time constant this guidance regulates: the flare is decided in the last thirty
 // metres at about 50 m/s, so 0.02 s is thirty samples across it.
+// The time acceleration, as a table of phases.
+//
+// Rewritten to the project owner's specification on 2026-09-01, replacing a
+// schedule that had grown sink-rate gates, two interacting ceilings, a slew
+// term and a frame-rate estimate that between them delivered a 5.4 second step
+// on final approach. The owner's judgement, and it is right: simpler is more
+// reliable.
+//
+// The table is stated as multipliers WITH RENDERING - what the flight would
+// look like at sixty frames a second - and turned into a target integration
+// step, because a multiplier does not transfer between rendered and headless
+// at all. Ten times rendered is 0.167 s a step; ten times headless at three
+// thousand frames is 0.003 s and means nothing.
+//
+//     pointing retrograde        x1     until the error is small and has
+//                                       STAYED small for ten seconds
+//     waiting for ignition       x10    and x1 for the last minute
+//     burning                    x1
+//     pointing to entry attitude x1     same settling rule
+//     coasting down to 90 km     x100
+//     below 90 km to wheel stop  x10
+//
+// The acceleration that produces a target step is target divided by how long a
+// frame actually takes, so the caller passes the measured frame rate and the
+// answer follows. Nothing else is consulted.
+// The module's own diagnostic file, and the reason it exists is a dead vehicle.
+//
+// oapiWriteLog costs about 11.7 ms on this install - measured over 825 calls -
+// and OrbiterAPI.h says in as many words not to write to the log continuously
+// from inside the simulation loop. At an acceleration of five hundred, one call
+// is a simulated step of five and a half seconds. Measured on the Habana
+// deorbit of 2026-09-01: on final approach at 320 m and Mach 0.52 a single
+// frame delivered 5.402 s while the wall clock advanced eleven milliseconds -
+// one log line - and the vehicle came out of that step at 91 m with minus
+// seventy-two degrees of angle of attack. The line that did it was the time
+// acceleration line, which is written BEFORE the change and so is charged at
+// the old, high acceleration.
+//
+// This writes to its own file with fopen and no per-line flush, the pattern
+// FlightRecorder already uses to write a hundred columns ten times a second
+// without ever appearing in the frame budget. Orbiter.log keeps what has to
+// survive a crash: module load, configuration and failures.
+std::FILE *diagFile() {
+  static std::FILE *file = nullptr;
+  static bool tried = false;
+  if (!tried) {
+    tried = true;
+    file = std::fopen("DeorbMFD.log", "w");
+    if (file) {
+      oapiWriteLog(const_cast<char *>(
+          "DeorbMFD: in-flight diagnostics are written to DeorbMFD.log, not here"));
+    }
+  }
+  return file;
+}
+
+void diagLog(const char *format, ...) {
+  std::FILE *file = diagFile();
+  if (!file) return;
+  va_list args;
+  va_start(args, format);
+  std::vfprintf(file, format, args);
+  va_end(args);
+  std::fputc(0x0A, file);
+}
+
+double wallSeconds() {
+  LARGE_INTEGER f, t;
+  if (!QueryPerformanceFrequency(&f) || !QueryPerformanceCounter(&t)) return 0.0;
+  return f.QuadPart > 0 ? static_cast<double>(t.QuadPart) / static_cast<double>(f.QuadPart)
+                        : 0.0;
+}
+
 double batchTimeWarp(bool headless, const VehicleState &state, const Command &command,
                      double heightAboveRunway, double burnCountdown, bool burnAhead,
                      double framesPerSecond, double pointingError) {
   if (!headless) return 0.0;
-
   const char *requested = std::getenv("DEORB_TIMEWARP");
   if (!requested || requested[0] == '\0' || requested[0] == '0') return 0.0;
   const double ceiling = std::atof(requested);
   if (!(ceiling > 1.0)) return 0.0;
 
-  // The burn runs at one and only one. Thrust integrated over a coarse step puts
-  // the vehicle on a different orbit from the one the solver planned, and the
-  // burn is the one place in the flight where that is not recoverable.
-  if (burnAhead && burnCountdown < 120.0) return 1.0;
-  if (command.throttle > 0.0) return 1.0;
-  if (state.onGround || heightAboveRunway < 100.0) return 1.0;
+  // The three steps the table is written in, at sixty frames a second.
+  constexpr double kStepX1 = 1.0 / 60.0;     // 0.0167 s
+  constexpr double kStepX10 = 10.0 / 60.0;   // 0.167 s
+  constexpr double kStepX100 = 100.0 / 60.0; // 1.67 s
 
-  // One while the vehicle is still turning to a new attitude, wherever it is.
-  //
-  // The two large rotations of this flight are the turn to retrograde before
-  // the burn and the turn to the forty degree entry attitude after it, and both
-  // are exactly the case the step ceilings are protecting against: the
-  // autopilot runs once a frame, and a manoeuvre that has to rotate the vehicle
-  // bodily is where it runs out of frames first. Accelerating through one of
-  // them means commanding a rotation, then not looking again until the vehicle
-  // has already gone past.
-  //
-  // Keyed on the pointing error rather than on a phase name, so it also covers
-  // the rotations nobody listed.
-  //
-  // Thirty degrees, and the number is measured rather than chosen. Five degrees
-  // was tried first and was wrong by a wide margin: on the 200 km deorbit of
-  // 2026-08-29 the pointing error exceeded five degrees in 92 per cent of
-  // samples with a median of 7.9, so the gate held the acceleration at one for
-  // the whole flight and a six thousand second scenario did not finish in ten
-  // minutes of wall clock. Eight degrees of residual is what tracking looks
-  // like, not what slewing looks like.
-  //
-  // The rotations this is for are on a different scale entirely - the turn to
-  // retrograde and the turn to the forty degree entry attitude both start at
-  // tens of degrees, and the same recording peaked at 144.5 - so thirty
-  // separates them from the tracking residual with room on both sides.
+  // Where the coast stops being a coast. The owner's number.
+  constexpr double kAtmosphere = 90000.0;
 
-  const char *stepEnv = std::getenv("DEORB_TIMESTEP");
-  double target = stepEnv && stepEnv[0] != '\0' ? std::atof(stepEnv) : 0.02;
-  if (!(target > 0.0)) return 1.0;
+  // Out of acceleration this long before ignition, so the burn is entered at a
+  // step the attitude loop can settle at rather than arriving mid-slew.
+  constexpr double kQuietBeforeBurn = 60.0;  // [s]
 
-  // In air, never a step coarser than a rendered session at ten times.
-  //
-  // The binding constraint is NOT the trajectory integrator. It is that the
-  // autopilot runs once a frame, so the step is also the attitude loop's sample
-  // interval, and that loop holds the fastest thing in the system: the vehicle
-  // has to be rotated, and rotating it is what the loop runs out of time to do
-  // first. Orbiter's own frozen aerodynamics across the frame - Technical
-  // Reference section 4.2, "any additional forces a0 (thrust, atmospheric drag,
-  // etc.) are constant between tn and tn+1" - matters too, but it is the looser
-  // of the two: a trajectory integrated slightly coarsely is still a
-  // trajectory, while a bank command that arrives every second and a half is
-  // not control at all.
-  //
-  // The number transfers the one judgement here that rests on a flown result.
-  // The entry was flown by hand at ten times with a client rendering and the
-  // flight was good; sixty frames a second at ten times is a 0.167 s step, so
-  // that is the coarsest interval the attitude loop is known to work at.
-  //
-  // Stated in seconds and not as a multiplier, because the multiplier does not
-  // transfer between the modes at all. The same ten times headless at three
-  // thousand frames is 0.003 s; the same hundred times rendered at sixty frames
-  // is 1.67 s.
-  //
-  // CANDIDATE as a value: this is the coarsest interval known to have worked,
-  // not the coarsest that works. Being a ceiling rather than a target, erring
-  // high is the only way it can be wrong.
-  // Two ceilings, because the flight has two regimes and only one of them is
-  // being controlled.
-  //
-  // Above 90 km the burn is behind the vehicle and the entry attitude is
-  // already set, so nothing is being flown: the state is coasting and the
-  // autopilot has nothing to do but watch. A rendered session at a hundred
-  // times is the reference there - 1.67 s at sixty frames - and that is the
-  // coarsest step this phase needs.
-  //
-  // Below 90 km the vehicle is being flown, and the ceiling is a rendered
-  // session at TEN times, 0.167 s, because that is the interval the attitude
-  // loop is known to work at: the owner flew this phase by hand at ten with a
-  // client rendering and the flight was good.
-  //
-  // The binding constraint in air is not the trajectory integrator. It is that
-  // the autopilot runs once a frame, so the step is also the attitude loop's
-  // sample interval, and rotating the vehicle is what that loop runs out of
-  // time to do first. Orbiter freezing aerodynamic force across the frame -
-  // Technical Reference 4.2, "any additional forces a0 (thrust, atmospheric
-  // drag, etc.) are constant between tn and tn+1" - matters too, but a
-  // trajectory integrated coarsely is still a trajectory, while a bank command
-  // that arrives every second and a half is not control.
-  //
-  // Both are stated in seconds because the multiplier does not transfer between
-  // the modes at all: ten times headless at three thousand frames is 0.003 s,
-  // and a hundred times rendered at sixty frames is 1.67 s.
-  //
-  // CANDIDATE as values. Each is the coarsest step known to have worked, not
-  // the coarsest that works. They are ceilings and not targets, so erring high
-  // is the only way they can be wrong.
-  constexpr double kCoastStepCeiling = 1.67;   // rendered, 100x at 60 frames
-  constexpr double kAirStepCeiling = 0.167;    // rendered, 10x at 60 frames
-  constexpr double kCoastAltitude = 90000.0;
-  // REVERTED on 2026-09-01. Making the ceiling the target in vacuum is
-  // probably right - a Kepler coast needs no fine integration - but it was
-  // changed together with the frame-rate estimator and the pair made the
-  // throughput worse, not better: the Habana deorbit flew a thousand seconds
-  // in two minutes of wall clock. Both go back until one of them can be
-  // measured on its own.
-  target = std::min(target, state.altitude > kCoastAltitude ? kCoastStepCeiling
-                                                            : kAirStepCeiling);
+  // How small a pointing error counts as settled, and how long it has to stay
+  // there. Ten seconds is the owner's number and the point of it is that an
+  // error passing THROUGH the band on its way somewhere else does not count.
+  constexpr double kSettledError = 2.0 * 3.14159265358979323846 / 180.0;
+  constexpr double kSettledFor = 10.0;  // [s]
 
-  // The coast ceiling only applies while the vehicle will STILL BE coasting at
-  // the end of the step. Otherwise the step is capped by the time left to the
-  // gate, so the transition into air is taken at the air ceiling and not
-  // straddled by one enormous frame.
-  //
-  // This is the half of the gate that was missing. It read the altitude of the
-  // moment, and at a large acceleration the vehicle crosses the whole of the
-  // coast altitude inside one frame - so the finer ceiling below the gate is
-  // never once consulted. Measured on the Habana deorbit of 2026-08-30: at
-  // t = 2290.2 s the vehicle was at 93003 m holding forty degrees exactly, and
-  // the NEXT sample was 303.5 seconds later at 56103 m with an angle of attack
-  // of 154.7 degrees, having tumbled inside a single step. Every headless
-  // failure of that scenario was this and not a guidance defect; the same
-  // flight flown with a client, where batch warp is off, reached the runway.
-  if (state.altitude > kCoastAltitude) {
-    const double sink = -state.groundSpeed * std::sin(state.fpa);
-    if (sink > 1.0) {
-      const double toGate = (state.altitude - kCoastAltitude) / sink;
-      target = std::min(target, std::max(0.25 * toGate, kAirStepCeiling));
-    }
+  // The settling timer. Static because it is a property of the flight and not
+  // of the call, and there is one vehicle being flown.
+  static double settledSince = -1.0;
+  const double now = wallSeconds();
+  if (pointingError > 0.0 && pointingError < kSettledError) {
+    if (settledSince < 0.0) settledSince = now;
+  } else {
+    settledSince = -1.0;
+  }
+  const bool settled = settledSince >= 0.0 && now - settledSince >= kSettledFor;
+
+  double target = 0.0;
+  if (state.onGround || heightAboveRunway < 100.0) {
+    target = kStepX1;
+  } else if (command.throttle > 0.0) {
+    // Burning.
+    target = kStepX1;
+  } else if (burnAhead && burnCountdown < kQuietBeforeBurn) {
+    target = kStepX1;
+  } else if (burnAhead && !settled) {
+    // Still swinging onto retrograde. Nothing may be accelerated through a
+    // slew: the attitude is what the burn is aimed with.
+    target = kStepX1;
+  } else if (burnAhead) {
+    // Pointed and waiting for the moment.
+    target = kStepX10;
+  } else if (heightAboveRunway > kAtmosphere) {
+    // Above the atmosphere with the burn behind. Either still settling onto the
+    // entry attitude, or coasting down.
+    target = settled ? kStepX100 : kStepX1;
+  } else {
+    // In the air, being flown, down to the ground.
+    target = kStepX10;
   }
 
-  // The frame rate, from the two quantities Orbiter reports rather than from
-  // oapiGetFrameRate, so this is the rate that produced THIS step and not a
-  // smoothed average over a period in which the acceleration may have changed.
-  // A slew gets a finer step than the coast it happens in, and the number comes
-  // from the vehicle's own authority rather than from a flight.
-  //
-  // Roll: 30000 N m against an inertia of 7.7 times the mass, so 18.2 deg/s2 at
-  // 12245 kg. A bang-bang slew of 180 degrees - the turn to retrograde - peaks
-  // at 57.3 deg/s and takes 6.3 s; the 40 degree turn to the entry attitude
-  // peaks at 27.0 deg/s over 3.0 s. At the coast ceiling of 1.67 s the vehicle
-  // covers 96 degrees in ONE frame, which puts the whole retrograde turn inside
-  // a single step and is exactly the case this is for.
-  //
-  // Holding the rotation to five degrees a frame at the worst rate needs
-  // 5/57.3 = 0.087 s. The slew lasts a few seconds, so the cost of that is a
-  // few seconds of wall clock.
-  //
-  // Applied only above the coast altitude, because pointingError is the TOTAL
-  // attitude error including bank, and in a banked glide it reports the bank
-  // for ever - measured 2026-08-29, a median of 49.5 degrees in steady terminal
-  // flight, which is what made two earlier attempts at this gate hold the whole
-  // run at an acceleration of one. Above 90 km there is no aerodynamic bank
-  // demand, so up there the number IS the slew angle. Below it, the air ceiling
-  // already holds the step to 0.167 s, which is 9.6 degrees a frame at the same
-  // worst rate.
-  constexpr double kSlewStepCeiling = 0.087;
-  constexpr double kSlewAngle = 10.0 * 3.14159265358979323846 / 180.0;
-  if (state.altitude > kCoastAltitude && pointingError > kSlewAngle) {
-    target = std::min(target, kSlewStepCeiling);
-  }
-
-  // What the last frame ACTUALLY cost, which is the only honest input here.
-  //
-  // Everything above predicts a step from an assumed frame rate, and a
-  // prediction is exactly what fails when the frame rate collapses - which it
-  // does, because this module now computes a capture-zone window every cycle
-  // and a whole aim search at engagement. Measured: 1.6 frames a second at the
-  // moment it mattered, against the tens it was scheduled for, and a step three
-  // hundred times the ceiling.
-  //
-  // So the loop is closed. If the step that was delivered exceeds the ceiling,
-  // the acceleration is cut by the ratio it overshot by - immediately and
-  // without waiting for the dwell, because a step already too coarse is damage
-  // in progress rather than a preference.
-  // NOTE. A closed loop on the measured step was tried here and removed. It
-  // cannot tell a sustained slow frame rate from ONE long frame, and one long
-  // frame is exactly what an expensive replan is: it collapsed the acceleration
-  // from 200 to 1 in vacuum at 400 km, twice, on nothing but the plan build.
-  // The replan was made cheap instead - see Autopilot::buildPlan - and the
-  // anticipatory gate above is what stops a step straddling the atmosphere.
   if (!(framesPerSecond > 0.0)) return 1.0;
 
-  // Quantised, so a frame rate that jitters by a few per cent does not schedule
-  // a new acceleration every cycle. Orbiter broadcasts opcTimeAccChanged to
-  // every loaded DLL on each change, so churn here is a message storm through
-  // the whole plugin set.
-  double want = target * framesPerSecond;
-  want = std::min(want, ceiling);
-  want = std::max(want, 1.0);
+  // The acceleration that makes a frame last the target step. Snapped down to
+  // one of Orbiter's own stops so the number in the log is the number a pilot
+  // would recognise, and never above what the caller allowed.
+  const double want = target * framesPerSecond;
   const double stops[] = {1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0};
   double chosen = 1.0;
   for (double stop : stops) {
@@ -364,53 +309,6 @@ namespace {
 // dwell of two SIMULATED seconds is four milliseconds of real time at an
 // acceleration of five hundred, which is no dwell at all. That was the second
 // version of this oscillation and it looked exactly like the first.
-// The module's own diagnostic file, and the reason it exists is a dead vehicle.
-//
-// oapiWriteLog costs about 11.7 ms on this install - measured over 825 calls -
-// and OrbiterAPI.h says in as many words not to write to the log continuously
-// from inside the simulation loop. At an acceleration of five hundred, one call
-// is a simulated step of five and a half seconds. Measured on the Habana
-// deorbit of 2026-09-01: on final approach at 320 m and Mach 0.52 a single
-// frame delivered 5.402 s while the wall clock advanced eleven milliseconds -
-// one log line - and the vehicle came out of that step at 91 m with minus
-// seventy-two degrees of angle of attack. The line that did it was the time
-// acceleration line, which is written BEFORE the change and so is charged at
-// the old, high acceleration.
-//
-// This writes to its own file with fopen and no per-line flush, the pattern
-// FlightRecorder already uses to write a hundred columns ten times a second
-// without ever appearing in the frame budget. Orbiter.log keeps what has to
-// survive a crash: module load, configuration and failures.
-std::FILE *diagFile() {
-  static std::FILE *file = nullptr;
-  static bool tried = false;
-  if (!tried) {
-    tried = true;
-    file = std::fopen("DeorbMFD.log", "w");
-    if (file) {
-      oapiWriteLog(const_cast<char *>(
-          "DeorbMFD: in-flight diagnostics are written to DeorbMFD.log, not here"));
-    }
-  }
-  return file;
-}
-
-void diagLog(const char *format, ...) {
-  std::FILE *file = diagFile();
-  if (!file) return;
-  va_list args;
-  va_start(args, format);
-  std::vfprintf(file, format, args);
-  va_end(args);
-  std::fputc(0x0A, file);
-}
-
-double wallSeconds() {
-  LARGE_INTEGER f, t;
-  if (!QueryPerformanceFrequency(&f) || !QueryPerformanceCounter(&t)) return 0.0;
-  return f.QuadPart > 0 ? static_cast<double>(t.QuadPart) / static_cast<double>(f.QuadPart)
-                        : 0.0;
-}
 
 }  // namespace
 
