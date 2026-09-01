@@ -152,11 +152,12 @@ double RouteBuilder::bandHalfWidth(double trackLength) const {
   return terminal::corridorHalfWidth(vehicle_, planet_, hac_, trackLength);
 }
 
-void RouteBuilder::entryRangeBand(double fromSpeed, double radius, double &shortest,
+void RouteBuilder::entryRangeBand(double fromSpeed, double altitude, double &shortest,
                                   double &longest) const {
   shortest = 0.0;
   longest = 0.0;
-  if (!(radius > 0.0)) return;
+  if (!(planet_.meanRadius > 0.0)) return;
+  const double radius = planet_.meanRadius + std::max(altitude, 0.0);
 
   // The footprint, which is the same object the deorbit burn is accepted
   // against, so the route cannot disagree with the burn about what the entry
@@ -368,13 +369,30 @@ std::vector<Route> RouteBuilder::candidates(double lat, double lon, double headi
   const double hy = std::cos(heading);
 
   // Energy above the runway, as a height: what is there to be spent.
-  const double energy =
-      (altitude - planet_.meanRadius - elevation_) + speed * speed / (2.0 * gravity_);
-  const double radius = altitude > 0.0 ? altitude : planet_.meanRadius;
+  //
+  // THE ARGUMENT IS A HEIGHT ABOVE THE SURFACE, NOT A RADIUS FROM THE CENTRE.
+  // It is Orbiter's GetAltitude, straight through Autopilot::updateRoute. Both
+  // lines below read it as a radius until 2026-09-01 and both were wrong by the
+  // size of the planet:
+  //
+  //   The energy subtracted the mean radius from an altitude, so the energy
+  //   "available" came out at about minus 6357 km. Every band position the
+  //   planner has ever reported below the interface was that number divided by
+  //   the band width, which is why the MFD showed -72 on a vehicle whose real
+  //   shortfall was one band. Reproduced exactly from the recording of
+  //   2026-09-01: computed -72.005 against -72.006 recorded.
+  //
+  //   The radius handed an altitude to the drag profile, which asks gravity for
+  //   mu/r^2. At 12.7 km that is 2 486 262 m/s^2 instead of 9.781, a factor of
+  //   254 184. The reference drag follows it, the range integral of V/D
+  //   collapses, and the entry band came back [0, 0]. That is why no route was
+  //   ever admissible above the terminal interface at any Mach, and why the
+  //   recorded band positions there read -400 131 and -1 737 612.
+  const double energy = (altitude - elevation_) + speed * speed / (2.0 * gravity_);
 
   // ONCE, not once per candidate. See the note on addCandidates.
   double shortest = 0.0, longest = 0.0;
-  entryRangeBand(speed, radius, shortest, longest);
+  entryRangeBand(speed, altitude, shortest, longest);
 
   for (int i = 0; i < 4; ++i) {
     const Approach &a = approaches_[i];

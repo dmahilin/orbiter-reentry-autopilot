@@ -107,9 +107,15 @@ void onCentreline(double outMetres, double &lat, double &lon, double &heading) {
 
 // Altitude above the mean radius carrying a stated energy height over the
 // runway, at a stated speed.
+//
+// It used to return kRadius + that, contradicting its own name, and every test
+// in this file therefore handed RouteBuilder a radius where it takes Orbiter's
+// GetAltitude. The builder read it as a radius too, so the suite was green
+// while the planner subtracted the size of the planet from its energy in
+// flight. Both sides corrected together on 2026-09-01.
 double altitudeFor(double energyHeight, double speed) {
   const double g = 3.986004418e14 / (kRadius * kRadius);
-  return kRadius + energyHeight - speed * speed / (2.0 * g);
+  return energyHeight - speed * speed / (2.0 * g);
 }
 
 // Every property the drawings show, checked on one route.
@@ -430,7 +436,7 @@ TEST(TheTangentOfTwoOrientedCirclesRunsTheWayBothAreFlown) {
 TEST(MachSevenAtThirtyKilometresIsRefusedAgainstTheEntryFootprintNotTheGlideSlope) {
   const plan::RouteBuilder b = builder();
   const double speed = 7.0 * 302.0;  // the speed of sound near 30 km, measured
-  const double altitude = kRadius + 30000.0;
+  const double altitude = 30000.0;
 
   double shortest = 0.0, longest = 0.0;
   b.entryRangeBand(speed, altitude, shortest, longest);
@@ -457,7 +463,7 @@ TEST(MachSevenAtThirtyKilometresIsRefusedAgainstTheEntryFootprintNotTheGlideSlop
 TEST(TheSameSpeedIsFlyableFromWhereTheEntryReallyIs) {
   const plan::RouteBuilder b = builder();
   const double speed = 7.0 * 302.0;
-  const double altitude = kRadius + 51000.0;  // where a flown entry is at Mach 7
+  const double altitude = 51000.0;  // where a flown entry is at Mach 7
 
   double shortest = 0.0, longest = 0.0;
   b.entryRangeBand(speed, altitude, shortest, longest);

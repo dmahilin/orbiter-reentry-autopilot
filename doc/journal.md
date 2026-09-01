@@ -1052,3 +1052,46 @@ The unit test `AnArcNeedsBankEvenWhenItIsFlownExactly` asserted the positive
 value and so agreed with the inverted tracker. Both corrected together. A test
 written from the same misunderstanding as the code confirms the misunderstanding
 and nothing else.
+
+## 2026-09-01 - The planner subtracted the size of the planet from its energy
+
+The owner asked how the same flight can have too much energy at one moment and
+not enough a little later, and answered his own question: the energy is computed
+wrongly. It was, in two places in one function, and both were off by one planet.
+
+`RouteBuilder::candidates` takes an altitude - Orbiter's `GetAltitude`, straight
+through `Autopilot::updateRoute` - and read it as a radius from the centre:
+
+    const double energy = (altitude - planet_.meanRadius - elevation_) + v*v/2g;
+    const double radius = altitude > 0.0 ? altitude : planet_.meanRadius;
+
+The energy line therefore reported about MINUS 6357 km of available energy. Every
+band position the planner has published below the terminal interface was the
+Earth's mean radius divided by the band width. Reproduced from the recording of
+this date at t = 9711 s: computed -72.005 against -72.006 recorded, to three
+decimals. The vehicle's real shortfall at that instant was 1.02 band widths.
+
+The radius line handed an altitude to the drag profile, which asks gravity for
+mu/r^2. At 12.7 km that is 2 486 262 m/s^2 against 9.781, a factor of 254 184.
+The reference drag follows gravity, the range integral of V/D collapses, and the
+entry band came back [0, 0] at every speed above the interface. That is why no
+route was ever admissible up there, and why the recorded band positions read
+-400 131 at Mach 7 and -1 737 612 at Mach 3.
+
+Corrected, the entry band is a measurement: [387, 1393] km of ground track at
+Mach 9, [215, 774] at Mach 7, [50, 182] at Mach 4.
+
+The test suite agreed with the fault. `altitudeFor` in RouteBuilderTests is
+commented "altitude above the mean radius" and returned `kRadius + that`, so
+every test handed the builder a radius and the builder read a radius. Both sides
+corrected together, and `entryRangeBand` now takes an altitude like `build()`
+next to it, so no caller can mix the two again.
+
+NEXT, and not yet fixed: with the band real, the route LENGTH is now the refusal.
+Measured on the corrected code, placed in the middle of its own band on the
+centreline: 8491 km of route at Mach 9, 4927 at Mach 7, 1440 at Mach 4, 602 at
+Mach 2. The cause is the turn radius, which goes as v^2: at 30 degrees of bank it
+is 1304 km at Mach 9, 258 km at Mach 4, 64 km at Mach 2. A first arc of 791 km
+radius sweeping 308 degrees is not a route. The arc-tangent-arc geometry has a
+speed above which it means nothing, and finding that speed is what the owner's
+instruction to move the TAEM moment is really about.

@@ -122,7 +122,14 @@ class RouteBuilder {
   //
   // shortest is at the maximum profile scale - most drag, least ground covered
   // - and longest at the minimum.
-  void entryRangeBand(double fromSpeed, double radius, double &shortest,
+  //
+  // ALTITUDE ABOVE THE MEAN RADIUS, like build() and like Orbiter's
+  // GetAltitude. It used to take a radius from the centre while build() next to
+  // it took a height, and that difference of one planet radius between two
+  // neighbouring entry points is exactly the confusion that made the planner
+  // refuse every route above the interface until 2026-09-01. One convention now,
+  // everywhere this class is entered.
+  void entryRangeBand(double fromSpeed, double altitude, double &shortest,
                       double &longest) const;
 
  private:
