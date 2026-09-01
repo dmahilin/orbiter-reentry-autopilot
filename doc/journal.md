@@ -1149,3 +1149,34 @@ by 0.25 of band position to replace it. Equal merit no longer trades places.
 Found in the same function: `energyHeight` subtracted the planet's mean radius
 from `state.altitude`, which is a height. The same fault RouteBuilder carried,
 in the loop that trims attitude and speedbrake.
+
+## 2026-09-01 - A plan is never replaced by a worse one, and there is one after the burn
+
+Two rules from the owner, both from watching the same flight.
+
+First: a vehicle holding a straight final under an energy shortfall was replanned
+onto a circle. Whatever plan is standing, a challenger must be BETTER to take its
+place; different is not better. Two locks and a one-sided comparison now:
+
+- the final approach is closed to replanning - once the vehicle is on the last
+  leg, or nearer the threshold than kJoinFloor, there is nothing left to choose
+  between and every candidate the builder can still produce has to fly out past
+  the vehicle and come back, which is exactly where the circle came from;
+- otherwise an admissible route replaces an inadmissible one, because closing
+  the band is not a matter of degree, and anything else must beat the standing
+  plan by kRechooseMargin. A bad plan held beats two bad plans traded: trading
+  them reverses the bank.
+
+Second: `buildPlan` is now called the instant the burn completes. The comment
+above that function has claimed the call since the capture-zone design went in
+and it was never written, so between the burn and about 90 km the only plan in
+existence was the one made at engagement, from orbit, before the trajectory the
+burn creates existed. The warp schedule holds x1 through the burn, so the quiet
+frame guard is satisfied by construction there; it is kept anyway, because a
+guard that is only correct while a schedule elsewhere stays as it is now is not
+a guard.
+
+STILL OPEN: there is no straight-in candidate. Inside kJoinFloor = 6.5 km the
+builder cannot produce any route that simply flies the remaining distance to the
+threshold, so the locks above prevent the vehicle being sent round a circle but
+do not give it the plan it should have.

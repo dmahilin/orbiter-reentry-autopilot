@@ -52,6 +52,11 @@ constexpr double kJoinSolveInterval = 0.5;  // [s]
 constexpr double kRechooseInterval = 15.0;  // [s]
 constexpr double kRechooseMargin = 0.25;
 
+// Where in its band the selection wants the requirement to sit. The same number
+// RouteBuilder and RouteEnergy state; it is compared against here so that
+// "better" means the same thing in all three.
+constexpr double kSelectionTarget = 0.30;
+
 // The acceleration at which the module is willing to do expensive work.
 //
 // One, and there is nothing to tune. At an acceleration of one a frame that
@@ -590,6 +595,22 @@ bool Autopilot::updateDeorbit(const VehicleState &state, double dt, Command &com
     command.thrustAxisValid = false;
     burnComplete_ = true;
     status_ = "DEORBIT: burn complete";
+
+    // THE PLAN, THE INSTANT THE BURN ENDS.
+    //
+    // The comment above buildPlan has claimed this call since the capture-zone
+    // design went in and it was never written, so the only plan in existence
+    // between the burn and about 90 km was the one made at engagement, from
+    // orbit, before the trajectory the burn creates existed. Asked for by the
+    // owner on 2026-09-01: after the burn there must be a plan.
+    //
+    // This is the cheapest frame in the flight to spend a quarter of a second
+    // in. The warp schedule holds x1 through the burn, so the guard below is
+    // satisfied by construction here and costs nothing - unlike the Preentry
+    // anchoring, which fires at x100 and needs the guard to survive. Kept
+    // anyway, because a guard that is only correct while a schedule elsewhere
+    // stays the way it is now is not a guard.
+    if (timeAcceleration_ <= kQuietWarp && dt <= kQuietStep) buildPlan(state);
     return false;
   }
 
@@ -677,17 +698,41 @@ void Autopilot::updateRoute(const VehicleState &state, double dt) {
   // The owner's rule of 2026-09-01 stands: while nothing closes, keep looking,
   // because a route may appear. What does not stand is doing it every frame.
   // See kRechooseInterval for what that cost.
+  //
+  // AND A PLAN IS NEVER REPLACED BY A WORSE ONE. The owner's rule, stated on
+  // 2026-09-01 after watching a vehicle that was holding a straight final under
+  // an energy shortfall get replanned onto a circle: whatever is standing, the
+  // challenger has to be better, and being merely different is not better.
+  //
+  // Two locks, then a comparison.
+  //
+  // The first lock is the final approach. Once the vehicle is tracking the last
+  // leg, or is nearer the threshold than the join floor the planner is allowed
+  // to offer, there is no plan left to choose between - the terminal machinery
+  // owns the glide slope, the flare and the rollout from there, and every
+  // candidate the builder can still produce has to fly out past the vehicle and
+  // come back. That is where the circle came from.
+  //
+  // The second is the comparison itself, and it is one-sided. An admissible
+  // route replaces an inadmissible one because closing the band is a real
+  // improvement and not a matter of degree. Otherwise the challenger must beat
+  // the standing plan by kRechooseMargin, and if it does not, the standing plan
+  // keeps flying however bad it is - a bad plan held is still better than two
+  // bad plans traded, because trading them reverses the bank.
+  const bool onFinal = routeTracking_.valid && routeTracking_.onFinalTurn;
+  const bool insideTheJoin = nav_.rangeToGo > 0.0 && nav_.rangeToGo <= route_.joinDistance;
+
   sinceRechoose_ += dt;
-  if (routeChosen_ && !route_.admissible && sinceRechoose_ >= kRechooseInterval) {
+  if (routeChosen_ && !route_.admissible && !onFinal && !insideTheJoin &&
+      sinceRechoose_ >= kRechooseInterval) {
     sinceRechoose_ = 0.0;
     const plan::Route fresh = routeBuilder_.build(state.lat, state.lon, state.heading,
                                                   state.groundSpeed, state.altitude,
                                                   preferredEnd_);
-    const double standing = std::fabs(route_.bandPosition - 0.30);
-    const double challenger = std::fabs(fresh.bandPosition - 0.30);
-    if (fresh.valid && (fresh.admissible || challenger + kRechooseMargin < standing)) {
-      routeChosen_ = false;
-    }
+    const double standing = std::fabs(route_.bandPosition - kSelectionTarget);
+    const double challenger = std::fabs(fresh.bandPosition - kSelectionTarget);
+    const bool better = fresh.admissible || challenger + kRechooseMargin < standing;
+    if (fresh.valid && better) routeChosen_ = false;
   }
 
   if (!routeChosen_) {
