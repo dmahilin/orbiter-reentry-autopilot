@@ -136,6 +136,12 @@ void diagLog(const char *format, ...) {
   std::vfprintf(file, format, args);
   va_end(args);
   std::fputc(0x0A, file);
+  // Flushed, because the harness kills Orbiter with taskkill /F and an
+  // unflushed buffer is simply lost - the first version of this file came back
+  // zero bytes long. These lines are events rather than telemetry, a few tens
+  // per flight, so a flush each is a write of a hundred bytes and nothing like
+  // the 11.7 ms an oapiWriteLog costs.
+  std::fflush(file);
 }
 
 double wallSeconds() {
@@ -212,8 +218,23 @@ double batchTimeWarp(bool headless, const VehicleState &state, const Command &co
   // The acceleration that makes a frame last the target step. Snapped down to
   // one of Orbiter's own stops so the number in the log is the number a pilot
   // would recognise, and never above what the caller allowed.
-  const double want = target * framesPerSecond;
-  const double stops[] = {1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0};
+  // THE MULTIPLIER MATTERS TOO, not only the step, and that had to be measured.
+  //
+  // The table is written in multipliers and this code turned it into a step and
+  // then let the acceleration go wherever the frame rate allowed. Measured on
+  // the Terminal area case of 2026-09-01: at 22 km the schedule chose ONE
+  // THOUSAND because a headless frame is a tenth of a millisecond, the
+  // delivered step was 0.136 s - exactly the 0.167 the table asks for - and the
+  // vehicle was destroyed anyway. The next line of the log reads height
+  // 91683236910 m. Orbiter does not integrate the same way at that compression
+  // and a fine step does not save it.
+  //
+  // So the acceleration is capped at the largest multiplier the owner's table
+  // asks for anywhere. Nothing in the flight needs more than a hundred, and
+  // beyond it the simulator stops being the thing being tested.
+  constexpr double kMultiplierCap = 100.0;
+  const double want = std::min(target * framesPerSecond, kMultiplierCap);
+  const double stops[] = {1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0};
   double chosen = 1.0;
   for (double stop : stops) {
     if (stop <= want + 1e-9 && stop <= ceiling + 1e-9) chosen = stop;
