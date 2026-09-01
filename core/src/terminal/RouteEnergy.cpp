@@ -80,19 +80,24 @@ RouteEnergyState RouteEnergy::update(const plan::Route &route, double energyHeig
   // than sign-flipped here.
   s.error = route.pricedAsEntry ? 0.0 : (s.bandPosition - kBandTarget);
 
+  // ABOVE THE HOLD MACH THIS LOOP HAS NOTHING AT ALL.
+  //
+  // Neither lever exists up there. The attitude is thermal protection - the
+  // owner's hard limit - and the speedbrake spends the same pitch authority
+  // that holds it, so offering the brake while refusing the attitude would be
+  // taking with one hand what the limit protects with the other. An earlier
+  // version computed the brake before this test and returned it anyway, and it
+  // opened at 93 km and Mach 27.5.
+  if (vehicle_.entryAoaHoldMach > 0.0 && mach >= vehicle_.entryAoaHoldMach) {
+    s.aoa = scheduledAoa;
+    s.speedbrake = 0.0;
+    return s;
+  }
+
   // THE BRAKE, which is the designed lever for surplus. Only for surplus: a
   // shortfall cannot be braked away and pretending otherwise would hide it.
   s.speedbrake = std::clamp(s.error / kBrakeSaturation, 0.0, 1.0);
   s.outOfBrake = s.speedbrake >= 1.0 && s.error > kBrakeSaturation;
-
-  // THE ATTITUDE, and only below the Mach at which it stops being thermal
-  // protection. This is the owner's hard limit of 2026-08-31 and it governs
-  // here as everywhere: above the hold Mach the schedule is the answer and this
-  // loop does not touch it.
-  if (vehicle_.entryAoaHoldMach > 0.0 && mach >= vehicle_.entryAoaHoldMach) {
-    s.aoa = scheduledAoa;
-    return s;
-  }
 
   // More attitude is more drag at these speeds, so a surplus asks for more of
   // it and a shortfall for less, bounded by the schedule and by the two ends

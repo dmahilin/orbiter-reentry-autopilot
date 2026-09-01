@@ -818,6 +818,29 @@ Command DragProfileGuidance::update(const VehicleState &state,
   //
   // Rate limited to the vessel's own airbrake travel so the command is one the
   // airframe can follow, and so a transient saturation cannot slam it.
+  // NOT ABOVE THE ATTITUDE HOLD MACH. Ever.
+  //
+  // Up there the forty degrees is thermal protection, and holding it is the
+  // pitch loop's whole job against a moment that grows with the dynamic
+  // pressure. The speedbrake takes a share of that authority and gives back
+  // drag the profile did not ask for.
+  //
+  // Measured on the Habana deorbit of 2026-09-01: the brake opened at 93 km,
+  // Mach 27.5, and in the same samples the angle of attack broke to 46 degrees
+  // against a commanded 40 - the only attitude excursion in the whole
+  // hypersonic phase. It then sat at a median of 0.16 for the entire
+  // hypersonic entry, and by Mach 4.8 the pitch loop was asking for 4.81 times
+  // the authority the axis has, with more than ninety per cent of it demanded
+  // in a quarter of all samples.
+  //
+  // It opened because the capture-zone height excess is measured against a
+  // window that does not exist at 93 km - the ceiling reads its 40 km
+  // placeholder, the excess comes out at fifty kilometres, and the brake goes
+  // to the stop. The term was written for the endgame and was firing from the
+  // entry interface.
+  const bool attitudeIsThermalProtection =
+      vehicle_.entryAoaHoldMach > 0.0 && state.mach >= vehicle_.entryAoaHoldMach;
+
   double speedbrakeWanted = 0.0;
   if (params_.maxProfileScale > 0.0 &&
       rangeSolution_.requiredScale > params_.maxProfileScale) {
@@ -840,11 +863,20 @@ Command DragProfileGuidance::update(const VehicleState &state,
   //
   // Full brake at half the excess that flight carried. CANDIDATE, to be scored
   // by the harness like every other gain.
-  if (zoneAvailable_ && zoneHeightExcess_ > 0.0) {
+  // And the zone excess only where the zone is a real window.
+  //
+  // At the entry interface it is not. The capture zone reports its height
+  // ceiling as a 40 km placeholder when no window is open, so at 93 km the
+  // excess comes out at fifty kilometres and this term goes straight to the
+  // stop - which is exactly how the brake came to be open from Mach 27.5. The
+  // term was written for the endgame; it may only speak there.
+  if (!attitudeIsThermalProtection && zoneAvailable_ && zoneHeightExcess_ > 0.0) {
     constexpr double kZoneExcessFullBrake = 7500.0;  // [m]
     speedbrakeWanted = std::max(
         speedbrakeWanted, std::clamp(zoneHeightExcess_ / kZoneExcessFullBrake, 0.0, 1.0));
   }
+  if (attitudeIsThermalProtection) speedbrakeWanted = 0.0;
+
   const double speedbrakeStep = kSpeedbrakeRate * std::max(dt, 0.0);
   commandedSpeedbrake_ +=
       std::clamp(speedbrakeWanted - commandedSpeedbrake_, -speedbrakeStep, speedbrakeStep);

@@ -122,12 +122,16 @@ TEST(TheAttitudeIsUntouchableAboveTheHoldMach) {
   const plan::Route r = belowInterface(10000.0, 20000.0);
   const VehicleProfile profile = deltaGlider();
 
-  // The owner's hard limit: above Mach 9 the angle of attack is thermal
-  // protection and no energy loop may spend it, however much surplus there is.
+  // Above the hold Mach NEITHER lever exists, and this test asserted the
+  // opposite until 2026-09-01: it demanded the brake open with the attitude
+  // held. That is taking with one hand what the limit protects with the other,
+  // because the brake spends the same pitch authority that holds the forty
+  // degrees. Flown, it opened at 93 km and Mach 27.5 and the attitude broke to
+  // 46 degrees in the same samples.
   const terminal::RouteEnergyState hot =
       e.update(r, 19000.0, profile.entryAoaHoldMach + 1.0, profile.entryAoa);
   CHECK_NEAR(hot.aoa, profile.entryAoa, 1e-12);
-  CHECK(hot.speedbrake > 0.0);
+  CHECK_NEAR(hot.speedbrake, 0.0, 1e-12);
 
   // Below it the attitude becomes a lever.
   const terminal::RouteEnergyState cool =
