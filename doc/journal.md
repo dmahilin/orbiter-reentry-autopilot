@@ -1243,3 +1243,27 @@ RouteBuilder is unreachable - the route exists only below the terminal Mach and
 samples) and the only pricing that runs is the glide slope's, whose ceiling is a
 fraction of a 20 degree glide. At t=9308 the vehicle carried 120 km of energy
 height against a band top of 50 km, and landed.
+
+## 2026-09-01 - The entry brakes to Mach 1; the route flies the endgame only
+
+Owner's decision, after rejecting the integrated-route prototype: keep the
+implemented machinery, but divide the labour where each half is honest. The
+entry guidance integrates V/D over the real polar and knows how speed dies, so
+IT does the braking - down to Mach 1, with the range solve aiming to arrive at
+Mach 1 in a place the endgame can fly from. The route's frozen-radius geometry
+is only a fair description of a subsonic vehicle, so it takes command at Mach 1,
+where its circles are kilometres rather than hundreds of kilometres.
+
+taem_mach: 4.0 -> 1.0. One number, and everything already hangs off it: the
+bottom of the drag profile's integrals, the schedule blend, the route gate, the
+harness scoring. The stretched attitude schedule passes through the authority
+trough near twenty degrees, and the existing reachableAoa clamp caps it by the
+measured pitch-authority table - checked before the change was made.
+
+At Mach 1 the vehicle carries about 16 km of energy height; clean glide
+stretches ~60 km, dirty ~20, so the arrival window the range solve aims into is
+wide.
+
+Also decided and NOT yet implemented, waiting on approval: pricing the route's
+energy band per leg with the bank's cosine and the polar, instead of the flat
+20-degree-slope formula.

@@ -221,7 +221,9 @@ TEST(PhaseSequenceAdvancesAsTheVehicleSlows) {
   // decision, taken by asking handover() and now gated on the capture zone; a
   // reference profile that answered Taem here took that decision away from it
   // and bypassed the gate entirely. See DragProfile::phaseForVelocity.
-  CHECK(dp.phaseForVelocity(500.0) == Phase::Transition);
+  // 300 m/s is below the Mach 1 interface; 500 used to be below the old one
+  // and is now honestly ranked, so it only has to be SOME entry phase.
+  CHECK(dp.phaseForVelocity(300.0) == Phase::Transition);
   CHECK(isEntryPhase(dp.phaseForVelocity(500.0)));
 
   // Every phase the sweep names must be one of the entry phases. Monotonicity
