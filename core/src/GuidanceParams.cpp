@@ -25,7 +25,7 @@ double GuidanceParams::azimuthDeadband(double speed) const {
 bool GuidanceParams::validate(std::vector<std::string> &missing) const {
   requireFinite("preentry_drag_threshold", preentryDragThreshold, missing);
   requireFinite("profile_aggressiveness", profileAggressiveness, missing);
-  requireFinite("taem_velocity", taemVelocity, missing);
+  requireFinite("taem_mach", taemMach, missing);
   requireFinite("drag_gain", dragGain, missing);
   requireFinite("altrate_gain", altRateGain, missing);
   requireFinite("lateral_corridor", lateralCorridor, missing);

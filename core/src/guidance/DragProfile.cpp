@@ -49,6 +49,11 @@ double scheduledAoa(const VehicleProfile &vehicle, double taemMach, double mach)
   return vehicle.taemAoa + f * (vehicle.entryAoa - vehicle.taemAoa);
 }
 
+double DragProfile::taemSpeed() const {
+  const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 340.0;
+  return params_.taemMach * sound;
+}
+
 double DragProfile::machAt(double speed) const {
   const double v = std::max(speed, kMinSpeed);
   const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0;
@@ -68,8 +73,7 @@ double DragProfile::machAt(double speed) const {
 double DragProfile::aoaAt(double speed) const {
   if (mass_ <= 0.0) return vehicle_.entryAoa;
 
-  const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0;
-  const double taemMach = params_.taemVelocity / sound;
+  const double taemMach = params_.taemMach;
 
   // Anchored to what is actually being flown: the schedule supplies the shape,
   // the measured attitude supplies the offset. If the guidance ever holds an
@@ -242,7 +246,7 @@ double DragProfile::maxEntryMass(double radius) const {
   if (vehicle_.referenceArea <= 0.0 || radius <= 0.0) return 0.0;
 
   const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 340.0;
-  const double taemMach = params_.taemVelocity / sound;
+  const double taemMach = params_.taemMach;
   const double g = nav::gravity(planet_, radius);
 
   // Deliberately NOT machAt/aoaAt. Those are anchored to the flight condition
@@ -254,7 +258,7 @@ double DragProfile::maxEntryMass(double radius) const {
   // The top of the range is circular orbital speed at this radius, which is the
   // fastest anything can arrive at the interface from a closed orbit.
   const double from = planet_.mu > 0.0 ? std::sqrt(planet_.mu / radius) : 8000.0;
-  const double to = std::max(params_.taemVelocity, kMinSpeed);
+  const double to = std::max(taemSpeed(), kMinSpeed);
   if (from <= to) return 0.0;
 
   // Finely, and on a fixed velocity step rather than a fixed number of steps.
@@ -304,7 +308,7 @@ Phase DragProfile::phaseForVelocity(double speed) const {
   // the capture zone. Measured on the forty kilometre entry of 2026-08-30: the
   // window shut at t=120.8 s and the vehicle was in TAEM by t=124.8 with
   // handover() answering false the whole way.
-  if (speed <= params_.taemVelocity) return Phase::Transition;
+  if (speed <= taemSpeed()) return Phase::Transition;
 
   // The phase names describe which constraint is doing the work, which is what
   // they meant in the Shuttle design too. Early on the structural ceiling is
@@ -434,11 +438,11 @@ double DragProfile::referenceAltitude(double speed, double radius) const {
 double DragProfile::aoaForRange(double demand, double fromSpeed, double radius,
                                 double scheduledAoa, double mass, double mach,
                                 double groundSpeed) {
-  if (demand <= 0.0 || fromSpeed <= params_.taemVelocity) return scheduledAoa;
+  if (demand <= 0.0 || fromSpeed <= taemSpeed()) return scheduledAoa;
 
   const double probe = [&](double aoa) {
     setFlightCondition(mass, aoa, mach, groundSpeed);
-    return rangeIntegral(params_.maxProfileScale, fromSpeed, params_.taemVelocity, radius);
+    return rangeIntegral(params_.maxProfileScale, fromSpeed, taemSpeed(), radius);
   }(scheduledAoa);
 
   // Already able to fly a shorter track than is left: nothing to raise.
@@ -458,7 +462,7 @@ double DragProfile::aoaForRange(double demand, double fromSpeed, double radius,
     const double mid = 0.5 * (lo + hi);
     setFlightCondition(mass, mid, mach, groundSpeed);
     const double range =
-        rangeIntegral(params_.maxProfileScale, fromSpeed, params_.taemVelocity, radius);
+        rangeIntegral(params_.maxProfileScale, fromSpeed, taemSpeed(), radius);
     if (range > demand) {
       lo = mid;
     } else {
@@ -546,7 +550,7 @@ double DragProfile::predictedRange(double fromSpeed, double toSpeed, double radi
 
 Footprint DragProfile::footprint(double speed, double radius) const {
   Footprint fp;
-  const double vEnd = params_.taemVelocity;
+  const double vEnd = taemSpeed();
   if (speed <= vEnd) return fp;
 
   fp.minRange = rangeIntegral(params_.maxProfileScale, speed, vEnd, radius);
@@ -591,14 +595,14 @@ RangeSolution DragProfile::solveForRange(double rangeToGo, double speed, double 
   out.scale = scale_;
   out.requiredScale = scale_;
   out.demand = rangeToGo;
-  if (speed <= params_.taemVelocity) return out;
+  if (speed <= taemSpeed()) return out;
 
   // The two edges of what this profile can fly from here. These are the honest
   // saturation test. The flag they replace compared the demand against a scale
   // derived from the scale currently flown, which lags the truth by the whole
   // travel of the scale rate limiter.
-  out.minRange = rangeIntegral(params_.maxProfileScale, speed, params_.taemVelocity, radius);
-  out.maxRange = rangeIntegral(params_.minProfileScale, speed, params_.taemVelocity, radius);
+  out.minRange = rangeIntegral(params_.maxProfileScale, speed, taemSpeed(), radius);
+  out.maxRange = rangeIntegral(params_.minProfileScale, speed, taemSpeed(), radius);
   if (out.maxRange <= 0.0) return out;
 
   if (rangeToGo < out.minRange) {
@@ -619,7 +623,7 @@ RangeSolution DragProfile::solveForRange(double rangeToGo, double speed, double 
     return out;
   }
 
-  const double predicted = rangeIntegral(scale_, speed, params_.taemVelocity, radius);
+  const double predicted = rangeIntegral(scale_, speed, taemSpeed(), radius);
   if (predicted <= 0.0) return out;
 
   // Predicted range is inversely proportional to the scale while the ceiling is

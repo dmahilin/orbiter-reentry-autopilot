@@ -412,7 +412,7 @@ bool Autopilot::engage(const VehicleState &state) {
   // uses, without its started_ guard: below the terminal velocity, or with less
   // range left than the terminal phase consumes.
   const double terminalRange = terminal_->consumedRange();
-  const bool pastInterface = state.groundSpeed <= profile_.guidance.taemVelocity ||
+  const bool pastInterface = state.mach <= profile_.guidance.taemMach ||
                              (terminalRange > 0.0 && nav_.rangeToGo <= terminalRange);
   if (pastInterface && terminal_) {
     selectApproach(state);
@@ -633,8 +633,8 @@ void Autopilot::updateRoute(const VehicleState &state, double dt) {
   // the owner's hard limit. Below it the levers change hands, and this is where
   // that happens.
   if (!routeBuilder_.ready() || !guidance_) return;
-  const double holdMach = profile_.entryAoaHoldMach;
-  if (!(holdMach > 0.0) || state.mach >= holdMach) {
+  const double taemMach = profile_.guidance.taemMach;
+  if (!(taemMach > 0.0) || state.mach >= taemMach) {
     if (guidance_) guidance_->setRouteCommand(false, 0.0, 0.0, 0.0, 0.0);
     return;
   }

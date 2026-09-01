@@ -1095,3 +1095,30 @@ is 1304 km at Mach 9, 258 km at Mach 4, 64 km at Mach 2. A first arc of 791 km
 radius sweeping 308 degrees is not a route. The arc-tangent-arc geometry has a
 speed above which it means nothing, and finding that speed is what the owner's
 instruction to move the TAEM moment is really about.
+
+## 2026-09-01 - The TAEM interface is Mach 4, and it is one number
+
+Owner's instruction. `taem_velocity = 700.0` m/s is gone from the tree - the
+config, the guidance parameters, both planners, the harness and the tests - and
+`taem_mach = 4.0` replaces it.
+
+It also replaces `entry_aoa_hold_mach` in that field's second job. The route used
+to take command at Mach 9 while the drag profile ran on to 700 m/s, which is
+Mach 2.3: two handovers 6.7 Mach apart, neither of them the interface. Now one
+number says where the drag profile stops and the route starts, and
+`entry_aoa_hold_mach = 9.0` keeps only the job it was written for - the Mach
+above which forty degrees is thermal protection and the speedbrake is forbidden.
+
+`DragProfile::taemSpeed()` is the one conversion from the Mach to a speed, at sea
+level sound speed, for the same reason `machAt` uses it: the deorbit planner asks
+in vacuum where there is no flight condition to read.
+
+Measured consequence, from the corrected route builder: the entry band at Mach 7
+and 30 km falls from [215, 774] km of ground track to [144, 517] km, because the
+entry now stops higher and has less deceleration left to spend on track.
+
+OPEN, and flagged in PlannerTests: the two runway ends used to come round
+opposite sides of the alignment cone and now come round the same side. The zone
+is built where the entry ends and the entry now ends 660 m/s faster, so the
+geometry legitimately moved - but whether the sides collapsing is honest or is
+the zone losing its discrimination at the new interface has not been checked.

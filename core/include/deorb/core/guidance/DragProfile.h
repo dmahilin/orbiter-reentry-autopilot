@@ -91,6 +91,13 @@ double scheduledAoa(const VehicleProfile &vehicle, double taemMach, double mach)
 
 class DragProfile {
  public:
+  // The terminal interface as a SPEED, which is what the range integrals need.
+  // The interface itself is a Mach number; this is the ONE place it is
+  // converted, and it converts at sea level sound speed for the same reason
+  // machAt does: the answer must not depend on whether a flight condition has
+  // been set, because the deorbit planner asks it in vacuum.
+  double taemSpeed() const;
+
   void configure(const GuidanceParams &params, const PlanetModel &planet,
                  const VehicleProfile &vehicle);
 

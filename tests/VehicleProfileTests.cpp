@@ -69,7 +69,7 @@ gear_down_altitude = 300.0
 [guidance]
 preentry_drag_threshold = 0.5
 profile_aggressiveness = 0.2
-taem_velocity = 700.0
+taem_mach = 4.0
 drag_gain = 0.01
 altrate_gain = 0.0005
 lateral_corridor = 50000.0

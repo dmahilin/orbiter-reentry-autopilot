@@ -17,6 +17,11 @@ using namespace deorb::plan;
 
 namespace {
 
+// The terminal interface as a speed, converted the way the code under test
+// converts it: the interface is a Mach number and sea level sound speed is the
+// fixed reference both the profile and the planner use.
+double taemSpeed(const VehicleProfile &v) { return v.guidance.taemMach * 340.0; }
+
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kDeg = kPi / 180.0;
 constexpr double kRadius = 6371000.0;
@@ -39,7 +44,7 @@ VehicleProfile vehicle() {
   v.entryAoa = 40.0 * kDeg;
   v.maxLoadFactor = 3.0;
   v.maxDynPressure = 300000.0;
-  v.guidance.taemVelocity = 700.0;
+  v.guidance.taemMach = 4.0;
   v.guidance.minProfileScale = 0.5;
   v.guidance.maxProfileScale = 1.8;
   v.guidance.crossrangeMargin = 0.7;
@@ -72,13 +77,13 @@ TEST(TheChainReproducesTheReferenceRange) {
   CHECK(c.closed);
   CHECK(c.samples.size() == 201);
 
-  const double expected = p.predictedRange(7550.0, v.guidance.taemVelocity, radius);
+  const double expected = p.predictedRange(7550.0, taemSpeed(v), radius);
   CHECK(std::fabs(c.samples.front().rangeToGo - expected) < 1.0);
 
   // And the last sample is at the terminal interface with nothing left of the
   // entry to fly.
   CHECK(std::fabs(c.samples.back().rangeToGo) < 1.0);
-  CHECK(std::fabs(c.samples.back().speed - v.guidance.taemVelocity) < 1e-6);
+  CHECK(std::fabs(c.samples.back().speed - taemSpeed(v)) < 1e-6);
 }
 
 // What the terminal phase consumes is added to every sample, so the entry's
@@ -171,7 +176,7 @@ TEST(AnInterfaceBelowTheTerminalVelocityRefusesAndNamesIt) {
   CHECK(c.refusal.stated);
   CHECK(c.refusal.violated());
   CHECK(std::string(c.refusal.name) == "entry interface speed");
-  CHECK(std::fabs(c.refusal.margin - (600.0 - 700.0)) < 1e-6);
+  CHECK(std::fabs(c.refusal.margin - (600.0 - taemSpeed(v))) < 1e-6);
 }
 
 // Boundaries in flown order and decreasing in range, the same property the

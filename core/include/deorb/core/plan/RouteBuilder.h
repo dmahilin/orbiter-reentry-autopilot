@@ -116,7 +116,7 @@ class RouteBuilder {
   // times what a 20 degree glide would over the same ground.
   //
   // So the route is priced in two pieces, joined where the project already
-  // joins these two machines: at taemVelocity. Above it the drag profile's own
+  // joins these two machines: at the terminal Mach. Above it the drag profile's own
   // range integral, which is the same function the deorbit burn is accepted
   // against; below it the glide slope.
   //

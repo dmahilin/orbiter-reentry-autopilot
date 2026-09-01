@@ -218,7 +218,7 @@ EntryChain buildEntryChain(guidance::DragProfile reference, const VehicleProfile
   reference.setFlightCondition(mass, entryAoa, mach > 0.0 ? mach : 20.0,
                                speed > 1.0 ? speed : 1.0);
 
-  const double vEnd = vehicle.guidance.taemVelocity;
+  const double vEnd = reference.taemSpeed();
   if (speed <= vEnd || radius <= 0.0) {
     chain.refusal.name = "entry interface speed";
     chain.refusal.units = "m/s";

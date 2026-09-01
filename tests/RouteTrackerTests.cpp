@@ -376,8 +376,10 @@ TEST(TheLeverSwapHappensBelowTheHoldMachAndNowhereElse) {
   const double routeBank = 0.31;
   g.setRouteCommand(true, routeBank, profile.taemAoa, 0.4, 150000.0);
 
-  // Below the hold Mach the route owns all three.
-  s.mach = profile.entryAoaHoldMach - 1.0;
+  // Below the TERMINAL Mach the route owns all three. That gate moved from
+  // entry_aoa_hold_mach to taem_mach on 2026-09-01: the attitude hold and the
+  // handover are two different questions and were one number.
+  s.mach = profile.guidance.taemMach - 1.0;
   Command below = g.update(s, navSolution, target, 0.1);
   CHECK_NEAR(below.bank, routeBank, 1e-9);
   CHECK_NEAR(below.aoa, profile.taemAoa, 1e-9);
@@ -385,6 +387,11 @@ TEST(TheLeverSwapHappensBelowTheHoldMachAndNowhereElse) {
 
   // Above it the route is ignored: the attitude is thermal protection and the
   // bank is the drag loop's.
+  // Above the HOLD Mach, so this checks both halves at once: the route is
+  // ignored because the vehicle is above taem_mach, and the attitude is thermal
+  // protection because it is above entry_aoa_hold_mach. Between the two the
+  // route is still ignored but the attitude is spendable, which is a different
+  // property and not this test's.
   s.mach = profile.entryAoaHoldMach + 2.0;
   s.groundSpeed = 2800.0;
   s.airspeed = 2800.0;
@@ -394,7 +401,7 @@ TEST(TheLeverSwapHappensBelowTheHoldMachAndNowhereElse) {
 
   // And with no route at all the behaviour below the hold Mach is the old one.
   g.setRouteCommand(false, 0.0, 0.0, 0.0, 0.0);
-  s.mach = profile.entryAoaHoldMach - 1.0;
+  s.mach = profile.guidance.taemMach - 1.0;
   s.groundSpeed = 900.0;
   s.airspeed = 900.0;
   Command none = g.update(s, navSolution, target, 0.1);

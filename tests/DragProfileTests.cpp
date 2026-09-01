@@ -15,6 +15,11 @@ using namespace deorb::guidance;
 
 namespace {
 
+// The terminal interface as a speed, converted the way the code under test
+// converts it: the interface is a Mach number and sea level sound speed is the
+// fixed reference both the profile and the planner use.
+double taemSpeed(const VehicleProfile &v) { return v.guidance.taemMach * 340.0; }
+
 constexpr double kRadius = 6371000.0;
 constexpr double kDeg = 3.14159265358979323846 / 180.0;
 
@@ -130,12 +135,12 @@ TEST(RangeControlSolvesForTheScaleInOneStep) {
 
   // Ask for a range the profile can actually deliver, then check that adopting
   // the returned scale really does predict that range.
-  const double wanted = 0.8 * dp.predictedRange(speed, vehicle.guidance.taemVelocity, r);
+  const double wanted = 0.8 * dp.predictedRange(speed, taemSpeed(vehicle), r);
   const RangeSolution solution = dp.solveForRange(wanted, speed, r);
   CHECK_NEAR(solution.margin, 0.0, 1e-9);
 
   dp.setScale(solution.scale);
-  CHECK_NEAR(dp.predictedRange(speed, vehicle.guidance.taemVelocity, r), wanted, 100.0);
+  CHECK_NEAR(dp.predictedRange(speed, taemSpeed(vehicle), r), wanted, 100.0);
 }
 
 TEST(RangeControlReportsWhenTheDemandIsOutsideTheProfile) {
@@ -164,7 +169,7 @@ TEST(RangeControlReportsWhenTheDemandIsOutsideTheProfile) {
 
   // Inside the footprint the margin is exactly zero, so the guidance has a
   // continuous quantity to act on rather than a switch to debounce.
-  const double flyable = dp.predictedRange(7000.0, vehicle.guidance.taemVelocity, r);
+  const double flyable = dp.predictedRange(7000.0, taemSpeed(vehicle), r);
   CHECK_NEAR(dp.solveForRange(flyable, 7000.0, r).margin, 0.0, 1e-9);
 }
 
@@ -179,7 +184,7 @@ TEST(FootprintBracketsTheAchievableRange) {
 
   // The nominal profile must fall inside its own footprint, or range control
   // starts every entry already clamped.
-  const double nominal = dp.predictedRange(7800.0, vehicle.guidance.taemVelocity, r);
+  const double nominal = dp.predictedRange(7800.0, taemSpeed(vehicle), r);
   CHECK(nominal > fp.minRange);
   CHECK(nominal < fp.maxRange);
 
@@ -228,7 +233,7 @@ TEST(PhaseSequenceAdvancesAsTheVehicleSlows) {
   // is not monotone, and asserting that it were meant either weakening the
   // ceiling or pretending. The sequencing belongs to the guidance, which holds
   // the furthest phase reached; see DragProfileGuidance::update.
-  for (double v = 7300.0; v > vehicle.guidance.taemVelocity; v -= 50.0) {
+  for (double v = 7300.0; v > taemSpeed(vehicle); v -= 50.0) {
     const Phase p = dp.phaseForVelocity(v);
     CHECK(isEntryPhase(p));
   }
@@ -299,9 +304,9 @@ TEST(MaximumEntryMassSitsExactlyOnTheHoldingPressure) {
   // curve directly rather than trusting the loop that produced the number.
   const PlanetModel planet = earth();
   const double sound = planet.speedOfSoundSL;
-  const double taemMach = vehicle.guidance.taemVelocity / sound;
+  const double taemMach = taemSpeed(vehicle) / sound;
   double worst = 0.0;
-  for (double v = vehicle.guidance.taemVelocity; v < 7800.0; v += 25.0) {
+  for (double v = taemSpeed(vehicle); v < 7800.0; v += 25.0) {
     const double net = planet.mu / (kRadius * kRadius) - v * v / kRadius;
     if (net <= 0.0) continue;
     const double aoa = scheduledAoa(vehicle, taemMach, v / sound);

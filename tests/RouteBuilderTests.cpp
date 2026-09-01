@@ -443,7 +443,11 @@ TEST(MachSevenAtThirtyKilometresIsRefusedAgainstTheEntryFootprintNotTheGlideSlop
 
   // The entry cannot be made to fly less than this much ground from Mach 7,
   // however hard it brakes. A hundred kilometres is not in the running.
-  CHECK(shortest > 200000.0);
+  //
+  // The number fell from 215 km to 144 km when the terminal interface moved
+  // from 700 m/s to Mach 4 on 2026-09-01: the entry now stops higher up, so it
+  // has less of the deceleration left to spend on ground track.
+  CHECK(shortest > 120000.0);
   CHECK(longest > shortest);
 
   double lat = 0.0, lon = 0.0, heading = 0.0;

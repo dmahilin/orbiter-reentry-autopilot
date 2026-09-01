@@ -140,7 +140,7 @@ GUIDANCE = [
      "factor ceiling. 0 is the least drag the vehicle can usefully fly, 1 is "
      "the most it is allowed. This is the only shape parameter, and it is the "
      "one number a new vehicle needs tuned. TUNED in 3-DOF."),
-    ("taem_velocity", 700.0, "Terminal area interface, roughly Mach 2.3 [m/s]."),
+    ("taem_mach", 4.0, "Terminal area interface, as a Mach number."),
     ("drag_gain", 0.40,
      "Vertical L/D added per unit drag error [s^2/m]. TUNED in 3-DOF against a "
      "36 case dispersion grid with the load factor as a hard ceiling, not yet "

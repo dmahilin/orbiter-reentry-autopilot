@@ -63,7 +63,9 @@ FlightPlan buildFlightPlan(const PlanRequest &request) {
                                        request.planet.meanRadius, turnAngle);
   double terminalRange = request.hac.finalDistance + detour;
 
-  const double handoverSpeed = request.vehicle.guidance.taemVelocity;
+  const double handoverSpeed =
+      request.vehicle.guidance.taemMach *
+      (request.planet.speedOfSoundSL > 0.0 ? request.planet.speedOfSoundSL : 340.0);
   {
     CaptureZone zone;
     zone.configure(request.vehicle, request.planet, request.hac, request.runway);

@@ -35,8 +35,15 @@ struct GuidanceParams {
   // numbers to guess.
   double profileAggressiveness = 0.0;  // key: profile_aggressiveness
 
-  // Terminal area energy management interface.
-  double taemVelocity = 0.0;  // key: taem_velocity [m/s]
+  // Terminal area energy management interface, as a MACH NUMBER.
+  //
+  // It was a speed, 700 m/s, which is Mach 2.3 near 20 km. Set to Mach 4 by the
+  // owner on 2026-09-01 and expressed in Mach because that is the quantity the
+  // handover is actually about: what the air is doing to the vehicle, not how
+  // fast it is going over the ground. One number now governs both the bottom of
+  // the drag profile's validity and the moment the planned route takes command,
+  // which used to be two different places 6.7 Mach apart.
+  double taemMach = 0.0;  // key: taem_mach
   double taemDrag = 0.0;      // key: taem_drag [m/s^2]
 
 

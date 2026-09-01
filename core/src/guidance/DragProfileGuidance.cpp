@@ -8,6 +8,7 @@
 namespace deorb {
 namespace guidance {
 
+
 namespace {
 
 // Dynamic pressure below which the angle of attack ceiling does not act. Under
@@ -122,7 +123,7 @@ double DragProfileGuidance::commandedAoa(const VehicleState &state) const {
   // profile has to predict with the same schedule the strategy commands, and
   // two copies of it would only stay equal until one of them was edited.
   const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0;
-  const double scheduled = scheduledAoa(vehicle_, params_.taemVelocity / sound, state.mach);
+  const double scheduled = scheduledAoa(vehicle_, params_.taemMach, state.mach);
 
   // Just the schedule. The energy modulation is solved in update(), where the
   // profile can be probed at a trial attitude; doing it here from the previous
@@ -889,12 +890,12 @@ Command DragProfileGuidance::update(const VehicleState &state,
   diagnostics_.error = dragError;
   diagnostics_.commandedBankMagnitude = bankMagnitude;
   diagnostics_.rangeError =
-      reference_.predictedRange(speed, params_.taemVelocity, radius) - entryRangeToGo;
+      reference_.predictedRange(speed, reference_.taemSpeed(), radius) - entryRangeToGo;
   diagnostics_.rangeMargin = rangeSolution_.margin;
   diagnostics_.sTurnAzimuth = sTurnAzimuth;
   diagnostics_.aoaBias =
       command.aoa - scheduledAoa(vehicle_,
-                                 params_.taemVelocity /
+                                 reference_.taemSpeed() /
                                      (planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 1.0),
                                  state.mach);
   return command;
@@ -902,7 +903,7 @@ Command DragProfileGuidance::update(const VehicleState &state,
 
 double DragProfileGuidance::terminalInterfaceAltitude(const VehicleState &state) const {
   if (!started_) return 0.0;
-  return reference_.referenceAltitude(params_.taemVelocity, state.radius);
+  return reference_.referenceAltitude(reference_.taemSpeed(), state.radius);
 }
 
 Footprint DragProfileGuidance::footprint(const VehicleState &state) const {
@@ -914,7 +915,7 @@ Footprint DragProfileGuidance::footprint(const VehicleState &state) const {
                            state.mach > 0.0 ? state.mach : 20.0,
                            std::max(state.groundSpeed, 1.0));
   const double radius = planet_.meanRadius + entryInterfaceAltitude(state.mass);
-  return probe.footprint(std::max(state.groundSpeed, params_.taemVelocity + 1.0), radius);
+  return probe.footprint(std::max(state.groundSpeed, reference_.taemSpeed() + 1.0), radius);
 }
 
 double DragProfileGuidance::entryInterfaceAltitude(double mass) const {
@@ -982,7 +983,7 @@ bool DragProfileGuidance::handover(const VehicleState &state,
   // knows the path home from where the vehicle is, on the heading it is on, at
   // the speed it is doing, and whether its height is one the terminal phase can
   // work with. A range alone knows none of those.
-  if (state.groundSpeed <= params_.taemVelocity && (inZone_ || !zoneAvailable_)) return true;
+  if (state.groundSpeed <= reference_.taemSpeed() && (inZone_ || !zoneAvailable_)) return true;
 
   // The failsafe, and it is not a second opinion about the interface.
   //
@@ -1001,7 +1002,7 @@ bool DragProfileGuidance::handover(const VehicleState &state,
   // only decides how much of the remaining energy the terminal phase gets to
   // try with.
   constexpr double kFailsafeFraction = 0.85;
-  return state.groundSpeed <= kFailsafeFraction * params_.taemVelocity;
+  return state.groundSpeed <= kFailsafeFraction * reference_.taemSpeed();
 }
 
 }  // namespace guidance

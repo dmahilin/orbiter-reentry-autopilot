@@ -165,7 +165,7 @@ void RouteBuilder::entryRangeBand(double fromSpeed, double altitude, double &sho
   // maximum scale, where most drag covers least ground, and maxRange at the
   // minimum.
   //
-  // It integrates down to taemVelocity, which is now the only place that number
+  // It integrates down to the terminal interface Mach, which is the only place
   // survives, and it survives as the bottom of the drag profile's own validity
   // rather than as a handover: below it the profile is not a description of
   // anything. The glide slope covers the rest, and the route charges the whole

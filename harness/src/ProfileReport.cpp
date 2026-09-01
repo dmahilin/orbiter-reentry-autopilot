@@ -80,8 +80,9 @@ int main(int argc, char **argv) {
               vehicle.aero.liftToDrag(entrySpeed / sound, vehicle.entryAoa),
               entrySpeed / sound);
 
+  const double taemSpeed = vehicle.guidance.taemMach * sound;
   const deorb::guidance::Footprint fp = dp.footprint(entrySpeed, radius);
-  const double nominal = dp.predictedRange(entrySpeed, vehicle.guidance.taemVelocity, radius);
+  const double nominal = dp.predictedRange(entrySpeed, taemSpeed, radius);
   std::printf("footprint from the entry interface\n");
   std::printf("  shortest range : %8.0f km  (profile scale %.2f)\n",
               fp.minRange / 1000.0, vehicle.guidance.maxProfileScale);
@@ -96,11 +97,11 @@ int main(int argc, char **argv) {
 
   std::printf("reference drag profile\n");
   std::printf("   speed   mach     phase          D_ref   hdot_ref   scale-1 range\n");
-  for (double v = entrySpeed; v >= vehicle.guidance.taemVelocity - 1.0; v -= 500.0) {
+  for (double v = entrySpeed; v >= taemSpeed - 1.0; v -= 500.0) {
     std::printf("  %6.0f  %5.1f   %-12s  %6.2f   %8.1f   %8.0f km\n", v, v / sound,
                 deorb::phaseName(dp.phaseForVelocity(v)), dp.drag(v, radius),
                 dp.altitudeRate(v, radius),
-                dp.predictedRange(v, vehicle.guidance.taemVelocity, radius) / 1000.0);
+                dp.predictedRange(v, taemSpeed, radius) / 1000.0);
   }
 
   return 0;

@@ -327,7 +327,7 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
   GuidanceParams &g = profile.guidance;
   g.preentryDragThreshold = nan;
   g.profileAggressiveness = nan;
-  g.taemVelocity = nan;
+  g.taemMach = nan;
   g.dragGain = nan;
   g.altRateGain = nan;
   g.azimuthDeadbandHigh = nan;
@@ -438,7 +438,7 @@ bool loadVehicleProfile(std::istream &in, VehicleProfile &profile, std::string &
       GuidanceParams &g = profile.guidance;
       if (key == "preentry_drag_threshold") g.preentryDragThreshold = v;
       else if (key == "profile_aggressiveness") g.profileAggressiveness = v;
-      else if (key == "taem_velocity") g.taemVelocity = v;
+      else if (key == "taem_mach") g.taemMach = v;
       else if (key == "drag_gain") g.dragGain = v;
       else if (key == "altrate_gain") g.altRateGain = v;
       else if (key == "lateral_corridor") g.lateralCorridor = v;
