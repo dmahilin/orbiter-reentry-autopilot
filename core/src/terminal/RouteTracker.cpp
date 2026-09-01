@@ -168,7 +168,17 @@ RouteTrackerState RouteTracker::update(const plan::Route &route, double x, doubl
   // error: tan(bank) = v^2 / (g R), signed by which way the arc turns. Without
   // this every arc is flown wide by precisely the bank the arc needed, and the
   // cross-track term then has to earn it back - which is a lag, not a loop.
-  s.feedForwardBank = std::atan(bestCurvature * speed * speed / gravity_);
+  //
+  // THE TWO SIGN CONVENTIONS ARE OPPOSITE, AND THAT IS WHAT THE MINUS IS FOR.
+  // In the plan a positive direction is anticlockwise, which turns LEFT. In the
+  // vehicle a positive bank is right wing down, which turns RIGHT. Written
+  // without the negation - as it was until 2026-09-01 - the tracker banks away
+  // from every arc it is handed. Seen on the Habana entry at 9711 s: the route
+  // turned left towards a threshold 380 km to the left and the vehicle held a
+  // right bank through the whole arc. Straight legs were unaffected, because a
+  // line has no curvature and only the cross-track term acts there, which is
+  // exactly why the final approach looked right while nothing above it did.
+  s.feedForwardBank = std::atan(-bestCurvature * speed * speed / gravity_);
 
   // THE CORRECTION. Cross-track plus its rate, over a horizon: the quantity
   // that has to go to zero is the offset the vehicle will HAVE in kLookAhead

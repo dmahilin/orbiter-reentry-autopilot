@@ -167,7 +167,13 @@ TEST(AnArcNeedsBankEvenWhenItIsFlownExactly) {
   // The bank the turn itself needs, and the command equal to it. Without this
   // the tracker would fly every arc wide by exactly the bank the arc needed and
   // then earn it back through the offset - a lag dressed up as a loop.
-  const double expected = std::atan(speed * speed / (g * 8000.0));
+  //
+  // NEGATIVE, because the arc is anticlockwise and an anticlockwise turn is a
+  // turn to the left, and a left turn is a left bank. This test asserted the
+  // positive value until 2026-09-01 and so agreed with the tracker's own
+  // inverted sign, which is how a whole flight was banked the wrong way with
+  // the suite green.
+  const double expected = -std::atan(speed * speed / (g * 8000.0));
   CHECK_NEAR(s.feedForwardBank, expected, 1e-6);
   CHECK_NEAR(s.commandedBank, expected, 1e-3);
 }

@@ -1024,3 +1024,31 @@ line is emitted later than the call that produced it. The recording cannot tell
 those apart and the mechanism is not going to be guessed at. The effectors now
 refuse to write anything non-finite to the vessel and say so in the log, which
 turns a lost flight into a named fault, but it does not close the case.
+
+## 2026-09-01 - The route tracker banked away from every arc
+
+Reported from a rendered flight at 9711 s of simulation: the MFD showed a route
+leaving the vehicle in a left turn towards a threshold 380 km to the left
+(`cross -380 km`), and the autopilot held a right bank.
+
+Cause, and it is a sign, not a gain. The plan and the vehicle use opposite
+conventions and the tracker did not convert between them:
+
+- in `plan`, `direction = +1` is anticlockwise, which is a turn to the LEFT;
+- in the vehicle, a positive bank is right wing down, which turns RIGHT.
+
+`RouteTracker` built the feed-forward as `atan(curvature * v^2 / g)` with the
+curvature in the plan's sense, so an arc turning left was flown with a right
+bank of exactly the magnitude the arc needed. The cross-track term then fought
+it and lost, because the feed forward takes its share of the bank limit first.
+
+Straight legs were untouched: a line has zero curvature, so only the cross-track
+correction acts there and its sign was always right. That is why the final
+approach looked correct while everything above it did not, and it is the answer
+to the owner's question - the vehicle held the landing straight because on a
+straight this fault does not exist.
+
+The unit test `AnArcNeedsBankEvenWhenItIsFlownExactly` asserted the positive
+value and so agreed with the inverted tracker. Both corrected together. A test
+written from the same misunderstanding as the code confirms the misunderstanding
+and nothing else.
