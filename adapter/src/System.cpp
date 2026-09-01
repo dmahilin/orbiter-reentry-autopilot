@@ -455,6 +455,19 @@ void System::requestSite(VesselContext &ctx, const std::string &site, int runway
                 runway == 0 ? "(autopilot chooses)" : std::to_string(runway).c_str());
   refreshSites(ctx);
   selectRequestedRunway(ctx);
+
+  // AND HAND IT TO THE AUTOPILOT, which is the whole point and was missing.
+  //
+  // refreshSites builds the list and names the site, selectRequestedRunway
+  // honours a designator - neither of them tells the autopilot anything.
+  // applyRunway is the only place setTarget is called, and without it the
+  // scenario's site changed the name on the MFD while the vehicle went on
+  // flying to whatever site.json had already applied at startup.
+  //
+  // Measured in Orbiter.log on 2026-09-01, loading a scenario that asks for
+  // Cape Canaveral: "flying to Cape Canaveral" at 13.287, and at 18.420 the
+  // deorbit solver was handed --target 22.9787 -82.4275, which is Habana.
+  applyRunway(ctx);
 }
 
 void System::cycleSite(VesselContext &ctx, int direction) {

@@ -1180,3 +1180,20 @@ STILL OPEN: there is no straight-in candidate. Inside kJoinFloor = 6.5 km the
 builder cannot produce any route that simply flies the remaining distance to the
 threshold, so the locks above prevent the vehicle being sent round a circle but
 do not give it the plan it should have.
+
+## 2026-09-01 - The scenario's site changed the label and not the target
+
+Every scenario flew to Habana whatever it asked for. The scenario request itself
+worked: `ReadStatus` reads `TARGET`, the shipped files carry it, and
+`System::requestSite` logged "the scenario asks for site 'Cape Canaveral' - this
+outranks site.json".
+
+What it did not do was tell the autopilot. `requestSite` called `refreshSites`
+and `selectRequestedRunway`; neither of those calls `setTarget`. `applyRunway`
+does, and it was not called. So the name on the MFD changed and the vehicle went
+on flying to whatever site.json had applied at startup.
+
+In Orbiter.log, loading a scenario that asks for Cape Canaveral: "flying to Cape
+Canaveral" at 13.287, and at 18.420 the deorbit solver was handed
+`--target 22.9787 -82.4275`, which is Habana. Both lines were there the whole
+time.
