@@ -697,19 +697,24 @@ void Autopilot::updateRoute(const VehicleState &state, double dt) {
   // along the path rather than along a great circle that charges for no turn.
   const double entryRemaining = std::max(routeTracking_.remaining - route_.terminalLength, 0.0);
 
-  // COMPUTED AND PUBLISHED, BUT NOT FLOWN, as of 2026-09-01.
+  // IN COMMAND, from 2026-09-01.
   //
-  // The first flight with the route in command was a clear regression: two
-  // vehicles destroyed, Habana eighteen thousand kilometres out, and only the
-  // two scenarios that start below the route's domain landed at all. Until that
-  // is understood the levers stay where they were, and the route is still
-  // built, tracked and priced every cycle so it appears in the recordings and
-  // can be read against what the old machinery actually did.
+  // Its first flight was a regression and the route was stood down while three
+  // faults underneath it were found and fixed - a log line that cost 11.7 ms
+  // and killed a vehicle on final approach, a schedule that let the
+  // acceleration reach a thousand where Orbiter stops integrating honestly, and
+  // a recording with no route columns at all so none of it could be read. All
+  // three are dealt with, and the route now has sixteen columns of its own, so
+  // this time a failure can be diagnosed instead of guessed at.
   //
-  // Turning it back on is one line, and it is the line to change once the
-  // recordings say why.
-  (void)entryRemaining;
-  guidance_->setRouteCommand(false, 0.0, 0.0, 0.0, 0.0);
+  // ONLY WHEN THE SELECTION FOUND IT ADMISSIBLE. A route the planner has
+  // marked unflyable is not an instruction, and handing one to the levers is
+  // how the entry ends up flying a path chosen for a vehicle carrying different
+  // energy. When it is not admissible the guidance keeps the levers it has
+  // always had, and the recording says why through rt_adm.
+  guidance_->setRouteCommand(route_.admissible && routeTracking_.valid,
+                             routeTracking_.commandedBank, routeEnergy_.aoa,
+                             routeEnergy_.speedbrake, entryRemaining);
 }
 
 void Autopilot::buildPlan(const VehicleState &state) {
