@@ -201,6 +201,25 @@ and its rate against the current leg, plus feed-forward bank on arcs
 machine conditions. The vertical channel (glide slope, flare, rollout
 braking) is unchanged.
 
+## The handover is gone, and the argument for keeping it was wrong
+
+Done on 2026-09-01. The lateral channel is no longer handed over at all: the
+route supplies the bank from Mach 9 to the moment the wheels are on the
+ground, and the terminal phase keeps exactly what this document always said
+it keeps - the vertical machinery from glide slope capture down, the flare
+and the rollout. On the ground the route has nothing to say, because a
+rollout is steered with wheels and brakes rather than with bank.
+
+The 0.85 failsafe was still firing until then, and a flight showed it: the
+Habana deorbit of 2026-09-01 handed over at 595 m/s, 29 km up and 34 km out,
+with zone_in zero - the vehicle never entered the capture zone at all.
+
+My argument for leaving the old legs in place was that they were the only
+thing that could land. The owner's answer settles it: they cannot, and that
+is why the new one was written. The machinery being kept as a safety net was
+the machinery that commanded a turn onto a circle it could not hold, crossed
+the approach axis twice and met the ground seventeen kilometres short.
+
 ## What is deleted
 
 - The Acquire heading law and the S-turn leg selection.

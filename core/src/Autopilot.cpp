@@ -1092,7 +1092,34 @@ Command Autopilot::update(const VehicleState &state, double dt) {
     nav_ = nav::solve(state, target_, planet_);
   }
 
+  // The route is still being flown, so it is still being solved: the join slides
+  // until the vehicle commits to the final turn, and the tracker has to know
+  // where on the path the vehicle is. Stopping this at the phase boundary is
+  // what would make the boundary a handover again.
+  updateRoute(state, dt);
+
   command = terminal_->update(state, nav_, target_, dt);
+
+  // THE ROUTE KEEPS THE BANK ALL THE WAY DOWN.
+  //
+  // Agreed with the owner on 2026-08-31 and put right on 2026-09-01: there is
+  // no handover of the lateral channel. The route is flown continuously from
+  // Mach 9 to the ground by one law, and the terminal phase keeps only what the
+  // plan said it keeps - the vertical machinery from glide slope capture down,
+  // the flare and the rollout.
+  //
+  // Keeping the old lateral legs as a safety net was my argument and it was
+  // wrong, in the owner's words: it does not know how to land, which is why the
+  // new one was written. The machinery being bypassed here is the machinery
+  // that commanded a turn onto a circle it could not hold, crossed the approach
+  // axis twice and met the ground seventeen kilometres short.
+  //
+  // On the ground the route has nothing to say - the rollout is steered by
+  // wheels and brakes, not by bank - so the terminal keeps it there.
+  if (route_.valid && route_.admissible && routeTracking_.valid && !state.onGround) {
+    command.bank = routeTracking_.commandedBank;
+  }
+
   aerodynamicAttitude(state, command.aoa, command.bank, command);
   phase_ = terminal_->phase();
   if (terminal_->finished(state)) {
