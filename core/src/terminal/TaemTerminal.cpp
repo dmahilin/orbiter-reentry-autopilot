@@ -272,9 +272,6 @@ double median(double a, double b, double c) {
 
 const char *TaemTerminal::legName(Leg leg) {
   switch (leg) {
-    case Leg::STurn: return "S-TURN";
-    case Leg::Acquire: return "ACQUIRE";
-    case Leg::HacTurn: return "HAC TURN";
     case Leg::Prefinal: return "PREFINAL";
     case Leg::Flare: return "FLARE";
     case Leg::Rollout: return "ROLLOUT";
@@ -895,7 +892,10 @@ void TaemTerminal::reset(const VehicleState &state, const nav::NavSolution &navS
   captured_ = false;
   aboveGlideSlope_ = false;
   sinkHoldStarted_ = false;
-  leg_ = Leg::Acquire;
+  // Begins on the final straight. The route delivers the vehicle to the glide
+  // slope by construction - that is what the join IS - so there is no longer an
+  // acquisition leg to sit in.
+  leg_ = Leg::Prefinal;
 
   // ...unless the vehicle is already on the final straight.
   //
@@ -1113,7 +1113,7 @@ void TaemTerminal::updateRadiusTrim(const RunwayFrame &frame, const VehicleState
                                     double altitudeError, double deadbandHeight,
                                     double turnAngle, double dt) {
   if (dt <= 0.0) return;
-  if (leg_ != Leg::HacTurn || turnAngle < kRadiusTrimMinTurn) {
+  {
     // Only during the alignment turn, section 3.7 note 2. Before it the
     // acquisition leg is still free to lengthen or shorten the run in, and
     // after rollout there is no turn left to resize.
@@ -1712,7 +1712,10 @@ bool TaemTerminal::approachCommitted() const {
   // heading and can be sent to a different circle or a different threshold for
   // nothing; from it onwards the circle it is turning around is the only one it
   // can fly.
-  return leg_ != Leg::Acquire && leg_ != Leg::STurn;
+  // Always, now. The approach is committed the moment the terminal phase
+  // begins, because the route has already chosen the end and the side and the
+  // vehicle is on the glide slope when it gets here.
+  return true;
 }
 
 void TaemTerminal::setApproachSide(int side) {
@@ -1743,7 +1746,7 @@ double TaemTerminal::manoeuvreBank(double currentBank) const {
   // the bank of the moment. The alignment circle was sized at turnBankNominal,
   // so that is the reserve for as long as any alignment remains to be flown. On
   // final the lateral loop only trims a small offset and asks for nothing.
-  const double reserve = (leg_ == Leg::Acquire || leg_ == Leg::STurn || leg_ == Leg::HacTurn)
+  const double reserve = false
                              ? geometry_.turnBankNominal
                              : 0.0;
   return std::max(std::fabs(currentBank), reserve);
@@ -1931,189 +1934,12 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   terminal_.lateralError = frame.y;
 
   // --- leg sequencing -------------------------------------------------------
-  if (leg_ == Leg::Acquire || leg_ == Leg::STurn) {
-    // S-turn only for an energy excess the spiral cannot absorb, section 3.12,
-    // and only while it stays on the alignment cone's own side of the runway.
-    //
-    // The S-turn banks AWAY from the cone by construction, and left to run
-    // until the energy came down it did exactly that: on 2026-08-25 it held the
-    // bank limit for fifty seconds and carried the vehicle from six kilometres
-    // right of the centreline to fourteen kilometres left of it, across the
-    // extended centreline and to the far side of the cone the approach
-    // selection had just chosen.
-    //
-    // The selection was right when it was made. It picks the cone on the side
-    // the vehicle is already on, precisely to avoid crossing, and the crossover
-    // penalty is what decided it. Half a minute later the S-turn had made that
-    // choice wrong, and the choice cannot be revisited: it is a commitment.
-    //
-    // So the excursion stops at the centreline. Whatever surplus is left goes
-    // to the spiral trim and the speedbrake, which are the two things sized for
-    // it, rather than to a manoeuvre that undoes the approach.
-    //
-    // Stopped where the vehicle will END UP, not where it is. Testing the
-    // present position stops the COMMAND at the centreline and the vehicle goes
-    // on across it, because at that instant the whole heading error of the
-    // manoeuvre is still to be taken out and every second of taking it out is
-    // flown sideways.
-    //
-    // Habana, 2026-08-28, and it cost the landing. The approach selection had
-    // chosen the near cone, correctly and for exactly this reason: the vehicle
-    // was 6.4 km out on that same side, converging at 14 degrees, and the cone
-    // centre lay 354 m from its own track. Cost 6.008, the cheapest of the four
-    // by a wide margin. Then the S-turn ran until y changed sign at t=4553.9
-    // and handed the lateral channel a vehicle at 722 m/s with 28.9 degrees of
-    // heading error pointing away. It carried another 7155 m across before the
-    // rate was gone, ending 7.3 km on the WRONG side of a cone it could not
-    // re-choose. The pilot took over.
-    //
-    // The return was already being paid for in energy twenty lines above and
-    // not in geometry, which is half a manoeuvre costed. The same drift term
-    // closes it. Replayed against that recording the guard ends the S-turn at
-    // t=4544.4, ten seconds earlier, at y = -2692 with 19.6 degrees to take
-    // out and 2734 m of drift left to run: it arrives within about forty metres
-    // of the centreline instead of 7.3 km beyond it.
-    //
-    // The drift term under-reads the measured excursion by a fifth - 5.6 km
-    // predicted against 7.2 km flown - because the reversal itself, plus 49.5
-    // degrees through zero to minus 48.7, is flown at the old bank before the
-    // new one takes effect. It is not modelled, and the error it leaves is in
-    // the safe direction: leaving the S-turn early spends less energy than
-    // planned, and the speedbrake and the spiral trim are sized for exactly
-    // that surplus. Leaving late crosses the centreline, and nothing is sized
-    // for that.
-    const bool crossedOver = frame.y * hacSide_ <= returnDrift;
+  // The legs that chose the horizontal path are gone; the route chooses it and
+  // the tracker flies it. What used to be decided here - when to turn onto the
+  // alignment circle, when to leave it, whether the heading was close enough to
+  // count as aligned - is now geometry in plan::RouteBuilder and
+  // terminal::RouteTracker.
 
-    // And never while the vehicle is below its own reference altitude.
-    //
-    // The S-turn exists to spend energy the approach cannot absorb. Below the
-    // path there is no such energy, whatever the energy balance says, because
-    // the balance counts height and speed together and the vehicle in that
-    // state has the total but not the split: plenty of speed and no height.
-    // Spending it makes the split worse, and the split is the thing that has to
-    // be right to land.
-    //
-    // Measured on the short scenario of 2026-08-25: the vehicle entered the
-    // terminal phase 6833 m ABOVE the reference with 13329 m of surplus, held
-    // the S-turn and full speedbrake for eighty seconds, and passed through the
-    // reference at t=77 without either of them noticing. By t=97 it was 2010 m
-    // BELOW the path with 237 m of surplus still on the books and the brake
-    // still fully out. It never recovered and touched down 551 m short.
-    const bool belowReference = heightAboveRunway < terminal_.referenceAltitude;
-
-    // The S-turn is WITHDRAWN, by the project owner's decision of 2026-08-30.
-    // The code below it stays; only the selection is switched off.
-    //
-    // The reason is not that the manoeuvre is wrong. It is that until now the
-    // terminal phase was being handed states from anywhere between 800 and 3000
-    // km out, and the S-turn was the only instrument big enough to absorb the
-    // resulting surplus - so it was asked to do the work the entry should have
-    // done, and it was asked to do it on the basis of an energy comparison that
-    // was itself wrong. Twice it spent more energy than there was: on
-    // 2026-08-29 it was engaged correctly by its own rule and the vehicle still
-    // went into the sea.
-    //
-    // With the entry now required to arrive inside the capture zone, the
-    // surplus the terminal phase sees should be inside what the speedbrake and
-    // the spiral trim can absorb - MEASURED at 5670 m and 2117 m of radius
-    // travel respectively. If it is not, that is an entry failure and must be
-    // recorded as one rather than hidden by a manoeuvre that turns a delivery
-    // problem into a landing problem.
-    //
-    // It comes back when there is a measured case the cheap instruments cannot
-    // absorb AND the entry delivered inside the zone. Not before.
-    constexpr bool kSTurnEnabled = false;
-    leg_ = (kSTurnEnabled && terminal_.energyHigh && !crossedOver && !belowReference)
-               ? Leg::STurn
-               : Leg::Acquire;
-    // Into the turn on GEOMETRY alone. The energy gate that used to sit here
-    // (!energyHigh) was backwards, as the project owner put it: the arc IS the
-    // energy absorber, and refusing it exactly when there is energy to absorb
-    // takes the instrument away at the moment it is needed. Surplus on the arc
-    // is what the spiral trim and the speedbrake are for.
-    //
-    // turnAngle > 0 keeps out the one case that must not enter: a vehicle that
-    // has already slipped past the rollout radial, whose remaining sweep
-    // wrapped to nearly a full circle and was killed to zero. Entering the turn
-    // there produced an instant exit to PREFINAL - the Habana takeover - and
-    // with the acquisition aim fixed to join the arc before the rollout point,
-    // a zero here means the approach must be flown again, not abandoned.
-    // And on SPEED. The circle is only a path if the vehicle can hold it: the
-    // bank that holds radius r at speed v is atan(v^2 / (g r)), and past the
-    // turn bank limit the circle is not flyable at any command.
-    //
-    // Measured before this gate existed, on the owner's rendered Habana flight
-    // of 2026-08-31. The turn was entered at 328 m/s, where the circle needs 61
-    // degrees against a limit of 40; at 40 degrees and that speed the vehicle
-    // turns on a 13 km radius, twice the circle, so it was carried past the
-    // exit in a wide loop, handed to the final straight with a hundred degrees
-    // of heading error, and drew two full circles across the approach axis
-    // before meeting the ground 17 km short. The seven flights that landed on
-    // the strip all entered between 214 and 226 m/s - at the limit, because
-    // the acquire leg with the brake out sheds energy down to exactly what the
-    // circle can take. This gate does not slow anything; it refuses to start a
-    // manoeuvre that cannot be flown, and the acquire leg keeps aiming and
-    // keeps braking until it can.
-    const double holdableSpeed =
-        std::sqrt(g0 * turnRadius * std::tan(std::max(geometry_.turnBankLimit, 0.05)));
-    if (distanceToCentre < kTurnEntryMargin * turnRadius && turnAngle > 0.0 &&
-        speed <= kTurnEntrySpeedMargin * holdableSpeed) {
-      leg_ = Leg::HacTurn;
-    }
-  }
-  if (leg_ == Leg::HacTurn) {
-    // Leave the turn when the sweep still to fly is the sweep that will be
-    // consumed rolling wings level, so the roll finishes at the tangency point
-    // rather than starting there.
-    //
-    // The lead is derived, not chosen. Rolling out takes bank over roll rate,
-    // both from the profile; the turn rate at that bank and this speed is
-    // g tan(bank) / V; and the bank averages half its value through the roll.
-    // For DeltaGlider that is 5.7 s and 4.4 degrees of sweep.
-    //
-    // What this replaces was a heading band of 8.6 degrees, which is not a
-    // geometric condition at all. Both of its companion tests were satisfied
-    // for the whole end of the turn, so in practice the vehicle stopped turning
-    // the moment its heading entered the band, wherever it happened to be:
-    // measured, it left 1239 m before the tangency point with 200 to 300 m of
-    // offset still on, and the pre-final loop is far too slow to take that out
-    // in the time left. TM-104744 transitions on a distance, DR3, for the same
-    // reason.
-    const double turnRate =
-        g0 * std::tan(std::max(geometry_.turnBankNominal, 1e-3)) / std::max(speed, kMinSpeed);
-    const double rollTime = vehicle_.maxBankRate > 0.0
-                                ? geometry_.turnBankNominal / vehicle_.maxBankRate
-                                : 0.0;
-    const double rollOutSweep = 0.5 * turnRate * rollTime;
-    if (turnAngle <= rollOutSweep) {
-      // Only ALIGNED. The sweep test says the geometry is used up; it does not
-      // say the vehicle is pointing down the runway, and on the flight above
-      // the two disagreed by a hundred degrees - the vehicle had been carried
-      // wide, its radial angle wandered until the sweep read small, and the
-      // final straight was handed a vehicle pointing away from the airfield.
-      // The straight's own loop is sized to remove hundreds of metres and a
-      // few degrees in the distance available, not a reversal, so handing it
-      // one converts a bad turn into a crash landing. A vehicle that leaves
-      // the turn misaligned goes back to ACQUIRE and flies the approach again:
-      // the same rule the reset uses, for the same reason.
-      if (std::fabs(frame.headingError) <= kTurnExitHeadingGate) {
-        leg_ = Leg::Prefinal;
-        phase_ = Phase::Approach;
-      } else {
-        leg_ = Leg::Acquire;
-      }
-    }
-  }
-  // The flare begins when the vehicle is a flare height above the SHALLOW
-  // SEGMENT, not above the runway.
-  //
-  // Those are two different heights and the difference is not small. The flare
-  // altitude is derived as the height the pull-up arc loses between the two
-  // slopes, which is a height above the shallow segment; the shallow segment is
-  // itself a hundred metres up where the arc starts. Comparing the arc's height
-  // against height above the runway therefore started the flare a hundred
-  // metres too low, which is half of what it needs, and the vehicle arrived at
-  // the ground with most of its sink rate intact.
   if (leg_ == Leg::Prefinal) {
     // The flare begins where the ARC begins, which is a range and not a height
     // above the shallow segment.
@@ -3105,115 +2931,13 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   double bank = 0.0;
 
   switch (leg_) {
-    case Leg::STurn: {
-      // Away from the alignment path at the limit until the energy comes down.
-      bankLimitFraction = kBankLimitSTurn;
-      bank = -hacSide_ * bankLimitFraction * vehicle_.maxBankAngle;
-      break;
-    }
-    case Leg::Acquire: {
-      // Proportional to the heading error to the spiral tangent. The gain is
-      // dimensionless, so the time constant follows from this vehicle's speed.
-      bankLimitFraction = kBankLimitAcquire;
-      const double bearingToCentre = target.heading + std::atan2(toCentreY, toCentreX);
+    // The removed legs took their bank laws with them. What stood here was a
+    // heading law onto the alignment tangent, an S-turn held at the bank limit
+    // to burn surplus energy, and the turn round the cone - the whole
+    // horizontal path, decided by conditions. plan::RouteBuilder chooses that
+    // path now and terminal::RouteTracker flies it, and the Autopilot writes
+    // its bank over whatever is computed below until the wheels are down.
 
-      // Which of the two tangents, decided by CHECKING BOTH, not by a sign.
-      //
-      // A sign rule stood here - aim left of the centre bearing for a right
-      // cone, right of it for a left one - and it chose the tangent whose touch
-      // point lies BEYOND the rollout point. Measured on the Habana landing of
-      // 2026-08-30: the vehicle held the tangent heading faithfully for four
-      // hundred seconds, touched the circle at radial 71.6 degrees with the
-      // rollout at 90, the remaining sweep came out negative, wrapped to 342,
-      // was killed to zero, and the turn it had flown all that way to make
-      // degenerated into an instant PREFINAL with 43 degrees of heading still
-      // on. The aim law was the one thing everything downstream trusted.
-      //
-      // So both touch points are computed and each is asked the only question
-      // that matters: how much arc is left from you to the rollout point, in
-      // the direction this cone is flown. The one with a real arc wins; with
-      // both real, the shorter. This is the same handedness-proof move the
-      // capture zone's eight-candidate fit uses, and the same lesson as the
-      // project rule that signs are measured, not derived.
-      const double beta = std::atan2(frame.y - centreY, frame.x - centreX);
-      const double alpha =
-          std::acos(std::clamp(turnRadius / std::max(distanceToCentre, turnRadius), 0.0, 1.0));
-      const double rolloutRadial = std::atan2(-centreY, 0.0);
-
-      double desired =
-          target.heading + std::atan2(0.0 - frame.y, -geometry_.finalDistance - frame.x);
-      double bestSweep = -1.0;
-      for (int candidate = -1; candidate <= 1; candidate += 2) {
-        const double touchRadial = beta + candidate * alpha;
-        const double sweep = hacSide_ > 0 ? nav::wrapTwoPi(rolloutRadial - touchRadial)
-                                          : nav::wrapTwoPi(touchRadial - rolloutRadial);
-        // The same bound the range walk uses: a sweep of nearly a full circle
-        // is the wrap of having slipped past, not a turn to fly.
-        if (sweep >= 1.5 * kPi) continue;
-        if (bestSweep >= 0.0 && sweep >= bestSweep) continue;
-        const double touchX = centreX + turnRadius * std::cos(touchRadial);
-        const double touchY = centreY + turnRadius * std::sin(touchRadial);
-        desired = target.heading + std::atan2(touchY - frame.y, touchX - frame.x);
-        bestSweep = sweep;
-      }
-      // Neither tangent has an arc: the vehicle is past the whole geometry, and
-      // the fallback above aims at the rollout point so the next cycles bring
-      // it back around rather than nowhere.
-
-      const double headingError = nav::wrapPi(desired - state.heading);
-      bank = kAcquireHeadingGain * headingError;
-
-      diagnostics_.bearingToHacCentre = bearingToCentre;
-      diagnostics_.tangentOffset = alpha;
-      diagnostics_.desiredHeading = desired;
-      break;
-    }
-    case Leg::HacTurn: {
-      // Radius and radius rate against the spiral, plus the centrifugal feed
-      // forward that holds the turn once established. Section 3.12.
-      //
-      // The limit is the stall-margin bank, used as a limit and nothing else.
-      // The nominal circle already sits a full trim travel inside it, so the
-      // loop has that whole margin to correct with and needs no allowance
-      // invented on top.
-      bankLimitFraction =
-          vehicle_.maxBankAngle > 0.0
-              ? std::min(geometry_.turnBankLimit / vehicle_.maxBankAngle, 1.0)
-              : kBankLimitTurn;
-      const double radiusError = distanceToCentre - turnRadius;
-
-      // Radial rate: the component of velocity along the outward radial.
-      const double radialX = (frame.x - centreX) / std::max(distanceToCentre, 1.0);
-      const double radialY = (frame.y - centreY) / std::max(distanceToCentre, 1.0);
-      const double velocityX = speed * std::cos(frame.headingError);
-      const double velocityY = speed * std::sin(frame.headingError);
-      const double radiusRate = velocityX * radialX + velocityY * radialY;
-
-      // Feed forward: the bank that holds this radius at this speed.
-      const double holdingBank = std::atan(speed * speed / (g0 * std::max(turnRadius, 1.0)));
-
-      // Second order on the radius error, overdamped as the document specifies.
-      const double wn = speed > 0.0 ? std::sqrt(g0 / std::max(turnRadius, 1.0)) : 0.1;
-      const double correction =
-          (wn * wn * radiusError + 2.0 * kTurnDamping * wn * radiusRate) / g0;
-
-      // Positive bank turns right, and a right hand cone is flown turning
-      // right, so the turn takes the sign of the side directly. The S-turn
-      // above uses the opposite sign for the opposite reason: it leaves the
-      // alignment path rather than following it.
-      bank = hacSide_ * (holdingBank + correction);
-
-      // The cone diagnostics, from the TURN leg as well. They were written
-      // only by the acquire leg, so the recording froze the moment the turn
-      // began - on the flight this file was corrected against, the bearing to
-      // the centre and the tangent offset sat at their last acquire values for
-      // the whole four-minute failure, exactly where they were needed most.
-      diagnostics_.bearingToHacCentre =
-          target.heading + std::atan2(toCentreY, toCentreX);
-      diagnostics_.tangentOffset = turnAngle;
-      diagnostics_.desiredHeading = target.heading;
-      break;
-    }
     case Leg::Prefinal:
     case Leg::Flare: {
       // Second order on the lateral offset, with the frequency derived from the
@@ -3992,22 +3716,19 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
   diagnostics_.altitudeError = terminal_.altitudeError;
   diagnostics_.lateralError = frame.y;
   diagnostics_.energyMargin = terminal_.energyError;
-  diagnostics_.onHac = leg_ == Leg::HacTurn || leg_ == Leg::Acquire;
+  // Neither is a state this phase can be in any more: the route owns the
+  // horizontal path and there is no cone leg and no S-turn leg to be on.
+  // Published as false rather than deleted because the display and the recorder
+  // read them, and a field that quietly disappears is a column that quietly
+  // shifts.
+  diagnostics_.onHac = false;
   diagnostics_.captured = captured_;
-  diagnostics_.sTurning = leg_ == Leg::STurn;
+  diagnostics_.sTurning = false;
   // Radius of a coordinated turn at the bank being held: V^2 / (g tan phi).
   // Published rather than left for the display to reconstruct, because the
   // display does not know the bank limit fraction the leg is using.
   diagnostics_.sTurnRadius = 0.0;
   diagnostics_.sTurnSide = 0;
-  if (leg_ == Leg::STurn) {
-    const double phi = std::fabs(command.bank);
-    const double t = std::tan(phi);
-    if (t > 1e-3) {
-      diagnostics_.sTurnRadius = speed * speed / (g0 * t);
-      diagnostics_.sTurnSide = command.bank >= 0.0 ? 1 : -1;
-    }
-  }
   // The centre's coordinate in the runway frame, which is negative: the circle
   // sits BEFORE the threshold by the length of the final straight.
   //

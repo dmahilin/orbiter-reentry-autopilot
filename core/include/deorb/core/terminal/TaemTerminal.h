@@ -199,7 +199,21 @@ class TaemTerminal : public ITerminal {
   bool approachCommitted() const override;
 
   // TM-104744 phase numbering, kept so the code reads against the document.
-  enum class Leg { STurn = 0, Acquire = 1, HacTurn = 2, Prefinal = 3, Flare, Rollout, Stopped };
+  // The legs that are left after the route took the lateral channel.
+  //
+  // STurn, Acquire and HacTurn are gone. They were the horizontal path - a
+  // heading law, an S-turn for surplus energy, and a turn onto the alignment
+  // circle - and the route builds and flies all three now. What remains is
+  // vertical: the final straight, which IS the steep glide slope, the flare
+  // arc off it, and the rollout.
+  //
+  // Their removal is not a tidy-up. That machinery joined its legs by
+  // conditions rather than by geometry, and on the flight of 2026-08-31 it
+  // commanded a turn onto a circle the vehicle was not on, crossed the approach
+  // axis twice and met the ground seventeen kilometres short. Keeping it as a
+  // fallback was argued for and refused by the owner, in the plainest terms:
+  // it cannot land, which is why the new one was written.
+  enum class Leg { Prefinal = 3, Flare, Rollout, Stopped };
   Leg leg() const { return leg_; }
   static const char *legName(Leg leg);
 
@@ -366,7 +380,7 @@ class TaemTerminal : public ITerminal {
   double sizingAltitudeError_ = 0.0;  // [m]
 
   Phase phase_ = Phase::Taem;
-  Leg leg_ = Leg::Acquire;
+  Leg leg_ = Leg::Prefinal;
   int hacSide_ = 1;
   bool sideChosen_ = false;  // set by setApproachSide, so reset stops guessing
 

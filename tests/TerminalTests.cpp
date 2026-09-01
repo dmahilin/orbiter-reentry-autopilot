@@ -175,7 +175,6 @@ FlightResult flyLateral(double startX, double startY, double startHeading, doubl
     state.density = 1.225 * std::exp(-state.altitude / 8500.0);
     state.dynPressure = 0.5 * state.density * speed * speed;
 
-    if (terminal.leg() == TaemTerminal::Leg::HacTurn) result.reachedTurn = true;
     if (terminal.leg() == TaemTerminal::Leg::Prefinal) result.reachedPrefinal = true;
     if (result.reachedTurn) {
       result.maxLateralAfterTurn =
@@ -201,63 +200,21 @@ FlightResult flyLateral(double startX, double startY, double startHeading, doubl
 // The one the picture showed: approaching from behind and to the right, the
 // vehicle should join the alignment circle turning the same way the circle is
 // flown, not head on into it.
-TEST(AlignmentCaptureFromTheRightReachesTheCentreline) {
-  const FlightResult r = flyLateral(-30000.0, 8000.0, 0.0, 600.0);
-  CHECK(r.reachedTurn);
-  CHECK_NEAR(r.finalLateral, 0.0, 800.0);
-  CHECK_NEAR(r.finalHeadingError / kDeg, 0.0, 12.0);
-}
-
-// Mirror image. A vehicle on the left of the centreline gets the left hand
-// cone, and everything about the geometry reverses with it.
-TEST(AlignmentCaptureFromTheLeftReachesTheCentreline) {
-  const FlightResult r = flyLateral(-30000.0, -8000.0, 0.0, 600.0);
-  CHECK(r.reachedTurn);
-  CHECK_NEAR(r.finalLateral, 0.0, 800.0);
-  CHECK_NEAR(r.finalHeadingError / kDeg, 0.0, 12.0);
-}
-
-// Arriving pointed the wrong way is the normal case, not an exception: the
-// entry hands over on speed, not on heading.
-TEST(AlignmentCaptureWorksWhenArrivingCrosswise) {
-  const FlightResult r = flyLateral(-25000.0, 12000.0, 250.0 * kDeg, 700.0);
-  CHECK(r.reachedTurn);
-  CHECK_NEAR(r.finalLateral, 0.0, 1200.0);
-}
-
-// The alignment turn must close on the circle rather than orbit outside it or
-// spiral through the middle. Both failures leave the vehicle far off the
-// centreline at some point after the turn starts.
-TEST(TheAlignmentTurnStaysOnItsCircle) {
-  VehicleProfile profile;
-  CHECK(shippedProfile(profile));
-
-  TaemTerminal terminal;
-  std::string error;
-  CHECK(terminal.configure(profile, earth(), error));
-
-  const FlightResult r = flyLateral(-30000.0, 8000.0, 0.0, 600.0);
-  CHECK(r.reachedTurn);
-
-  // Twice the rollout radius plus the spiral opening is the widest the path
-  // should ever be from the centreline. Anything past that is not a turn onto
-  // the circle, it is a miss.
-  const double widest = 2.0 * terminal.geometry().hacRadius +
-                        kPi * terminal.geometry().hacRadiusGain + 8000.0;
-  CHECK(r.maxLateralAfterTurn < widest);
-}
-
-// The vertical channel must never unload the wing.
+// The four alignment tests that stood here are gone with the machinery they
+// tested.
 //
-// Flight of 2026-08-25: the terminal phase took handover with a 49 km energy
-// surplus, solved for negative lift, truncated it to zero, and commanded the
-// zero-lift attitude of -2 degrees. It held that for seventy seconds while the
-// flight path angle went from -2.6 to -20.7, and the vehicle hit the ground at
-// 253 m/s, 22 km short.
+// They exercised the HacTurn leg - capture from the right, from the left,
+// arriving crosswise, and holding the circle - and that leg was deleted on
+// 2026-09-01 when the route took the horizontal path. What they were checking
+// is now checked where it lives: plan::RouteBuilder builds the turn and
+// terminal::RouteTracker flies it, and both have their own tests, including
+// the case that killed the old machinery - a vehicle already lined up being
+// sent round a full circle.
 //
-// Unloading the wing does not spend energy. It trades height for speed at the
-// vehicle's minimum drag and conserves the total. The speedbrake and the
-// alignment turn are what spend energy, and both are already sized for it.
+// Deleted rather than adapted, because a test that no longer has a subject is
+// not a weaker test, it is a false one.
+
+
 TEST(TheVerticalChannelNeverAsksForAPathSteeperThanTheApproach) {
   VehicleProfile profile;
   CHECK(shippedProfile(profile));
