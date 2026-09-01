@@ -10,6 +10,8 @@
 #include <vector>
 
 #include "deorb/core/nav/Nav.h"
+#include "deorb/core/plan/Route.h"
+#include "deorb/core/plan/RouteBuilder.h"
 #include "deorb/adapter/OrbiterAdapter.h"
 #include "deorb/adapter/System.h"
 
@@ -768,6 +770,99 @@ void ReentryMFD::zoom(int steps) {
 // this does. It shares the caller's MapFrame, so the two never disagree about
 // scale, orientation or where the vehicle is; before, one drew in the runway's
 // frame and the other in its own, and the same turn read differently on each.
+// The route the autopilot actually plans to fly.
+//
+// The owner's requirement of 2026-08-31, in as many words: the MFD must draw
+// the computed path and not a decorative circle nobody intends to use. So this
+// takes plan::Route straight from the autopilot - the same object the tracker
+// flies and the recorder writes - and draws its legs.
+//
+// Everything is in the route builder's own runway-local plane, so a point is
+// turned into an offset from the vehicle and handed to the shared map like any
+// other. Nothing is recomputed here; a second opinion about the geometry is the
+// fault this project keeps paying for.
+void ReentryMFD::drawRoute(oapi::Sketchpad *skp, const MapFrame &map) {
+  deorb::adapter::VesselContext &ctx = deorb::adapter::System::instance().context(pV);
+  const deorb::plan::Route &route = ctx.autopilot.route();
+  if (!route.valid || route.legs.empty()) return;
+
+  const deorb::plan::RouteBuilder &builder = ctx.autopilot.routeBuilder();
+  double vx = 0.0, vy = 0.0;
+  builder.toPlane(ctx.state.lat, ctx.state.lon, vx, vy);
+
+  // The plane's axes are east and north; the map is track up, so a point is
+  // rotated by the vehicle's own heading.
+  const double cosH = std::cos(ctx.state.heading);
+  const double sinH = std::sin(ctx.state.heading);
+  auto place = [&](double x, double y, int &px, int &py) {
+    const double e = x - vx;
+    const double n = y - vy;
+    map.projectOffset(e * sinH + n * cosH, e * cosH - n * sinH, px, py);
+  };
+
+  // A route the planner has marked unflyable is drawn differently, because the
+  // vehicle is NOT following it - the guidance keeps its own levers there - and
+  // a picture that did not say so would be a lie at exactly the moment it
+  // matters most.
+  const DWORD colour = route.admissible ? RGB(80, 220, 140) : RGB(220, 110, 110);
+  oapi::Pen *pen = oapiCreatePen(route.admissible ? 1 : 2, 2, colour);
+  oapi::Pen *old = skp->SetPen(pen);
+
+  for (const deorb::plan::RouteLeg &leg : route.legs) {
+    if (leg.length <= 1.0) continue;
+
+    if (leg.kind == deorb::plan::RouteLeg::Kind::Line) {
+      int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+      place(leg.startX, leg.startY, x0, y0);
+      place(leg.endX, leg.endY, x1, y1);
+      skp->Line(x0, y0, x1, y1);
+      continue;
+    }
+
+    // An arc, drawn as a chain of segments. Sixteen is enough that the eye
+    // cannot see the corners at any zoom the map offers.
+    const double a0 = std::atan2(leg.startY - leg.centreY, leg.startX - leg.centreX);
+    const double a1 = std::atan2(leg.endY - leg.centreY, leg.endX - leg.centreX);
+    double sweep = leg.direction > 0 ? a1 - a0 : a0 - a1;
+    while (sweep < 0.0) sweep += 2.0 * 3.14159265358979323846;
+    const int steps = 16;
+    int px = 0, py = 0;
+    place(leg.startX, leg.startY, px, py);
+    for (int i = 1; i <= steps; ++i) {
+      const double a = a0 + (leg.direction > 0 ? 1.0 : -1.0) * sweep * i / steps;
+      int nx = 0, ny = 0;
+      place(leg.centreX + leg.radius * std::cos(a), leg.centreY + leg.radius * std::sin(a),
+            nx, ny);
+      skp->Line(px, py, nx, ny);
+      px = nx;
+      py = ny;
+    }
+  }
+
+  // The join, where the route meets the glide slope, and the slope itself down
+  // to the threshold.
+  const deorb::plan::RouteLeg &last = route.legs.back();
+  int jx = 0, jy = 0, tx = 0, ty = 0;
+  place(last.endX, last.endY, jx, jy);
+  double thx = 0.0, thy = 0.0;
+  builder.toPlane(ctx.autopilot.target().lat, ctx.autopilot.target().lon, thx, thy);
+  place(thx, thy, tx, ty);
+  skp->Line(jx, jy, tx, ty);
+  skp->Ellipse(jx - 3, jy - 3, jx + 4, jy + 4);
+
+  skp->SetPen(old);
+  oapiReleasePen(pen);
+
+  // What the plan costs, in the words the owner uses for it.
+  char text[80];
+  skp->SetTextColor(colour);
+  std::snprintf(text, sizeof(text), "route %s %.0f km  join %.1f  band %.2f",
+                route.runwayEnd == 0 ? "A" : "B", route.totalLength / 1000.0,
+                route.joinDistance / 1000.0, route.bandPosition);
+  skp->Text(charWidth_, static_cast<int>(H) - lineHeight_ * 2, text,
+            static_cast<int>(std::strlen(text)));
+}
+
 void ReentryMFD::drawTerminalDetail(oapi::Sketchpad *skp, const MapFrame &map) {
   deorb::adapter::VesselContext &ctx = deorb::adapter::System::instance().context(pV);
   const deorb::terminal::ITerminal *terminal = ctx.autopilot.terminalStrategy();
@@ -1216,6 +1311,8 @@ void ReentryMFD::drawMapPage(oapi::Sketchpad *skp) {
   // circle, the tangent it is flying to, the threshold and the strip. On the
   // same map and in the same frame, so the picture gains detail as the flight
   // gets close rather than switching to a different picture.
+  // The route first, so the terminal detail draws over it rather than under.
+  drawRoute(skp, map);
   drawTerminalDetail(skp, map);
 
   // The runway: the plan's last boundary sits on it.

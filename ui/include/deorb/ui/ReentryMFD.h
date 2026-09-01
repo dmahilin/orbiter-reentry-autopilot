@@ -133,6 +133,10 @@ class ReentryMFD : public MFD2 {
   // The terminal phase's own geometry - alignment circle, tangent, threshold -
   // drawn on the caller's map so the two cannot disagree about scale or
   // orientation. Draws nothing until that phase has decided anything.
+  // The computed route, drawn as computed - the owner's requirement that the
+  // MFD show the path the autopilot plans rather than a decorative circle.
+  void drawRoute(oapi::Sketchpad *skp, const MapFrame &map);
+
   void drawTerminalDetail(oapi::Sketchpad *skp, const MapFrame &map);
 
   // How wide the map is, across the full width of the screen.
