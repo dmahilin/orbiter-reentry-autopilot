@@ -260,6 +260,17 @@ def watch_log(orbiter, since, seen):
     # The acceleration schedule changing its mind over and over. Every change is
     # logged, so counting the lines is enough: this schedule acts at phase
     # boundaries and a healthy flight has a handful of them.
+    # The acceleration lines moved out of Orbiter.log on 2026-09-01: writing
+    # them through oapiWriteLog cost 11.7 ms a call, and at an acceleration of
+    # five hundred that is a five and a half second step. One of them killed a
+    # vehicle on final approach at 320 m. They are in the module's own buffered
+    # file now.
+    try:
+        text += io.open(os.path.join(orbiter, "DeorbMFD.log"),
+                        encoding="utf-8", errors="replace").read()
+    except OSError:
+        pass
+
     changes = text.count("DeorbMFD: time acceleration")
     if changes > 40:
         return "the time acceleration changed %d times - it is oscillating" % changes

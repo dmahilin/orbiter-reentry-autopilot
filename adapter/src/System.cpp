@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <cstdlib>
 #include <memory>
 
@@ -362,6 +364,47 @@ namespace {
 // dwell of two SIMULATED seconds is four milliseconds of real time at an
 // acceleration of five hundred, which is no dwell at all. That was the second
 // version of this oscillation and it looked exactly like the first.
+// The module's own diagnostic file, and the reason it exists is a dead vehicle.
+//
+// oapiWriteLog costs about 11.7 ms on this install - measured over 825 calls -
+// and OrbiterAPI.h says in as many words not to write to the log continuously
+// from inside the simulation loop. At an acceleration of five hundred, one call
+// is a simulated step of five and a half seconds. Measured on the Habana
+// deorbit of 2026-09-01: on final approach at 320 m and Mach 0.52 a single
+// frame delivered 5.402 s while the wall clock advanced eleven milliseconds -
+// one log line - and the vehicle came out of that step at 91 m with minus
+// seventy-two degrees of angle of attack. The line that did it was the time
+// acceleration line, which is written BEFORE the change and so is charged at
+// the old, high acceleration.
+//
+// This writes to its own file with fopen and no per-line flush, the pattern
+// FlightRecorder already uses to write a hundred columns ten times a second
+// without ever appearing in the frame budget. Orbiter.log keeps what has to
+// survive a crash: module load, configuration and failures.
+std::FILE *diagFile() {
+  static std::FILE *file = nullptr;
+  static bool tried = false;
+  if (!tried) {
+    tried = true;
+    file = std::fopen("DeorbMFD.log", "w");
+    if (file) {
+      oapiWriteLog(const_cast<char *>(
+          "DeorbMFD: in-flight diagnostics are written to DeorbMFD.log, not here"));
+    }
+  }
+  return file;
+}
+
+void diagLog(const char *format, ...) {
+  std::FILE *file = diagFile();
+  if (!file) return;
+  va_list args;
+  va_start(args, format);
+  std::vfprintf(file, format, args);
+  va_end(args);
+  std::fputc(0x0A, file);
+}
+
 double wallSeconds() {
   LARGE_INTEGER f, t;
   if (!QueryPerformanceFrequency(&f) || !QueryPerformanceCounter(&t)) return 0.0;
@@ -985,11 +1028,11 @@ void System::step(double simt, double simdt) {
         // could read before. An acceleration on its own says nothing: five
         // hundred is harmless at twenty-five thousand frames a second and fatal
         // at two thousand.
-        oapiWriteLogV("DeorbMFD: time acceleration %.0f -> %.0f (step %.3f -> %.3f s, "
-                      "q %.0f Pa, height %.0f m)",
-                      now, want, simdt,
-                      ctx.frameRate > 0.0 ? want / ctx.frameRate : 0.0, ctx.state.dynPressure,
-                      ctx.state.altitude - ctx.autopilot.target().elevation);
+        diagLog("DeorbMFD: time acceleration %.0f -> %.0f (step %.3f -> %.3f s, "
+                "q %.0f Pa, height %.0f m)",
+                now, want, simdt,
+                ctx.frameRate > 0.0 ? want / ctx.frameRate : 0.0, ctx.state.dynPressure,
+                ctx.state.altitude - ctx.autopilot.target().elevation);
         oapiSetTimeAcceleration(want);
       }
     }
@@ -1052,7 +1095,7 @@ void System::step(double simt, double simdt) {
     if (!ctx.startReported) {
       const terminal::ITerminal *t = ctx.autopilot.terminalStrategy();
       if (t && !t->startReport().empty()) {
-        oapiWriteLogV("DeorbMFD: %s", t->startReport().c_str());
+        diagLog("DeorbMFD: %s", t->startReport().c_str());
         ctx.startReported = true;
       }
     }
@@ -1089,7 +1132,7 @@ void System::step(double simt, double simdt) {
     const bool quiet = oapiGetTimeAcceleration() <= 1.0 + 1e-6 && simdt <= 0.5;
     for (std::size_t i = quiet ? ctx.approachReported : report.size();
          i < report.size(); ++i) {
-      oapiWriteLogV("DeorbMFD: approach %s", report[i].c_str());
+      diagLog("DeorbMFD: approach %s", report[i].c_str());
     }
     ctx.approachReported = report.size();
 
