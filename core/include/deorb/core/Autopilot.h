@@ -189,6 +189,7 @@ class Autopilot {
   // join every cycle and hands the guidance the answers. What is frozen and
   // what is not is set out in doc/taem-route-plan.md.
   void updateRoute(const VehicleState &state, double dt);
+  double interfaceSpeed() const;
 
   // Whether the plan has been remade at the entry interface. A flight that
   // engages already inside the atmosphere sets it on its first entry cycle and

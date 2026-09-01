@@ -529,7 +529,10 @@ int main(int argc, char **argv) {
         break;
       }
     }
-    if (state.mach <= vehicle.guidance.taemMach && !score.reachedTerminal) {
+    if (state.groundSpeed <=
+            vehicle.guidance.taemMach *
+                (planet.speedOfSoundSL > 0.0 ? planet.speedOfSoundSL : 340.0) &&
+        !score.reachedTerminal) {
       score.reachedTerminal = true;
       score.rangeErrorAtTerminal = solution.rangeToGo - terminalView->consumedRange();
       score.crossrangeAtTerminal = solution.crossrange;

@@ -474,7 +474,7 @@ bool Autopilot::engage(const VehicleState &state) {
   // uses, without its started_ guard: below the terminal velocity, or with less
   // range left than the terminal phase consumes.
   const double terminalRange = terminal_->consumedRange();
-  const bool pastInterface = state.mach <= profile_.guidance.taemMach ||
+  const bool pastInterface = state.groundSpeed <= interfaceSpeed() ||
                              (terminalRange > 0.0 && nav_.rangeToGo <= terminalRange);
   if (pastInterface && terminal_) {
     selectApproach(state);
@@ -703,6 +703,18 @@ void Autopilot::disengage() {
   status_ = "DISENGAGED";
 }
 
+double Autopilot::interfaceSpeed() const {
+  // The ONE conversion of taem_mach to a speed, identical to
+  // DragProfile::taemSpeed(): sea-level sound, so the interface is the same
+  // boundary everywhere it is tested. Until 2026-09-01 this gate and the
+  // engage-time interface test used Orbiter's true Mach while the guidance's
+  // handover used the sea-level conversion, which at the interface altitude
+  // put the two about 0.15 Mach apart: the terminal phase could take over
+  // while the route was still forbidden to command. Found by the review.
+  const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 340.0;
+  return profile_.guidance.taemMach * sound;
+}
+
 void Autopilot::updateRoute(const VehicleState &state, double dt) {
   // THE ROUTE, from the moment the attitude stops being thermal protection.
   //
@@ -712,7 +724,7 @@ void Autopilot::updateRoute(const VehicleState &state, double dt) {
   // that happens.
   if (!routeBuilder_.ready() || !guidance_) return;
   const double taemMach = profile_.guidance.taemMach;
-  if (!(taemMach > 0.0) || state.mach >= taemMach) {
+  if (!(taemMach > 0.0) || state.groundSpeed >= interfaceSpeed()) {
     if (guidance_) guidance_->setRouteCommand(false, 0.0, 0.0, 0.0, 0.0);
     return;
   }
@@ -847,6 +859,22 @@ void Autopilot::updateRoute(const VehicleState &state, double dt) {
   const double scheduled =
       reference ? reference->aoaAt(state.groundSpeed) : profile_.taemAoa;
   routeEnergy_ = routeEnergyLoop_.update(route_, energyHeight, state.mach, scheduled);
+
+  // THE VERDICT IS LIVE, NOT A SOUVENIR. route_.admissible and bandPosition
+  // used to be stamped at the moment the plan was accepted and never touched
+  // again, and everything downstream compared against that snapshot: the 15 s
+  // rechoose gate could never open once a plan had ever been admissible, the
+  // no-worse rules measured fresh candidates against a merit figure that did
+  // not decay, and rt_adm recorded "admissible" for a plan that had stopped
+  // closing - the recording lied at exactly the moment it was needed. Found by
+  // the review of 2026-09-01. The energy loop already prices the standing
+  // route at the CURRENT energy every cycle; this simply writes that verdict
+  // back where every reader looks.
+  if (routeEnergy_.valid && !route_.pricedAsEntry) {
+    route_.bandPosition = routeEnergy_.bandPosition;
+    route_.admissible =
+        routeEnergy_.bandPosition >= 0.0 && routeEnergy_.bandPosition <= 1.0;
+  }
 
   if (!routeTracking_.valid) {
     guidance_->setRouteCommand(false, 0.0, 0.0, 0.0, 0.0);

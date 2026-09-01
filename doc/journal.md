@@ -1267,3 +1267,52 @@ wide.
 Also decided and NOT yet implemented, waiting on approval: pricing the route's
 energy band per leg with the bank's cosine and the polar, instead of the flat
 20-degree-slope formula.
+
+## 2026-09-01 - The review of the day's work, and what it found
+
+Adversarial review over the day's 22 commits: four finder lenses, every finding
+verified by an independent refuter. Ten confirmed, none refuted. All fixed.
+
+The four that break a flight:
+
+1. The route had no leg for the final straight - the 6.5 km to the threshold
+existed only as a scalar. One metre past the join-arc exit the tracker's
+past-the-end fallback held the ARC's curvature with the cross-track pinned to
+zero, and the terminal branch flies the tracker's bank to touchdown, so the
+vehicle was commanded a standing turn through the whole final and the flare.
+The straight is a real Line leg now; a line has no curvature, so the fallback
+is benign and the tracker measures genuine cross-track on final.
+
+2. route_.admissible was monotone: stamped at acceptance, and no writer could
+ever clear it - the join re-solve was explicitly forbidden to. The 15 s
+rechoose could never fire once a plan had ever been admissible, the no-worse
+rules compared fresh candidates against a snapshot that did not decay, and
+rt_adm recorded "admissible" for plans that had stopped closing. The energy
+loop already prices the standing route at the current energy every cycle; its
+verdict is now written back where every reader looks.
+
+3. The interface was two boundaries: the guidance's handover converts taem_mach
+at sea-level sound (340 m/s), while the route gate and the engage-time test
+used Orbiter's true Mach - about 0.15 Mach apart at altitude, so the terminal
+phase could take over while the route was still forbidden to command.
+Autopilot::interfaceSpeed() is now the same conversion, used at every gate,
+and the harness scoring gate converts the same way.
+
+4. The speedbrake drive-shut sent both retract presses in one frame; the
+DeltaGlider's airbrake reads its lever at the moment of each press, so the two
+collapsed into one movement and the "known" position was wrong from the start.
+One press per two seconds of sim time now, and the belief only says "shut"
+after the last wait; the gear keeps being commanded meanwhile.
+
+The rest: the drag reference is re-anchored to the attitude that SURVIVED the
+authority clamp (it described the refused one, through the whole Mach 1-4
+braking regime); the route's attitude passes through the same clamp at
+delivery; the energy trim's upper end is the drag PEAK of the polar (~20 deg)
+rather than the entry attitude - past the peak more attitude is LESS drag, so
+the trim was reducing drag while claiming to burn a surplus; drawRoute restores
+the text colour; DeorbMFD.log is written from the Orbiter root.
+
+Known and left: pricedAsEntry is unreachable in flight now that routes exist
+only below Mach 1 (kept for the tools and tests, and for the per-leg pricing
+decision that awaits approval); the burn-end replan has no retry, but the
+burn-solved plan and the entry anchor bracket it.

@@ -273,6 +273,25 @@ void RouteBuilder::addCandidates(const Approach &a, double joinDistance, double 
       arc2.entrySpeed = seamSpeed(joinDistance);
       route.legs.push_back(arc2);
 
+      // THE FINAL STRAIGHT IS A LEG, not a scalar. Until 2026-09-01 the route
+      // ended at the join-arc exit and the 6.5 km to the threshold existed only
+      // as joinDistance. One metre past that exit the tracker's past-the-end
+      // fallback held the ARC's curvature with the cross-track pinned to zero,
+      // and since the terminal branch flies the tracker's bank to touchdown,
+      // the vehicle was commanded a standing turn through the whole final and
+      // the flare. Found by the review of this date. With the straight a real
+      // leg, the tracker measures genuine cross-track to the centreline and
+      // the feed-forward on final is zero because a line has no curvature.
+      RouteLeg finalLeg;
+      finalLeg.kind = RouteLeg::Kind::Line;
+      finalLeg.startX = ex;
+      finalLeg.startY = ey;
+      finalLeg.endX = a.thresholdX;
+      finalLeg.endY = a.thresholdY;
+      finalLeg.length = joinDistance;
+      finalLeg.entrySpeed = seamSpeed(joinDistance);
+      route.legs.push_back(finalLeg);
+
       route.totalLength = length + joinDistance;
 
       // THE ROUTE IS PRICED IN TWO PIECES, joined at the terminal interface.

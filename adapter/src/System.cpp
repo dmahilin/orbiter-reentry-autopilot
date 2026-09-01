@@ -119,7 +119,9 @@ std::FILE *diagFile() {
   static bool tried = false;
   if (!tried) {
     tried = true;
-    file = std::fopen("DeorbMFD.log", "w");
+    // From the Orbiter root like every other file this module writes, not
+    // from whatever the working directory happens to be.
+    file = std::fopen((orbiterRoot() + "\DeorbMFD.log").c_str(), "w");
     if (file) {
       oapiWriteLog(const_cast<char *>(
           "DeorbMFD: in-flight diagnostics are written to DeorbMFD.log, not here"));

@@ -231,18 +231,21 @@ TEST(ClosingTheOffsetIsRewardedRatherThanTheOffsetItself) {
   CHECK(closing.commandedBank < parallel.commandedBank);
 }
 
-TEST(TheRemainingLengthCountsTheGlideSlopeAndFallsAlongTheRoute) {
+TEST(TheRemainingLengthIsTheSumOfTheLegsAndFallsAlongTheRoute) {
+  // The final straight is a real leg since 2026-09-01, so the remaining
+  // distance is the legs' own sum - joinDistance is not added on top, which on
+  // a real route would count the straight twice.
   const terminal::RouteTracker t = tracker();
   plan::Route r = squareCorner();
   r.joinDistance = 15000.0;
 
   const terminal::RouteTrackerState start =
       t.update(r, -20000.0, 0.0, 90.0 * kDeg, 200.0);
-  CHECK_NEAR(start.remaining, r.totalLength + 15000.0, 1.0);
+  CHECK_NEAR(start.remaining, r.totalLength, 1.0);
 
   const terminal::RouteTrackerState later =
       t.update(r, -5000.0, 0.0, 90.0 * kDeg, 200.0);
-  CHECK_NEAR(later.remaining, r.totalLength + 15000.0 - 15000.0, 1.0);
+  CHECK_NEAR(later.remaining, r.totalLength - 15000.0, 1.0);
   CHECK(later.remaining < start.remaining);
 }
 
@@ -380,6 +383,10 @@ TEST(TheLeverSwapHappensBelowTheHoldMachAndNowhereElse) {
   // entry_aoa_hold_mach to taem_mach on 2026-09-01: the attitude hold and the
   // handover are two different questions and were one number.
   s.mach = profile.guidance.taemMach - 1.0;
+  // The gate is a SPEED against the interface conversion now, so the fixture
+  // has to be subsonic in m/s as well as in Mach.
+  s.groundSpeed = 300.0;
+  s.airspeed = 300.0;
   Command below = g.update(s, navSolution, target, 0.1);
   CHECK_NEAR(below.bank, routeBank, 1e-9);
   CHECK_NEAR(below.aoa, profile.taemAoa, 1e-9);

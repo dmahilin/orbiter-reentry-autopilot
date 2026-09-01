@@ -121,7 +121,11 @@ double altitudeFor(double energyHeight, double speed) {
 // Every property the drawings show, checked on one route.
 void checkGeometry(const plan::Route &r) {
   CHECK(r.valid);
-  CHECK(r.legs.size() == 3);
+  // Four legs since 2026-09-01: the final straight is a leg, so the tracker
+  // has real geometry between the join and the threshold.
+  CHECK(r.legs.size() == 4);
+  CHECK(r.legs.back().kind == plan::RouteLeg::Kind::Line);
+  CHECK_NEAR(r.legs.back().length, r.joinDistance, 1.0);
 
   for (std::size_t i = 0; i < r.legs.size(); ++i) {
     const plan::RouteLeg &leg = r.legs[i];
@@ -222,10 +226,13 @@ TEST(EveryRouteLeavesItsLastTurnPointingAtTheRunway) {
   CHECK(!all.empty());
 
   for (const plan::Route &route : all) {
+    // The last leg is the final straight now; its own direction IS the exit
+    // heading of the last turn, since the two meet at the join point.
     const plan::RouteLeg &last = route.legs.back();
-    double hx = 0.0, hy = 0.0;
-    plan::circleHeadingAt({last.centreX, last.centreY, last.radius, last.direction}, last.endX,
-                          last.endY, hx, hy);
+    CHECK(last.kind == plan::RouteLeg::Kind::Line);
+    const double len = std::hypot(last.endX - last.startX, last.endY - last.startY);
+    const double hx = (last.endX - last.startX) / len;
+    const double hy = (last.endY - last.startY) / len;
 
     // The landing direction of the chosen end, in the same plane.
     double tx = 0.0, ty = 0.0, ox = 0.0, oy = 0.0;

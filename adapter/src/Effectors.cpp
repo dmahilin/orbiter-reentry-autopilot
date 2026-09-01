@@ -899,32 +899,50 @@ void Effectors::apply(VESSEL *vessel, const VehicleProfile &profile,
   wanted = std::clamp(wanted, 0, static_cast<int>(kSpeedbrakeNotches));
   char keystate[256] = {0};
 
-  // FIRST, MAKE THE POSITION TRUE RATHER THAN ASSUMED.
+  // FIRST, MAKE THE POSITION TRUE RATHER THAN ASSUMED - ONE PRESS AT A TIME.
   //
-  // Retracting is idempotent at the stop, so sending the retract key once per
-  // notch drives the brake shut from wherever the pilot left it, and the belief
-  // is then correct instead of hopeful. Done once per engagement; release()
-  // clears the flag so the next engagement does it again.
+  // Retracting is idempotent at the stop, so pressing retract once per notch
+  // drives the brake shut from wherever the pilot left it. But NOT all in one
+  // frame: the DeltaGlider's airbrake decides "extend or retract" from where
+  // its lever is at the moment of the keypress, and the lever takes a quarter
+  // of a second to travel while the surface takes near two. Two presses in one
+  // frame both read the same lever and collapse into one movement - found by
+  // the review of 2026-09-01. So one press, then wait out the travel, then the
+  // next; only after the last wait is the belief allowed to say "shut".
+  // release() clears the flag so the next engagement does it again.
   if (!speedbrakeKnown_) {
-    for (int i = 0; i < kSpeedbrakeNotches; ++i) {
+    speedbrakeShutTimer_ -= std::max(dt, 0.0);
+    if (speedbrakeShutTimer_ <= 0.0) {
+      if (speedbrakeShutPresses_ < kSpeedbrakeNotches) {
+        keystate[OAPI_KEY_LCONTROL] = static_cast<char>(0x80);
+        vessel->SendBufferedKey(OAPI_KEY_B, true, keystate);
+        keystate[OAPI_KEY_LCONTROL] = 0;
+        ++speedbrakeShutPresses_;
+        speedbrakeShutTimer_ = 2.0;  // the surface's travel, with margin
+      } else {
+        speedbrakeNotch_ = 0;
+        speedbrakeKnown_ = true;
+        oapiWriteLog(const_cast<char *>(
+            "DeorbMFD: speedbrake driven shut so its position is known, not assumed"));
+      }
+    }
+  }
+  // While the drive-shut is in progress the notch logic stays silent - it
+  // would be commanding from a position that is not yet true - but the REST of
+  // this function keeps running: an early return here would also swallow the
+  // gear command, and the touchdown-trial scenario engages seconds before the
+  // gear is needed.
+  if (speedbrakeKnown_) {
+    while (speedbrakeNotch_ < wanted) {
+      vessel->SendBufferedKey(OAPI_KEY_B, true, keystate);
+      ++speedbrakeNotch_;
+    }
+    while (speedbrakeNotch_ > wanted) {
       keystate[OAPI_KEY_LCONTROL] = static_cast<char>(0x80);
       vessel->SendBufferedKey(OAPI_KEY_B, true, keystate);
       keystate[OAPI_KEY_LCONTROL] = 0;
+      --speedbrakeNotch_;
     }
-    speedbrakeNotch_ = 0;
-    speedbrakeKnown_ = true;
-    oapiWriteLog(const_cast<char *>(
-        "DeorbMFD: speedbrake driven shut so its position is known, not assumed"));
-  }
-  while (speedbrakeNotch_ < wanted) {
-    vessel->SendBufferedKey(OAPI_KEY_B, true, keystate);
-    ++speedbrakeNotch_;
-  }
-  while (speedbrakeNotch_ > wanted) {
-    keystate[OAPI_KEY_LCONTROL] = static_cast<char>(0x80);
-    vessel->SendBufferedKey(OAPI_KEY_B, true, keystate);
-    keystate[OAPI_KEY_LCONTROL] = 0;
-    --speedbrakeNotch_;
   }
 
   // The gear is a toggle with no readback, so the state has to be tracked. It
@@ -967,6 +985,8 @@ void Effectors::release(VESSEL *vessel) {
   // because the gear is a state the vehicle keeps and this one is a belief the
   // autopilot only earns by driving it.
   speedbrakeKnown_ = false;
+  speedbrakeShutPresses_ = 0;
+  speedbrakeShutTimer_ = 0.0;
 }
 
 }  // namespace adapter

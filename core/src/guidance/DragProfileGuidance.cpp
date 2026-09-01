@@ -551,6 +551,12 @@ Command DragProfileGuidance::update(const VehicleState &state,
       reference_.reachableAoa(state.aoa, command.aoa, state.dynPressure);
   diagnostics_.aoaCeiling = reachable;
   command.aoa = reachable;
+  // The reference must describe the attitude that SURVIVED the clamp. It was
+  // left at the unclipped one, so the range solution, the drag reference and
+  // the ceiling all described an attitude the vehicle had just been refused -
+  // and between Mach 1 and 4, where the clamp binds hardest, that is the whole
+  // braking regime. Found by the review of 2026-09-01.
+  reference_.setFlightCondition(state.mass, command.aoa, state.mach, state.groundSpeed);
   rangeSolution_ = reference_.solveForRange(entryRangeToGo, speed, radius);
   const double scaleStep = params_.profileScaleRate * std::max(dt, 0.0);
   const double scaleDelta =
@@ -720,9 +726,15 @@ Command DragProfileGuidance::update(const VehicleState &state,
   // below reads the commanded values and the diagnostics do not describe a
   // bank the vehicle was never asked for.
   const bool routeFlying =
-      routeValid_ && vehicle_.entryAoaHoldMach > 0.0 && state.mach < vehicle_.entryAoaHoldMach;
+      routeValid_ && state.groundSpeed < reference_.taemSpeed();
   if (routeFlying) {
-    command.aoa = routeAoa_;
+    // Through the SAME authority clamp the drag path uses. The route's energy
+    // loop trims attitude without knowing the dynamic pressure, and its trim
+    // runs straight through the measured authority trough near twenty degrees;
+    // delivered unclamped - as it was until the review of 2026-09-01 - the
+    // pitch loop is asked for an attitude the table says it cannot hold.
+    command.aoa = reference_.reachableAoa(state.aoa, routeAoa_, state.dynPressure);
+    diagnostics_.aoaCeiling = command.aoa;
     command.speedbrake = routeSpeedbrake_;
     command.bank = routeBank_;
     commandedBank_ = routeBank_;

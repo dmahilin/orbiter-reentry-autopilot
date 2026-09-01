@@ -886,12 +886,15 @@ void ReentryMFD::drawRoute(oapi::Sketchpad *skp, const MapFrame &map) {
   // above it already belongs to the terminal readout and the two were
   // overlapping on screen.
   char text[80];
-  skp->SetTextColor(colour);
+  // Restored below: everything drawMapPage writes after this call was coming
+  // out in the route's green or amber. Found by the review of 2026-09-01.
+  const DWORD previousColour = skp->SetTextColor(colour);
   std::snprintf(text, sizeof(text), "route %s %.0f km  join %.1f  band %.2f",
                 route.runwayEnd == 0 ? "A" : "B", route.totalLength / 1000.0,
                 route.joinDistance / 1000.0, route.bandPosition);
   skp->Text(charWidth_, static_cast<int>(H) - lineHeight_, text,
             static_cast<int>(std::strlen(text)));
+  skp->SetTextColor(previousColour);
 }
 
 // drawTerminalDetail is gone, and with it the alignment cone.

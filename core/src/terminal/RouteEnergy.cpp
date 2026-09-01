@@ -103,10 +103,29 @@ RouteEnergyState RouteEnergy::update(const plan::Route &route, double energyHeig
   // it and a shortfall for less, bounded by the schedule and by the two ends
   // the profile states. Trimmed rather than commanded: the schedule still says
   // where the attitude belongs and this moves it within half the range.
-  const double range = vehicle_.entryAoa - vehicle_.taemAoa;
+  // The trim's upper end is the attitude of MOST DRAG at this Mach, not the
+  // entry attitude. On this vehicle's polar the drag coefficient peaks near
+  // twenty degrees and then falls - at Mach 4, cd is 0.373 at twenty degrees
+  // and 0.252 at forty - so trimming past the peak was spending pitch
+  // authority to REDUCE drag while claiming to burn a surplus. Found by the
+  // review of 2026-09-01.
+  const double lowEnd = std::min(vehicle_.taemAoa, vehicle_.entryAoa);
+  const double highEnd = std::max(vehicle_.taemAoa, vehicle_.entryAoa);
+  double dragPeak = highEnd;
+  double mostDrag = -1.0;
+  for (int i = 0; i <= 20; ++i) {
+    const double aoa = lowEnd + (highEnd - lowEnd) * static_cast<double>(i) / 20.0;
+    const double cd = vehicle_.aero.drag(mach, aoa);
+    if (cd > mostDrag) {
+      mostDrag = cd;
+      dragPeak = aoa;
+    }
+  }
+
+  const double range = dragPeak - vehicle_.taemAoa;
   const double trim = kAttitudeShare * range * std::clamp(s.error / kBrakeSaturation, -1.0, 1.0);
   const double lowest = std::min(vehicle_.taemAoa, scheduledAoa);
-  const double highest = std::max(vehicle_.entryAoa, scheduledAoa);
+  const double highest = std::max(dragPeak, scheduledAoa);
   s.aoa = std::clamp(scheduledAoa + trim, lowest, highest);
   return s;
 }

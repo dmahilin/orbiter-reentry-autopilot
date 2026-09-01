@@ -146,17 +146,30 @@ RouteTrackerState RouteTracker::update(const plan::Route &route, double x, doubl
   s.alongLeg = bestAlong;
   s.crossTrack = bestCross;
 
-  double left = route.joinDistance;
+  // The legs now carry the whole path, final straight included, so the
+  // remaining distance is their sum and nothing else; seeding it with
+  // joinDistance, as this did while the straight was a scalar, would count
+  // those metres twice.
+  double left = 0.0;
   for (std::size_t i = bestLeg; i < route.legs.size(); ++i) {
     left += route.legs[i].length - (i == bestLeg ? bestAlong : 0.0);
   }
   s.remaining = left;
 
-  // The vehicle is on the final turn once it is tracking the last leg. The
-  // planner reads this and stops moving the join circle: a circle that shifts
-  // under a vehicle already flying it is a step in the error with no cause the
-  // tracker can see.
-  s.onFinalTurn = bestLeg + 1 == route.legs.size();
+  // The vehicle is on the final turn once it is tracking the LAST ARC - the
+  // join arc - or anything after it. The planner reads this and stops moving
+  // the join circle: a circle that shifts under a vehicle already flying it is
+  // a step in the error with no cause the tracker can see. Counted from the
+  // last arc rather than the last leg, because the final straight is a leg now
+  // and the freeze must hold on it too.
+  std::size_t lastArc = route.legs.size();
+  for (std::size_t i = route.legs.size(); i-- > 0;) {
+    if (route.legs[i].kind == plan::RouteLeg::Kind::Arc) {
+      lastArc = i;
+      break;
+    }
+  }
+  s.onFinalTurn = lastArc < route.legs.size() && bestLeg >= lastArc;
 
   // The rate the offset is changing at, which is the along-track velocity
   // resolved onto the leg's own left normal. Positive means opening.

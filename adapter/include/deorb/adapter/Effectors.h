@@ -235,6 +235,8 @@ class Effectors {
   // any starting position. After that the belief is true by construction.
   int speedbrakeNotch_ = 0;
   bool speedbrakeKnown_ = false;
+  int speedbrakeShutPresses_ = 0;
+  double speedbrakeShutTimer_ = 0.0;
   bool gearDown_ = false;
   bool gearKnown_ = false;
 };
