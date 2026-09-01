@@ -707,14 +707,20 @@ void Autopilot::updateRoute(const VehicleState &state, double dt) {
   // three are dealt with, and the route now has sixteen columns of its own, so
   // this time a failure can be diagnosed instead of guessed at.
   //
-  // ONLY WHEN THE SELECTION FOUND IT ADMISSIBLE. A route the planner has
-  // marked unflyable is not an instruction, and handing one to the levers is
-  // how the entry ends up flying a path chosen for a vehicle carrying different
-  // energy. When it is not admissible the guidance keeps the levers it has
-  // always had, and the recording says why through rt_adm.
-  guidance_->setRouteCommand(route_.admissible && routeTracking_.valid,
-                             routeTracking_.commandedBank, routeEnergy_.aoa,
-                             routeEnergy_.speedbrake, entryRemaining);
+  // ALWAYS, whether or not the plan closes.
+  //
+  // Admissibility is a REPORT, not a gate. The owner's argument settles it:
+  // there are a million inadmissible routes and no reason to prefer any of
+  // them to the best one, so when none closes the selection takes the nearest
+  // and the vehicle flies that. A gate here was worse than useless - the old
+  // lateral laws it fell back to were deleted this morning, so refusing to
+  // command left nothing at all flying the vehicle sideways.
+  //
+  // What admissibility still does is tell the truth about the plan, in the log
+  // and in rt_adm, so a flight that could not be closed is known to be one
+  // rather than looking like a flight that simply went badly.
+  guidance_->setRouteCommand(routeTracking_.valid, routeTracking_.commandedBank,
+                             routeEnergy_.aoa, routeEnergy_.speedbrake, entryRemaining);
 }
 
 void Autopilot::buildPlan(const VehicleState &state) {
@@ -1116,7 +1122,7 @@ Command Autopilot::update(const VehicleState &state, double dt) {
   //
   // On the ground the route has nothing to say - the rollout is steered by
   // wheels and brakes, not by bank - so the terminal keeps it there.
-  if (route_.valid && route_.admissible && routeTracking_.valid && !state.onGround) {
+  if (route_.valid && routeTracking_.valid && !state.onGround) {
     command.bank = routeTracking_.commandedBank;
   }
 

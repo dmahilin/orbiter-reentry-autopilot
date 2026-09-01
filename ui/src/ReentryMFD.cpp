@@ -800,25 +800,6 @@ void ReentryMFD::drawRoute(oapi::Sketchpad *skp, const MapFrame &map) {
     return;
   }
 
-  // ONLY WHEN IT IS BEING FLOWN.
-  //
-  // A route the selection marked unflyable is not the path the vehicle is on -
-  // the guidance keeps its own levers there - so drawing it is drawing a path
-  // nobody flies, which is the thing the owner asked to be rid of when this
-  // rewrite began. Reported from the cockpit at t=10743 s: a red loop filling
-  // the map beside a band position of -648.59, next to a cone from the old
-  // overlay, and nothing on screen said which of the three the vehicle was
-  // actually following.
-  //
-  // So when there is no flyable route the map says so in words and draws
-  // nothing.
-  if (!route.admissible) {
-    skp->SetTextColor(RGB(220, 110, 110));
-    const char *none = "no route: energy outside the band";
-    skp->Text(charWidth_, static_cast<int>(H) - lineHeight_, none,
-              static_cast<int>(std::strlen(none)));
-    return;
-  }
 
   const deorb::plan::RouteBuilder &builder = ctx.autopilot.routeBuilder();
   double vx = 0.0, vy = 0.0;
@@ -838,7 +819,11 @@ void ReentryMFD::drawRoute(oapi::Sketchpad *skp, const MapFrame &map) {
   // vehicle is NOT following it - the guidance keeps its own levers there - and
   // a picture that did not say so would be a lie at exactly the moment it
   // matters most.
-  const DWORD colour = RGB(80, 220, 140);
+  // The route that is FLYING the vehicle, drawn solid whether or not it closes,
+  // because it is the one in command either way. An amber line says the plan
+  // does not close - the vehicle is on the best of a bad set - and the number
+  // beside it says by how much.
+  const DWORD colour = route.admissible ? RGB(80, 220, 140) : RGB(220, 170, 90);
   oapi::Pen *pen = oapiCreatePen(1, 2, colour);
   oapi::Pen *old = skp->SetPen(pen);
 

@@ -420,10 +420,17 @@ Route RouteBuilder::build(double lat, double lon, double heading, double speed,
   }
   if (best) return *best;
 
-  // Nothing admissible. The answer is still a route - the vehicle has to fly
-  // somewhere - but it is marked so the caller can say so rather than fly it as
-  // though it were a plan. Which way it fails matters: short of energy the
-  // shortest is the only hope, and over it the longest is.
+  // Nothing closes, so the BEST of what there is wins and the vehicle flies it.
+  //
+  // The owner's rule of 2026-09-01: there are a million inadmissible routes and
+  // no reason to prefer any of them to the nearest, so the selection picks the
+  // one that misses its band by least and the mark on it is a report rather
+  // than a refusal. Refusing was worse than useless once the old lateral laws
+  // were deleted - it left nothing at all flying the vehicle sideways.
+  //
+  // Which way it misses is what the mark carries: short of energy the vehicle
+  // cannot reach and the shortest route is the only hope, over it the longest
+  // is, and either way the log says which.
   const Route *nearest = nullptr;
   double nearestMiss = 0.0;
   for (const Route &r : all) {
