@@ -137,7 +137,6 @@ class ReentryMFD : public MFD2 {
   // MFD show the path the autopilot plans rather than a decorative circle.
   void drawRoute(oapi::Sketchpad *skp, const MapFrame &map);
 
-  void drawTerminalDetail(oapi::Sketchpad *skp, const MapFrame &map);
 
   // How wide the map is, across the full width of the screen.
   //

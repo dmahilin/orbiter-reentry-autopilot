@@ -786,6 +786,26 @@ void ReentryMFD::drawRoute(oapi::Sketchpad *skp, const MapFrame &map) {
   const deorb::plan::Route &route = ctx.autopilot.route();
   if (!route.valid || route.legs.empty()) return;
 
+  // ONLY WHEN IT IS BEING FLOWN.
+  //
+  // A route the selection marked unflyable is not the path the vehicle is on -
+  // the guidance keeps its own levers there - so drawing it is drawing a path
+  // nobody flies, which is the thing the owner asked to be rid of when this
+  // rewrite began. Reported from the cockpit at t=10743 s: a red loop filling
+  // the map beside a band position of -648.59, next to a cone from the old
+  // overlay, and nothing on screen said which of the three the vehicle was
+  // actually following.
+  //
+  // So when there is no flyable route the map says so in words and draws
+  // nothing.
+  if (!route.admissible) {
+    skp->SetTextColor(RGB(220, 110, 110));
+    const char *none = "no route: energy outside the band";
+    skp->Text(charWidth_, static_cast<int>(H) - lineHeight_, none,
+              static_cast<int>(std::strlen(none)));
+    return;
+  }
+
   const deorb::plan::RouteBuilder &builder = ctx.autopilot.routeBuilder();
   double vx = 0.0, vy = 0.0;
   builder.toPlane(ctx.state.lat, ctx.state.lon, vx, vy);
@@ -804,8 +824,8 @@ void ReentryMFD::drawRoute(oapi::Sketchpad *skp, const MapFrame &map) {
   // vehicle is NOT following it - the guidance keeps its own levers there - and
   // a picture that did not say so would be a lie at exactly the moment it
   // matters most.
-  const DWORD colour = route.admissible ? RGB(80, 220, 140) : RGB(220, 110, 110);
-  oapi::Pen *pen = oapiCreatePen(route.admissible ? 1 : 2, 2, colour);
+  const DWORD colour = RGB(80, 220, 140);
+  oapi::Pen *pen = oapiCreatePen(1, 2, colour);
   oapi::Pen *old = skp->SetPen(pen);
 
   for (const deorb::plan::RouteLeg &leg : route.legs) {
@@ -853,297 +873,28 @@ void ReentryMFD::drawRoute(oapi::Sketchpad *skp, const MapFrame &map) {
   skp->SetPen(old);
   oapiReleasePen(pen);
 
-  // What the plan costs, in the words the owner uses for it.
+  // What the plan costs, on the bottom line and on no other, because the line
+  // above it already belongs to the terminal readout and the two were
+  // overlapping on screen.
   char text[80];
   skp->SetTextColor(colour);
   std::snprintf(text, sizeof(text), "route %s %.0f km  join %.1f  band %.2f",
                 route.runwayEnd == 0 ? "A" : "B", route.totalLength / 1000.0,
                 route.joinDistance / 1000.0, route.bandPosition);
-  skp->Text(charWidth_, static_cast<int>(H) - lineHeight_ * 2, text,
+  skp->Text(charWidth_, static_cast<int>(H) - lineHeight_, text,
             static_cast<int>(std::strlen(text)));
 }
 
-void ReentryMFD::drawTerminalDetail(oapi::Sketchpad *skp, const MapFrame &map) {
-  deorb::adapter::VesselContext &ctx = deorb::adapter::System::instance().context(pV);
-  const deorb::terminal::ITerminal *terminal = ctx.autopilot.terminalStrategy();
-  if (!terminal) return;
-  const deorb::terminal::Diagnostics &d = terminal->diagnostics();
-  if (d.hacRadius <= 0.0) return;  // nothing decided yet
-
-  const int left = charWidth_;
-  const int right = static_cast<int>(W) - charWidth_;
-  const int top = lineHeight_ * 2;
-  const int bottom = static_cast<int>(H) - lineHeight_ * 2;
-  if (right <= left || bottom <= top) return;
-
-  char text[64];
-
-  // The terminal phase reports positions in the RUNWAY's frame - x along the
-  // landing direction, y to its right - so an offset from the vehicle is
-  // rotated by the angle between the vehicle's heading and the runway's, and
-  // then handed to the shared map like any other point.
-  const double runwayHeading = ctx.autopilot.target().heading;
-  const double relativeHeading = ctx.state.heading - runwayHeading;
-  const double cosRel = std::cos(relativeHeading);
-  const double sinRel = std::sin(relativeHeading);
-
-  auto place = [&](double x, double y, int &px, int &py) {
-    // From the runway frame to the vehicle's: how far ahead of it and how far
-    // to its right the point lies.
-    const double dx = x - d.vehicleX;
-    const double dy = y - d.vehicleY;
-    map.projectOffset(dx * cosRel + dy * sinRel, -dx * sinRel + dy * cosRel, px, py);
-  };
-  struct Pixel {
-    int x;
-    int y;
-  };
-  auto P = [&](double x, double y) {
-    Pixel p{0, 0};
-    place(x, y, p.x, p.y);
-    return p;
-  };
-
-  skp->SetTextColor(GetDefaultColour(2, 1));
-  skp->Text(left, lineHeight_,
-            d.sTurning ? "PLAN VIEW  -  S-TURN, NOT YET ON THE PATH" : "PLAN VIEW",
-            d.sTurning ? 40 : 9);
-
-  // The two numbers that decide the landing, on this page as well.
-  //
-  // A plan view answers where the vehicle is going and says nothing about
-  // whether it will get there. Both questions are live at once on an approach,
-  // and having to change page to see the second one is how a vehicle ends up
-  // thirty metres under its glide slope with a tidy looking ground track.
-  {
-    char text[64];
-    const int right = static_cast<int>(W) - charWidth_ * 26;
-    skp->SetTextColor(GetDefaultColour(0));
-    std::snprintf(text, sizeof(text), "%+.0f m %s", d.altitudeError,
-                  std::fabs(d.altitudeError) < 1.0
-                      ? "ON PATH"
-                      : (d.altitudeError < 0.0 ? "LOW" : "HIGH"));
-    skp->SetTextColor(GetDefaultColour(std::fabs(d.altitudeError) > 1.0 ? 3 : 1));
-    skp->Text(right, lineHeight_, text, static_cast<int>(std::strlen(text)));
-
-    skp->SetTextColor(GetDefaultColour(0));
-    std::snprintf(text, sizeof(text), "%+.1f of %+.1f m/s", d.altitudeRate,
-                  d.referenceAltitudeRate);
-    skp->Text(right, 2 * lineHeight_, text, static_cast<int>(std::strlen(text)));
-
-    std::snprintf(text, sizeof(text), "E %+.0f m", d.energyMargin);
-    skp->SetTextColor(GetDefaultColour(d.energyMargin < 0.0 ? 1 : 0));
-    skp->Text(right, 3 * lineHeight_, text, static_cast<int>(std::strlen(text)));
-  }
-
-  // Extended centreline, drawn across whatever the view currently covers, and
-  // the runway itself as a short solid stub beyond the threshold.
-  skp->SetPen(GetDefaultPen(2, 1));
-  // The extended centreline, over enough runway axis to cross any map.
-  skp->Line(P(-400000.0, 0.0).x, P(-400000.0, 0.0).y, P(60000.0, 0.0).x, P(60000.0, 0.0).y);
-  skp->SetPen(GetDefaultPen(2));
-  skp->Line(P(0.0, 0.0).x, P(0.0, 0.0).y, P(2500.0, 0.0).x, P(2500.0, 0.0).y);
-
-  // The alignment SPIRAL, not a circle.
-  //
-  // RTURN = RF + R1 psi. It is widest where the vehicle meets it and tightens
-  // to RF at rollout, and it is tangent to the extended centreline only there,
-  // at the rollout point, where its radius has come down to the offset of its
-  // own centre. Drawn as one circle at the current radius it is 8.4 km wide
-  // around a centre 6.0 km off the centreline, so it crosses the runway and the
-  // page shows a path the guidance never intended to fly.
-  //
-  // Psi is measured from rollout backwards, which is the same sense the turn
-  // angle is reported in, so the locus below runs from the runway outwards.
-  skp->SetPen(GetDefaultPen(1));
-  {
-    const int steps = 64;
-    const double turns = 2.0 * 3.14159265358979323846;
-    int px = 0, py = 0;
-    for (int i = 0; i <= steps; ++i) {
-      const double psi = turns * i / steps;
-      const double r = d.hacRolloutRadius + d.hacRadiusGain * psi;
-      // At psi = 0 the vehicle sits at the rollout point, which is directly
-      // "below" the centre in the runway frame: at radial -hacSide from it.
-      const double a = -d.hacSide * (0.5 * 3.14159265358979323846) +
-                       (d.hacSide > 0 ? -psi : psi);
-      const double x = d.hacCentreX + r * std::cos(a);
-      const double y = d.hacCentreY + r * std::sin(a);
-      const Pixel c = P(x, y);
-      const int cx = c.x, cy = c.y;
-      if (i == 0) {
-        skp->MoveTo(cx, cy);
-      } else {
-        skp->Line(px, py, cx, cy);
-      }
-      px = cx;
-      py = cy;
-    }
-  }
-
-  // The path still to fly, in the order it is flown: in to the tangent, around
-  // the spiral to the rollout point, then down the final straight. This is the
-  // whole point of the page. Everything else on it is context.
-  skp->SetPen(GetDefaultPen(0));
-  {
-    // Rollout sits on the centreline at finalDistance, which is where the
-    // circle touches it.
-    const double rolloutX = -d.finalDistance;
-    const double rolloutY = 0.0;
-
-    // Entry to the turn: the TANGENT point, which is where a straight leg can
-    // actually join a circle.
-    //
-    // This used to project the vehicle's radial onto the circle and draw a line
-    // to that. The nearest point of a circle along its own radius is where a
-    // path meets it at a right angle, which is the one place a turn cannot be
-    // joined from, and the picture showed a straight line burying itself in the
-    // circle instead of touching it.
-    //
-    // Built the way the acquisition leg steers, so the drawing cannot disagree
-    // with the law: the offset from the bearing to the centre is asin(R/D) and
-    // it is applied against the side, exactly as desiredHeading is formed.
-    const double toCx = d.hacCentreX - d.vehicleX;
-    const double toCy = d.hacCentreY - d.vehicleY;
-    const double dist = std::sqrt(toCx * toCx + toCy * toCy);
-    double entryX = rolloutX, entryY = rolloutY;
-    if (dist > d.hacRadius) {
-      const double offset = -d.hacSide * std::asin(d.hacRadius / dist);
-      const double reach = std::sqrt(dist * dist - d.hacRadius * d.hacRadius);
-      // x is along the runway and y to its right, so a positive angle turns
-      // towards y: the same sense the bearings above are measured in.
-      const double ca = std::cos(offset), sa = std::sin(offset);
-      const double ux = (toCx * ca - toCy * sa) / dist;
-      const double uy = (toCx * sa + toCy * ca) / dist;
-      entryX = d.vehicleX + reach * ux;
-      entryY = d.vehicleY + reach * uy;
-      // Dashed while the S-turn is running, because then this is not the
-      // path. The vehicle is banking away from the cone on purpose and will
-      // rejoin the tangent somewhere else entirely; drawn solid, the page
-      // claims a plan the guidance has no intention of flying yet.
-      if (d.sTurning) {
-        const int steps = 9;
-        for (int i = 0; i < steps; i += 2) {
-          const double f0 = static_cast<double>(i) / steps;
-          const double f1 = static_cast<double>(i + 1) / steps;
-          skp->Line(P(d.vehicleX + (entryX - d.vehicleX) * f0, d.vehicleY + (entryY - d.vehicleY) * f0).x, P(d.vehicleX + (entryX - d.vehicleX) * f0, d.vehicleY + (entryY - d.vehicleY) * f0).y,
-                    P(d.vehicleX + (entryX - d.vehicleX) * f1, d.vehicleY + (entryY - d.vehicleY) * f1).x, P(d.vehicleX + (entryX - d.vehicleX) * f1, d.vehicleY + (entryY - d.vehicleY) * f1).y);
-        }
-
-        // And the turn itself, solid, because that IS the path.
-        //
-        // Announcing "S-TURN" in the title and dashing the run-in says the plan
-        // is not being flown without saying what is. The vehicle is on a circle
-        // of a known radius and will hold it until it reaches the extended
-        // centreline, which is where the leg is bounded. So: the arc from here
-        // to that crossing, then the reversal marked where it happens.
-        if (d.sTurnRadius > 1.0 && d.sTurnSide != 0) {
-          // Centre of the turn, ninety degrees off the nose on the inside.
-          const double side = static_cast<double>(d.sTurnSide);
-          const double cx = d.vehicleX + d.sTurnRadius * -std::sin(d.vehicleHeading) * side;
-          const double cy = d.vehicleY + d.sTurnRadius * std::cos(d.vehicleHeading) * side;
-
-          // Walk the arc forward until it crosses the centreline or a half turn
-          // has been drawn, whichever comes first. A half turn is the most the
-          // leg can ever be asked for: past that it is pointing backwards.
-          const double start = std::atan2(d.vehicleY - cy, d.vehicleX - cx);
-          const int arcSteps = 36;
-          double px = d.vehicleX, py = d.vehicleY;
-          bool crossed = false;
-          for (int i = 1; i <= arcSteps && !crossed; ++i) {
-            const double sweep = side * kPi * static_cast<double>(i) / arcSteps;
-            const double a = start + sweep;
-            const double qx = cx + d.sTurnRadius * std::cos(a);
-            const double qy = cy + d.sTurnRadius * std::sin(a);
-            // The bound: the S-turn may not cross to the far side of the
-            // centreline, because a reversal there costs more than the energy
-            // it was spending.
-            if (qy * d.hacSide <= 0.0 && py * d.hacSide > 0.0) crossed = true;
-            skp->Line(P(px, py).x, P(px, py).y, P(qx, qy).x, P(qx, qy).y);
-            px = qx;
-            py = qy;
-          }
-          // Where it turns back.
-          const Pixel e = P(px, py);
-          skp->Ellipse(e.x - 3, e.y - 3, e.x + 3, e.y + 3);
-        }
-      } else {
-        skp->Line(P(d.vehicleX, d.vehicleY).x, P(d.vehicleX, d.vehicleY).y, P(entryX, entryY).x, P(entryX, entryY).y);
-      }
-    }
-
-    // Around the spiral, from where the vehicle joins it down to rollout. The
-    // radius shrinks with the turn still to fly, so this is drawn on the same
-    // RTURN = RF + R1 psi the guidance flies rather than on a fixed radius: at
-    // psi = 0 it arrives at the rollout point on the centreline, which is the
-    // only place the path is tangent to it.
-    const int steps = 40;
-    const double a0 = -d.hacSide * (0.5 * 3.14159265358979323846);
-    Pixel entry = P(entryX, entryY);
-    int px = entry.x, py = entry.y;
-    for (int i = steps; i >= 0; --i) {
-      const double psi = d.turnAngle * i / steps;
-      const double r = d.hacRolloutRadius + d.hacRadiusGain * psi;
-      const double a = a0 + (d.hacSide > 0 ? -psi : psi);
-      const double x = d.hacCentreX + r * std::cos(a);
-      const double y = d.hacCentreY + r * std::sin(a);
-      const Pixel n = P(x, y);
-      const int nx = n.x, ny = n.y;
-      skp->Line(px, py, nx, ny);
-      px = nx;
-      py = ny;
-    }
-    skp->Line(P(rolloutX, rolloutY).x, P(rolloutX, rolloutY).y, P(0.0, 0.0).x, P(0.0, 0.0).y);
-  }
-
-  // The vehicle: a triangle pointing where it is actually heading, so the
-  // difference between where it is going and where the path goes is visible
-  // rather than inferred.
-  {
-    const Pixel v = P(d.vehicleX, d.vehicleY);
-    const int vx = v.x, vy = v.y;
-    const double size = std::max(4.0, lineHeight_ * 0.45);
-
-    // One forward vector, in screen coordinates, and one perpendicular to it.
-    // Everything else is built from those two, which is the only way to be sure
-    // the nose points where the vehicle is going.
-    //
-    // Forward is straight up. On this map up is the vehicle's own heading, so
-    // the symbol for the vehicle cannot point anywhere else.
-    //
-    // It used to be built from vehicleHeading, which is measured from the
-    // LANDING direction - correct while this page drew the runway frame with
-    // the landing direction upwards, and wrong from the moment the map turned
-    // to the vehicle instead. The nose then sat at the angle between the two,
-    // which at Habana is sixty degrees.
-    const double fx = 0.0, fy = -1.0;
-    const double pxv = -fy, pyv = fx;  // f rotated right, screen y being down
-
-    const int tipX = vx + static_cast<int>(1.8 * size * fx);
-    const int tipY = vy + static_cast<int>(1.8 * size * fy);
-    const int leftX = vx + static_cast<int>(size * (-0.8 * fx - 0.7 * pxv));
-    const int leftY = vy + static_cast<int>(size * (-0.8 * fy - 0.7 * pyv));
-    const int rightX = vx + static_cast<int>(size * (-0.8 * fx + 0.7 * pxv));
-    const int rightY = vy + static_cast<int>(size * (-0.8 * fy + 0.7 * pyv));
-
-    skp->SetPen(GetDefaultPen(3));
-    skp->Line(tipX, tipY, leftX, leftY);
-    skp->Line(leftX, leftY, rightX, rightY);
-    skp->Line(rightX, rightY, tipX, tipY);
-  }
-
-  // Scale and the two numbers that say whether the picture is the plan or a
-  // departure from it.
-  skp->SetTextColor(GetDefaultColour(2, 1));
-  // The width of ground the screen covers, and whether the pilot set it.
-  std::snprintf(text, sizeof(text), "%.0f km across%s",
-                map.metresPerPixel * W / 1000.0, zoomIndex_ < 0 ? " auto" : "");
-  skp->Text(left, static_cast<int>(H) - lineHeight_, text, static_cast<int>(strlen(text)));
-
-  std::snprintf(text, sizeof(text), "TURN %.0f  PATH %.1f km", d.turnAngle * kRadToDeg,
-                d.predictedRange / 1000.0);
-  skp->Text(left, static_cast<int>(H) - lineHeight_ * 2, text, static_cast<int>(strlen(text)));
-}
+// drawTerminalDetail is gone, and with it the alignment cone.
+//
+// It drew the circle, the spiral opening round it, the tangent onto it and the
+// path from the vehicle to the tangent - the horizontal plan of a machinery
+// that was deleted on 2026-09-01. Drawing it after that was drawing a cone
+// nobody flies, which is the exact thing the owner asked to be rid of when
+// this rewrite started.
+//
+// What the map shows now is drawRoute: the arcs, the tangent and the join of
+// the route the autopilot actually plans, taken from plan::Route itself.
 
 bool ReentryMFD::Update(oapi::Sketchpad *skp) {
   Title(skp, "Reentry Autopilot");
@@ -1311,9 +1062,7 @@ void ReentryMFD::drawMapPage(oapi::Sketchpad *skp) {
   // circle, the tangent it is flying to, the threshold and the strip. On the
   // same map and in the same frame, so the picture gains detail as the flight
   // gets close rather than switching to a different picture.
-  // The route first, so the terminal detail draws over it rather than under.
   drawRoute(skp, map);
-  drawTerminalDetail(skp, map);
 
   // The runway: the plan's last boundary sits on it.
   {
