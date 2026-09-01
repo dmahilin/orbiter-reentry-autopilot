@@ -1122,3 +1122,30 @@ opposite sides of the alignment cone and now come round the same side. The zone
 is built where the entry ends and the entry now ends 660 m/s faster, so the
 geometry legitimately moved - but whether the sides collapsing is honest or is
 the zone losing its discrimination at the new interface has not been checked.
+
+## 2026-09-01 - The vehicle circled because the plan was reopened every frame
+
+Reported: the vehicle rolls back and forth continuously and never flies straight,
+while the plan on the MFD does not change.
+
+Both halves are true. The record shows the route length falling smoothly and the
+join fixed at 6.5 km - one plan - while the feed-forward bank sits on plus or
+minus thirty degrees and reverses about every five seconds for the whole descent.
+`rt_rem` equals `rt_len` in every sample, so the vehicle never advances along the
+route at all.
+
+The cause is `if (!route_.admissible) routeChosen_ = false;`, which reopened the
+discrete choices - end, side, first turn direction - on EVERY cycle. Near the
+approach axis the two mirror-image candidates, the same route turning left and
+turning right, have almost exactly the same length, so the argmin alternated
+between them frame to frame. The plan looked unchanged because a mirror image of
+equal length draws the same picture and reports the same track; only the sign of
+the commanded bank flipped, and the vehicle rolled with it and flew a circle.
+
+The owner's rule that a plan must keep being sought while none closes still
+stands. It now runs on a 15 s clock, and a challenger must beat the standing plan
+by 0.25 of band position to replace it. Equal merit no longer trades places.
+
+Found in the same function: `energyHeight` subtracted the planet's mean radius
+from `state.altitude`, which is a height. The same fault RouteBuilder carried,
+in the loop that trims attitude and speedbrake.

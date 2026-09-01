@@ -238,6 +238,7 @@ class Autopilot {
   // to 0.241 s at eight kilometres against an air ceiling of 0.167. The join
   // moves metres per second, so solving it twice a second is ample.
   double sinceJoinSolve_ = 0.0;
+  double sinceRechoose_ = 0.0;
 
   plan::CaptureZone zone_;
   plan::CaptureWindow zoneWindow_;

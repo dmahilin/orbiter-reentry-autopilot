@@ -33,6 +33,25 @@ constexpr double kIgnitionLead = 300.0;  // [s]
 // hundred times less.
 constexpr double kJoinSolveInterval = 0.5;  // [s]
 
+// How often the DISCRETE choices may be reopened while no route closes, and by
+// how much a challenger must beat the standing plan to take its place.
+//
+// Not every cycle. Reopening them every cycle is what made the vehicle circle:
+// with the vehicle near the approach axis the two mirror-image candidates - the
+// same route turning left and turning right - have almost exactly the same
+// length, so the argmin alternated between them from one frame to the next. The
+// plan LOOKED unchanged, because a mirror image of the same length draws the
+// same picture and reports the same track, while the first turn direction and
+// with it the whole commanded bank flipped sign every few seconds. Measured on
+// the flight of 2026-09-01: the feed forward sat on +/- 30 degrees and reversed
+// about every five seconds for the entire descent, and the vehicle rolled with
+// it and flew a circle.
+//
+// The margin is what stops two candidates of equal merit trading places. It is
+// in units of band position, which is the same quantity the selection scores.
+constexpr double kRechooseInterval = 15.0;  // [s]
+constexpr double kRechooseMargin = 0.25;
+
 // The acceleration at which the module is willing to do expensive work.
 //
 // One, and there is nothing to tune. At an acceleration of one a frame that
@@ -653,13 +672,30 @@ void Autopilot::updateRoute(const VehicleState &state, double dt) {
   // admissible; until then the end, the side and the turn direction are open
   // every cycle, and the moment the state moves far enough for one to close,
   // the vehicle takes it.
-  if (!route_.admissible) routeChosen_ = false;
+  // REOPENING THE DISCRETE CHOICES, on a clock and against a margin.
+  //
+  // The owner's rule of 2026-09-01 stands: while nothing closes, keep looking,
+  // because a route may appear. What does not stand is doing it every frame.
+  // See kRechooseInterval for what that cost.
+  sinceRechoose_ += dt;
+  if (routeChosen_ && !route_.admissible && sinceRechoose_ >= kRechooseInterval) {
+    sinceRechoose_ = 0.0;
+    const plan::Route fresh = routeBuilder_.build(state.lat, state.lon, state.heading,
+                                                  state.groundSpeed, state.altitude,
+                                                  preferredEnd_);
+    const double standing = std::fabs(route_.bandPosition - 0.30);
+    const double challenger = std::fabs(fresh.bandPosition - 0.30);
+    if (fresh.valid && (fresh.admissible || challenger + kRechooseMargin < standing)) {
+      routeChosen_ = false;
+    }
+  }
 
   if (!routeChosen_) {
     route_ = routeBuilder_.build(state.lat, state.lon, state.heading, state.groundSpeed,
                                  state.altitude, preferredEnd_);
     if (!route_.valid) return;
     routeChosen_ = true;
+    sinceRechoose_ = 0.0;
 
     char line[192];
     std::snprintf(line, sizeof(line),
@@ -687,7 +723,11 @@ void Autopilot::updateRoute(const VehicleState &state, double dt) {
   routeTracking_ = routeTracker_.update(route_, px, py, state.heading, state.groundSpeed);
 
   const double g = nav::gravity(planet_, planet_.meanRadius);
-  const double energyHeight = (state.altitude - planet_.meanRadius - runway_.elevation) +
+  // state.altitude is a HEIGHT above the surface - Orbiter's GetAltitude - so
+  // there is no radius to subtract. Subtracting one made this the same fault
+  // RouteBuilder carried until earlier today: an energy height of about minus
+  // 6357 km handed to the loop that trims attitude and speedbrake.
+  const double energyHeight = (state.altitude - runway_.elevation) +
                               state.groundSpeed * state.groundSpeed / (2.0 * g);
 
   // The attitude the entry's own schedule wants, which this loop trims rather
