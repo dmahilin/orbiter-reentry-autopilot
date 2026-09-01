@@ -148,6 +148,19 @@ class ReentryMFD : public MFD2 {
   void zoom(int steps);
 
   int zoomIndex_ = -1;
+
+  // The width the automatic scale last actually put on the glass, so that the
+  // first press of a zoom key steps one rung from what the pilot is LOOKING AT.
+  //
+  // zoom() used to re-derive a rung from rangeToGo alone, which is not the
+  // quantity mapWidth uses - that one also takes the distance to the aim point
+  // and a 20 km floor - so the first press jumped to a different part of the
+  // ladder and pressing the other key once did not come back. Reported by the
+  // owner on 2026-09-01 in exactly those terms.
+  //
+  // Mutable because drawMapPage is const and this is a record of what was drawn
+  // rather than a decision.
+  mutable double lastAutoWidth_ = 0.0;
   void writeLine(oapi::Sketchpad *skp, int line, const char *label, const char *value);
 
   // What the site page's five buttons do. Named rather than numbered, because

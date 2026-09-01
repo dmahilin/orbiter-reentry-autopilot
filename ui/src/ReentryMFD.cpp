@@ -737,21 +737,31 @@ double ReentryMFD::mapWidth(double wantMetres) const {
     return kMapWidths[std::min(zoomIndex_, kMapWidthCount - 1)];
   }
   // Automatic: the smallest step that still contains what the page wants shown.
+  // Remembered, because it is what the next zoom key has to step from.
   for (int i = 0; i < kMapWidthCount; ++i) {
-    if (kMapWidths[i] >= wantMetres) return kMapWidths[i];
+    if (kMapWidths[i] >= wantMetres) {
+      lastAutoWidth_ = kMapWidths[i];
+      return kMapWidths[i];
+    }
   }
+  lastAutoWidth_ = kMapWidths[kMapWidthCount - 1];
   return kMapWidths[kMapWidthCount - 1];
 }
 
 void ReentryMFD::zoom(int steps) {
   if (zoomIndex_ < 0) {
-    // Leaving automatic. Start from whatever it had settled on, so the first
-    // press moves one step from what is on the screen rather than jumping.
+    // Leaving automatic, from THE RUNG THAT IS ON THE GLASS.
+    //
+    // This used to recompute a rung from rangeToGo alone. mapWidth does not use
+    // rangeToGo alone - it takes four times it, or four times the distance to
+    // the aim point if that is further, under a 20 km floor - so the two
+    // disagreed, the first press landed somewhere else on the ladder, and one
+    // press of the other key did not undo it. Now the drawn width is recorded
+    // where it is chosen and this simply finds it, which makes + and - exact
+    // inverses from the first press onwards.
     zoomIndex_ = kMapWidthCount / 2;
-    deorb::adapter::VesselContext &ctx = deorb::adapter::System::instance().context(pV);
-    const double range = ctx.autopilot.navSolution().rangeToGo;
     for (int i = 0; i < kMapWidthCount; ++i) {
-      if (kMapWidths[i] >= 2.5 * range) {
+      if (kMapWidths[i] == lastAutoWidth_) {
         zoomIndex_ = i;
         break;
       }

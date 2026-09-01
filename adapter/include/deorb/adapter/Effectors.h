@@ -222,7 +222,19 @@ class Effectors {
   // Three position airbrake, so the demand has to be quantised and the notch
   // remembered: each keypress moves one notch and there is no way to ask for a
   // position directly.
+  // The speedbrake is a keystroke toggle with no readback, exactly like the
+  // gear, so its position has to be tracked - and unlike the gear it CANNOT be
+  // assumed. A vehicle handed over by a pilot may have it anywhere, and this
+  // believed zero from the compile-time initialiser and never asked. Reported by
+  // the owner on 2026-09-01: engaging the autopilot does not check the current
+  // speedbrake and it may already be out.
+  //
+  // There is nothing to read, so the state is MADE known instead: on the first
+  // command of an engagement the effectors drive it fully retracted, which takes
+  // at most kSpeedbrakeNotches presses of the retract key and is correct from
+  // any starting position. After that the belief is true by construction.
   int speedbrakeNotch_ = 0;
+  bool speedbrakeKnown_ = false;
   bool gearDown_ = false;
   bool gearKnown_ = false;
 };

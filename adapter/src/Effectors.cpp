@@ -898,6 +898,24 @@ void Effectors::apply(VESSEL *vessel, const VehicleProfile &profile,
   }
   wanted = std::clamp(wanted, 0, static_cast<int>(kSpeedbrakeNotches));
   char keystate[256] = {0};
+
+  // FIRST, MAKE THE POSITION TRUE RATHER THAN ASSUMED.
+  //
+  // Retracting is idempotent at the stop, so sending the retract key once per
+  // notch drives the brake shut from wherever the pilot left it, and the belief
+  // is then correct instead of hopeful. Done once per engagement; release()
+  // clears the flag so the next engagement does it again.
+  if (!speedbrakeKnown_) {
+    for (int i = 0; i < kSpeedbrakeNotches; ++i) {
+      keystate[OAPI_KEY_LCONTROL] = static_cast<char>(0x80);
+      vessel->SendBufferedKey(OAPI_KEY_B, true, keystate);
+      keystate[OAPI_KEY_LCONTROL] = 0;
+    }
+    speedbrakeNotch_ = 0;
+    speedbrakeKnown_ = true;
+    oapiWriteLog(const_cast<char *>(
+        "DeorbMFD: speedbrake driven shut so its position is known, not assumed"));
+  }
   while (speedbrakeNotch_ < wanted) {
     vessel->SendBufferedKey(OAPI_KEY_B, true, keystate);
     ++speedbrakeNotch_;
@@ -943,6 +961,12 @@ void Effectors::release(VESSEL *vessel) {
   pitchIntegral_ = AxisIntegral{};
   yawIntegral_ = AxisIntegral{};
   state_ = EffectorState{};
+
+  // The speedbrake position is no longer known: between now and the next
+  // engagement the pilot may put it anywhere. gearKnown_ deliberately survives,
+  // because the gear is a state the vehicle keeps and this one is a belief the
+  // autopilot only earns by driving it.
+  speedbrakeKnown_ = false;
 }
 
 }  // namespace adapter

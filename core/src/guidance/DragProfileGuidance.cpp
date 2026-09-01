@@ -460,6 +460,27 @@ Command DragProfileGuidance::update(const VehicleState &state,
       diagnostics_.reference = 0.0;
       diagnostics_.actual = state.dragAccel;
       diagnostics_.error = 0.0;
+
+      // THE PLAN IS VISIBLE FROM HERE, not from the entry interface.
+      //
+      // aimCrossTrack and aimCorridor are written in updateBankSign, which is
+      // downstream of this return, so for the whole coast from the burn to
+      // about 90 km they stayed at zero. Everything that reads them - the
+      // recorder, and the MFD, which gates its corridor readout on
+      // aimCorridor > 0 - concluded there was no plan. There was: it closed at
+      // burn-out and sat there untouched for 2252 seconds. Only its
+      // instrumentation was missing, and the owner reasonably read that as the
+      // plan not existing until 90 km.
+      //
+      // Nothing is commanded from these. Preentry still holds its attitude and
+      // takes no notice of the offset; this only says where the vehicle is
+      // against the line it will have to fly.
+      if (aimCorridor_ > 0.0) {
+        const double r = planet_.meanRadius > 0.0 ? planet_.meanRadius : state.radius;
+        diagnostics_.aimCrossTrack = nav::crossTrackToLine(state.lat, state.lon, aimLineLat_,
+                                                           aimLineLon_, aimLineBearing_, r);
+        diagnostics_.aimCorridor = aimCorridor_;
+      }
       return command;
     }
     started_ = true;

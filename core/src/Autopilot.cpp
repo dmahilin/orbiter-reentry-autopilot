@@ -57,6 +57,11 @@ constexpr double kRechooseMargin = 0.25;
 // "better" means the same thing in all three.
 constexpr double kSelectionTarget = 0.30;
 
+// How much worse in band position the half-second join re-solve may leave the
+// plan. Small and not zero: the join moves continuously and a strict rule would
+// refuse the noise floor along with the mistakes.
+constexpr double kJoinAcceptMargin = 0.05;
+
 // The acceleration at which the module is willing to do expensive work.
 //
 // One, and there is nothing to tune. At an acceleration of one a frame that
@@ -396,6 +401,39 @@ bool Autopilot::engage(const VehicleState &state) {
     burnCountdown_ = burn_.timeToIgnition;
     burnRemaining_ = burn_.deltaV;
     status_ = "DEORBIT: solved";
+
+    // THE PLAN, AS SOON AS THE BURN IS SOLVED.
+    //
+    // The owner's requirement of 2026-09-01, and it is the right moment: the
+    // burn solution already states where and how fast the vehicle will reach
+    // the entry interface, so the descent can be planned from there rather than
+    // from the orbit it is still in. Planning from the orbit is what the
+    // engagement call does and it plans a trajectory the vehicle will never
+    // fly - between engagement and the interface it follows its orbit for
+    // thousands of kilometres.
+    //
+    // The state below is the PREDICTED interface state, not a measurement. Only
+    // the scalars the planner reads are overwritten; mass, the vectors and
+    // everything else stay the vehicle's own, because the planner does not use
+    // them and inventing them would be worse than leaving them.
+    //
+    // The burn-end call remains, and is not redundant: it replans from the
+    // trajectory the burn ACTUALLY produced, which differs from this prediction
+    // by whatever the burn execution missed by.
+    {
+      const double sound = planet_.speedOfSoundSL > 0.0 ? planet_.speedOfSoundSL : 340.0;
+      VehicleState atInterface = state;
+      atInterface.lat = burn_.entryLat;
+      atInterface.lon = burn_.entryLon;
+      atInterface.heading = burn_.entryHeading;
+      atInterface.fpa = burn_.entryFpa;
+      atInterface.groundSpeed = burn_.entrySpeed;
+      atInterface.airspeed = burn_.entrySpeed;
+      atInterface.altitude = problem.entryAltitude;
+      atInterface.radius = planet_.meanRadius + problem.entryAltitude;
+      atInterface.mach = burn_.entrySpeed / sound;
+      buildPlan(atInterface);
+    }
     return true;
   }
 
@@ -768,7 +806,27 @@ void Autopilot::updateRoute(const VehicleState &state, double dt) {
     sinceJoinSolve_ = 0.0;
     const plan::Route resolved = routeBuilder_.resolveJoin(
         route_, state.lat, state.lon, state.heading, state.groundSpeed, state.altitude);
-    if (resolved.valid) route_ = resolved;
+
+    // AND THIS PATH OBEYS THE SAME RULE AS THE REBUILD: never worse.
+    //
+    // It did not, and that is what broke an established approach on the flight
+    // of 2026-09-01. At t=9627.83 the vehicle was on an ADMISSIBLE route, on the
+    // straight, tracking the slope. resolveJoin is restricted to the frozen side
+    // and turn direction, found nothing admissible within them, fell to its
+    // nearest-miss branch which stamps admissible false, and this line took it
+    // without comparing anything: join 9539 -> 6500 m, track 10.5 -> 38.7 km,
+    // band +0.59 -> -0.70. The rebuild that could have undone it was locked out
+    // for another 14.5 seconds, because these two clocks are 30:1 apart and only
+    // the slow one was guarded.
+    //
+    // What this loop is FOR is moving the join to absorb an energy error, and a
+    // move that makes the band worse is not that. So: an admissible plan is
+    // never replaced by an inadmissible one, and a move that worsens the band
+    // beyond the acceptance margin is refused whatever the flags say.
+    const bool losesAdmissibility = route_.admissible && !resolved.admissible;
+    const bool worseBand = std::fabs(resolved.bandPosition - kSelectionTarget) >
+                           std::fabs(route_.bandPosition - kSelectionTarget) + kJoinAcceptMargin;
+    if (resolved.valid && !losesAdmissibility && !worseBand) route_ = resolved;
   }
 
   double px = 0.0, py = 0.0;

@@ -1197,3 +1197,49 @@ In Orbiter.log, loading a scenario that asks for Cape Canaveral: "flying to Cape
 Canaveral" at 13.287, and at 18.420 the deorbit solver was handed
 `--target 22.9787 -82.4275`, which is Habana. Both lines were there the whole
 time.
+
+## 2026-09-01 - Five faults from a hand-flown descent
+
+Reported by the owner after flying the descent rendered, and all five confirmed
+from the recording and the source before anything was changed.
+
+**The plan is now built when the burn is SOLVED**, from the interface state the
+solution states, rather than only from the orbit at engagement and again at
+burn-out. The burn-end call stays: it replans from the trajectory the burn
+actually produced.
+
+**And it is visible from there.** The plan closed at burn-out and sat untouched
+for 2252 s, but `aimCrossTrack` and `aimCorridor` are written only in
+`updateBankSign`, which is downstream of the Preentry return in
+`DragProfileGuidance::update`. Everything that reads them concluded there was no
+plan until 93.5 km. There was; only its instrumentation was missing.
+
+**The zoom steps from what is on the glass.** `zoom()` re-derived a rung from
+`rangeToGo` alone, which is not what `mapWidth` uses - that takes four times
+rangeToGo or four times the distance to the aim, under a 20 km floor - so the
+first press landed elsewhere on the ladder and one press back did not undo it.
+The drawn width is now recorded where it is chosen.
+
+**The join re-solve obeys the no-worse rule.** This is what broke an established
+approach at t=9627.83: the vehicle was on an admissible route, on the straight,
+tracking the slope; `resolveJoin` is restricted to the frozen side and turn,
+found nothing admissible within them, fell to its nearest-miss branch which
+stamps `admissible = false`, and the caller took it with no comparison - join
+9539 to 6500 m, track 10.5 to 38.7 km, band +0.59 to -0.70. The rebuild that
+could have undone it was locked out for another 14.5 s, because the two clocks
+are 30:1 apart and only the slow one was guarded.
+
+**The speedbrake position is made known rather than assumed.** `speedbrakeNotch_`
+was a compile-time zero that nothing ever reconciled with the vehicle, so a brake
+the pilot left extended stayed extended. On the first command of an engagement
+the effectors now drive it shut, which is correct from any starting position
+because retracting is idempotent at the stop, and `release()` clears the flag.
+
+STILL OPEN, and the sixth thing reported: the owner dissipated a genuine energy
+surplus by hand that the planner called impossible. The entry pricing branch in
+RouteBuilder is unreachable - the route exists only below the terminal Mach and
+`DragProfile::footprint` returns zero at or below the interface speed - so
+`pricedAsEntry` is false on every route ever built (rt_ent = 0 in all 4791 routed
+samples) and the only pricing that runs is the glide slope's, whose ceiling is a
+fraction of a 20 degree glide. At t=9308 the vehicle carried 120 km of energy
+height against a band top of 50 km, and landed.
