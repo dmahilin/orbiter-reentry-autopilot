@@ -720,7 +720,15 @@ void Autopilot::updateRoute(const VehicleState &state, double dt) {
   // keeps flying however bad it is - a bad plan held is still better than two
   // bad plans traded, because trading them reverses the bank.
   const bool onFinal = routeTracking_.valid && routeTracking_.onFinalTurn;
-  const bool insideTheJoin = nav_.rangeToGo > 0.0 && nav_.rangeToGo <= route_.joinDistance;
+  //
+  // MEASURED ALONG THE ROUTE, not to the threshold. rangeToGo is a ground
+  // distance and knows nothing about height or about where the vehicle is in
+  // its own plan: a vehicle overflying the field at ten kilometres has a
+  // rangeToGo of nearly zero and is not on any final approach. Locking on that
+  // would freeze the plan in the one situation where it most needs to change.
+  // What says the vehicle is nearly home is how much of ITS ROUTE is left.
+  const bool insideTheJoin = routeTracking_.valid && routeTracking_.remaining > 0.0 &&
+                             routeTracking_.remaining <= route_.joinDistance;
 
   sinceRechoose_ += dt;
   if (routeChosen_ && !route_.admissible && !onFinal && !insideTheJoin &&
