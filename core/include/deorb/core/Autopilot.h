@@ -96,7 +96,11 @@ class Autopilot {
   // at zero means the vehicle is already on its entry trajectory and the
   // autopilot starts at the entry interface, which is what the entry-only
   // scenario does.
-  void setDeorbitBudget(double deltaV, double burnAcceleration);
+  // exhaustVelocity is optional and only used to predict the mass AFTER the
+  // burn, for the plan built the moment the burn is solved. Zero means unknown
+  // and the prediction falls back to the current mass.
+  void setDeorbitBudget(double deltaV, double burnAcceleration,
+                        double exhaustVelocity = 0.0);
 
   const deorbit::Solution &deorbitSolution() const { return burn_; }
 
@@ -202,6 +206,8 @@ class Autopilot {
   // clears; see the comment at the entry-start rebuild for the flight that
   // forced it.
   bool planRebuildPending_ = false;
+  double exhaustVelocity_ = 0.0;
+  bool burnPlanPending_ = false;
 
   // Frames still to be held quiet AFTER the work is finished.
   //

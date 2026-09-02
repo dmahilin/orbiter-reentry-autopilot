@@ -70,8 +70,15 @@ RouteEnergyState RouteEnergy::update(const plan::Route &route, double energyHeig
   // entry's lever up there and it already has it. Below the interface the band
   // is an energy and the vehicle's own energy is what sits inside it, which is
   // the case this loop exists for.
-  const double value = route.pricedAsEntry ? route.entryLength : energyHeight;
-  s.bandPosition = (value - low) / span;
+  // ORIENTED THE WAY THE BUILDER ORIENTS IT, both ways round.
+  //
+  // Priced as a ground track the builder defines the position as
+  // (longest - entryLength)/span - zero at the clean end, one at full drag -
+  // and this computed (entryLength - shortest)/span, which is exactly one minus
+  // that. The published number therefore read a surplus as a shortfall on the
+  // entry-priced branch. Found by the review of 2026-09-01.
+  s.bandPosition = route.pricedAsEntry ? (high - route.entryLength) / span
+                                       : (energyHeight - low) / span;
 
   // Positive is surplus - carrying more than the plan allowed for - because
   // above the clean end means the brake has work to do. Priced as a track the

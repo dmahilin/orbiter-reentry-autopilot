@@ -711,7 +711,8 @@ bool engageAutopilot(VesselContext &ctx) {
   // and the budget stays at zero, so it starts at the entry interface.
   const MainEngine engine = surveyMainEngine(ctx.vessel);
   const bool inSpace = ctx.state.dynPressure < 1.0;
-  ctx.autopilot.setDeorbitBudget(inSpace ? engine.deltaV : 0.0, engine.acceleration);
+  ctx.autopilot.setDeorbitBudget(inSpace ? engine.deltaV : 0.0, engine.acceleration,
+                                 engine.exhaustVelocity);
 
   const bool ok = ctx.autopilot.engage(ctx.state);
 

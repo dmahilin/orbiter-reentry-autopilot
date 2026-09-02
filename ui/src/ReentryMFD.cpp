@@ -759,9 +759,18 @@ void ReentryMFD::zoom(int steps) {
     // press of the other key did not undo it. Now the drawn width is recorded
     // where it is chosen and this simply finds it, which makes + and - exact
     // inverses from the first press onwards.
+    // Before the map has painted once, lastAutoWidth_ is still zero and would
+    // match no rung, dropping the first press into the middle of the ladder -
+    // exactly what this was written to stop. Fall back to the width the
+    // automatic rule WOULD choose from the state the page has now.
+    double width = lastAutoWidth_;
+    if (!(width > 0.0)) {
+      deorb::adapter::VesselContext &ctx = deorb::adapter::System::instance().context(pV);
+      width = mapWidth(std::max(4.0 * ctx.autopilot.navSolution().rangeToGo, 20000.0));
+    }
     zoomIndex_ = kMapWidthCount / 2;
     for (int i = 0; i < kMapWidthCount; ++i) {
-      if (kMapWidths[i] == lastAutoWidth_) {
+      if (kMapWidths[i] == width) {
         zoomIndex_ = i;
         break;
       }

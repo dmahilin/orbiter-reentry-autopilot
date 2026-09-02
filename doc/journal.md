@@ -1316,3 +1316,45 @@ Known and left: pricedAsEntry is unreachable in flight now that routes exist
 only below Mach 1 (kept for the tools and tests, and for the per-leg pricing
 decision that awaits approval); the burn-end replan has no retry, but the
 burn-solved plan and the entry anchor bracket it.
+
+## 2026-09-02 - The review's smaller findings
+
+The eight that were not flight-breaking, all confirmed against the code before
+being touched.
+
+`planRebuildPending_` could latch for the session. It is set every entry cycle
+that wants the plan anchored and cleared only by the rebuild that consumes it,
+so a flight that left the entry branch with it standing - handover on the same
+frame that raised it, or a disengage in between - pinned the warp schedule at
+x1 for the rest of the session, and a headless run crawled at real time from
+there. Cleared now at the handover, at disengage and at reset.
+
+The burn-end replan was fire-once: if that single frame was not quiet, the plan
+that corrects for what the burn actually delivered was silently skipped. It now
+asks for a quiet frame and is served on the first one, in Preentry, where
+nothing is disturbed by planning.
+
+The plan built when the burn is solved was priced for a vehicle still carrying
+the propellant it is about to spend. The rocket equation with the engine's
+exhaust velocity - now passed through setDeorbitBudget - is the whole
+correction.
+
+`RouteEnergy`'s band position for an entry-priced route was one minus the
+builder's, so the published number read a surplus as a shortfall.
+
+`Phase::Approach` was unreachable in flight: the transition that set it went
+with the deleted HacTurn leg, so a normal descent stayed Phase::Taem from
+handover to Rollout and everything keyed to Approach never fired - including
+the rule that takes the route line off the MFD once the vehicle is on the glide
+slope, which is the reason that rule exists.
+
+The zoom seed fell back to the middle of the ladder when a key was pressed
+before the map's first paint; it now asks the automatic rule what it would
+draw.
+
+`azimuth_deadband_low_velocity` was 1000 m/s, sized for an interface at 700 to
+1360. With the interface at Mach 1 the fallback schedule stopped narrowing 660
+m/s early. Moved to 340.
+
+And the comment claiming the route is flown from Mach 9 now says what the code
+does.

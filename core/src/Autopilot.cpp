@@ -310,6 +310,9 @@ bool Autopilot::engage(const VehicleState &state) {
   routeTracking_ = terminal::RouteTrackerState{};
   routeEnergy_ = terminal::RouteEnergyState{};
   routeChosen_ = false;
+  planRebuildPending_ = false;
+  burnPlanPending_ = false;
+  quietFramesHeld_ = 0;
   routeTracker_.configure(profile_, planet_);
   routeEnergyLoop_.configure(profile_, planet_);
   if (haveRunway_) {
@@ -432,6 +435,16 @@ bool Autopilot::engage(const VehicleState &state) {
       atInterface.altitude = problem.entryAltitude;
       atInterface.radius = planet_.meanRadius + problem.entryAltitude;
       atInterface.mach = burn_.entrySpeed / sound;
+
+      // AND THE MASS THE VEHICLE WILL HAVE, not the one it has. The planner
+      // reads mass - the entry chain is priced with it and the drag profile's
+      // reference is set from it - so leaving the pre-burn value here priced
+      // the entry for a vehicle still carrying the propellant it is about to
+      // spend. The rocket equation is the whole correction and it costs
+      // nothing. Found by the review of 2026-09-01.
+      if (exhaustVelocity_ > 0.0 && burn_.deltaV > 0.0) {
+        atInterface.mass = state.mass * std::exp(-burn_.deltaV / exhaustVelocity_);
+      }
       buildPlan(atInterface);
     }
     return true;
@@ -487,9 +500,11 @@ bool Autopilot::engage(const VehicleState &state) {
   return true;
 }
 
-void Autopilot::setDeorbitBudget(double deltaV, double burnAcceleration) {
+void Autopilot::setDeorbitBudget(double deltaV, double burnAcceleration,
+                                 double exhaustVelocity) {
   deorbitBudget_ = std::max(deltaV, 0.0);
   burnAcceleration_ = std::max(burnAcceleration, 0.0);
+  exhaustVelocity_ = std::max(exhaustVelocity, 0.0);
 }
 
 // The burn, from ignition to cutoff.
@@ -648,7 +663,18 @@ bool Autopilot::updateDeorbit(const VehicleState &state, double dt, Command &com
     // anchoring, which fires at x100 and needs the guard to survive. Kept
     // anyway, because a guard that is only correct while a schedule elsewhere
     // stays the way it is now is not a guard.
-    if (timeAcceleration_ <= kQuietWarp && dt <= kQuietStep) buildPlan(state);
+    if (timeAcceleration_ <= kQuietWarp && dt <= kQuietStep) {
+      buildPlan(state);
+    } else {
+      // NOT SILENTLY SKIPPED. This fires once, at cutoff, and if the frame is
+      // not quiet the plan that corrects for what the burn actually delivered
+      // would simply never be built. Asking for a quiet frame makes the warp
+      // schedule give one, and the coast branch below builds it then.
+      planRebuildPending_ = true;
+      burnPlanPending_ = true;
+      approachReport_.emplace_back(
+          "burn complete on a fast frame; the plan waits for a quiet one");
+    }
     return false;
   }
 
@@ -701,6 +727,17 @@ void Autopilot::disengage() {
   engaged_ = false;
   phase_ = Phase::Standby;
   status_ = "DISENGAGED";
+
+  // THE QUIET-FRAME REQUESTS GO WITH IT. planRebuildPending_ is what the warp
+  // schedule reads to pin the acceleration at one, and it was cleared only by
+  // the rebuild that consumed it - so a flight that left the entry branch with
+  // the flag set (handover on the same frame that raised it, or a disengage in
+  // between) pinned the schedule at x1 for the rest of the session, and a
+  // headless run crawled at real time from that point. Found by the review of
+  // 2026-09-01.
+  planRebuildPending_ = false;
+  burnPlanPending_ = false;
+  quietFramesHeld_ = 0;
 }
 
 double Autopilot::interfaceSpeed() const {
@@ -1104,6 +1141,17 @@ Command Autopilot::update(const VehicleState &state, double dt) {
   if (isEntryPhase(phase_)) {
     updateRoute(state, dt);
 
+    // THE BURN-END PLAN, IF ITS OWN FRAME WAS NOT QUIET. Preentry is where the
+    // vehicle coasts and nothing is disturbed by planning, so the deferred
+    // build is served here on the first quiet frame rather than lost.
+    if (burnPlanPending_ && timeAcceleration_ <= kQuietWarp && dt <= kQuietStep) {
+      burnPlanPending_ = false;
+      planRebuildPending_ = false;
+      quietFramesHeld_ = 2;
+      approachReport_.emplace_back("the burn is over; planning from the trajectory it made");
+      buildPlan(state);
+    }
+
     // The plan is made again the moment the entry actually begins, and once.
     //
     // "When the burn ends" is not that moment. On the Habana deorbit the burn
@@ -1195,6 +1243,10 @@ Command Autopilot::update(const VehicleState &state, double dt) {
     }
 
     if (guidance_->handover(state, nav_)) {
+      // Nothing in the terminal phase serves a plan rebuild, so a request still
+      // standing at the handover would never be cleared.
+      planRebuildPending_ = false;
+      burnPlanPending_ = false;
       // The handover fired below the interface speed with the vehicle outside
       // the zone. That is the entry failing to deliver, and it is recorded here
       // rather than left to be inferred from the wreckage: the terminal phase
@@ -1300,7 +1352,7 @@ Command Autopilot::update(const VehicleState &state, double dt) {
   //
   // Agreed with the owner on 2026-08-31 and put right on 2026-09-01: there is
   // no handover of the lateral channel. The route is flown continuously from
-  // Mach 9 to the ground by one law, and the terminal phase keeps only what the
+  // the terminal interface - taem_mach, now Mach 1 - to the ground by one law, and the terminal phase keeps only what the
   // plan said it keeps - the vertical machinery from glide slope capture down,
   // the flare and the rollout.
   //

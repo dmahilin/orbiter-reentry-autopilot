@@ -1961,6 +1961,19 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
     // drift away from it again.
     if (predicted <= geometry_.flareStart) leg_ = Leg::Flare;
   }
+
+  // APPROACH IS A PHASE THE FLIGHT ACTUALLY REACHES.
+  //
+  // Phase::Approach was set in exactly one place, inside reset()'s
+  // already-on-final branch, because the transition that used to set it in
+  // flight went with the deleted HacTurn leg. A normal descent therefore stayed
+  // Phase::Taem from handover to Rollout, and everything keyed to Approach
+  // never fired - including the MFD's rule that the route line leaves the
+  // screen once the vehicle is on the glide slope, which is the whole reason
+  // the owner asked for that rule. Found by the review of 2026-09-01.
+  if (phase_ == Phase::Taem && (leg_ == Leg::Prefinal || leg_ == Leg::Flare)) {
+    phase_ = Phase::Approach;
+  }
   if (state.onGround || heightAboveRunway <= 0.5) {
     if (leg_ != Leg::Rollout && leg_ != Leg::Stopped) {
       leg_ = Leg::Rollout;
