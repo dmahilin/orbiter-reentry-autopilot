@@ -121,10 +121,17 @@ std::FILE *diagFile() {
     tried = true;
     // From the Orbiter root like every other file this module writes, not
     // from whatever the working directory happens to be.
-    file = std::fopen((orbiterRoot() + "\DeorbMFD.log").c_str(), "w");
+    file = std::fopen((orbiterRoot() + "\\DeorbMFD.log").c_str(), "w");
     if (file) {
       oapiWriteLog(const_cast<char *>(
           "DeorbMFD: in-flight diagnostics are written to DeorbMFD.log, not here"));
+    } else {
+      // Named loudly, because this failure cost a whole flight's diagnostics:
+      // a broken escape in the path literal sent the file to C:'s root, the
+      // open failed, `tried` latched, and every diagLog for 76000 seconds went
+      // silently nowhere. A file that cannot be opened must say so once.
+      oapiWriteLog(const_cast<char *>(
+          "DeorbMFD: FAILED to open DeorbMFD.log - in-flight diagnostics are LOST"));
     }
   }
   return file;
