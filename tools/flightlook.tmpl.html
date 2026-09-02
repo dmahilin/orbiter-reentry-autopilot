@@ -241,9 +241,19 @@ plot("vert", { x0:-460e3, x1:8e3, y0:-hMax*0.04, y1:hMax*1.12 }, (ctx, V) => {
 // a hundred kilometres of "offset" there is the approach working as designed.
 // The interesting question - was anything removing it - only has meaning once
 // the vehicle is committed to the final straight and the arc that leads to it.
-const slopeEntry = -(D.hac_first && D.hac_first.hacr > 0
-                     ? 2.2 * D.hac_first.hacr + 14098.0 : 30e3);
-const onFinal = T.filter(s => s.x < 2e3 && s.x > slopeEntry);
+// The slice begins where the vehicle takes the FINAL STRAIGHT of its route
+// (rt_leg 3), because from there the axis is the path; before it the route is
+// legitimately elsewhere and an "offset" is the approach working as designed.
+// The old rule guessed the point from the cone radius, and on a route that
+// passes abeam the threshold the straight-line range folds back on itself and
+// the panel drew a hairball. Ends at wheel stop: whatever the navigation says
+// about a parked vehicle is not an approach.
+const finalSample = T.find(s => s.rtok > 0.5 && s.rtleg >= 2.5);
+const stopSample = T.find(s => s.leg === "STOPPED");
+const slopeEntry = finalSample ? finalSample.x - 500.0 : -30e3;
+const tStop = stopSample ? stopSample.t : 1e18;
+const onFinal = T.filter(s => s.x < 2.5e3 && s.x > slopeEntry && s.t <= tStop
+                              && (!finalSample || s.t >= finalSample.t));
 let yAbs = 200;
 onFinal.forEach(s => yAbs = Math.max(yAbs, Math.abs(s.y)));
 plot("lat", { x0:slopeEntry, x1:2e3, y0:-yAbs*1.15, y1:yAbs*1.15 }, (ctx, V) => {
@@ -284,10 +294,16 @@ plot("lat", { x0:slopeEntry, x1:2e3, y0:-yAbs*1.15, y1:yAbs*1.15 }, (ctx, V) => 
   });
 });
 {
-  const t = T[T.length-1];
+  // The numbers of record: at touchdown and at wheel stop, in the runway
+  // frame - not whatever the navigation drifts to after the vehicle parks.
+  const td = T.find(s => s.leg === "ROLLOUT");
+  const st = T.find(s => s.leg === "STOPPED");
+  const side = v => Math.abs(v) < 0.5 ? "на осі"
+                    : fmt(Math.abs(v),0) + " м " + (v > 0 ? "праворуч" : "ліворуч");
   document.getElementById("lat-info").textContent =
-    "останній відлік: " + fmt(t.y,0) + " м від осі, смуга завширшки "
-    + D.runway.width + " м, тобто край на ±" + (D.runway.width/2) + " м";
+    (td ? "торкання: " + side(td.y) + ", " + fmt(td.x,0) + " м за торцем; " : "")
+    + (st ? "зупинка: " + side(st.y) + ", " + fmt(st.x,0) + " м за торцем; " : "")
+    + "смуга завширшки " + D.runway.width + " м, край на ±" + (D.runway.width/2) + " м";
 }
 
 /* ---- 4. the weave ---------------------------------------------------------- */

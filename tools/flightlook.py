@@ -141,6 +141,8 @@ def main():
             "zhi": f(r, "zone_hi"),
             "zin": f(r, "zone_in"),
             "dcross": f(r, "plan_dcross"),
+            "rtleg": f(r, "rt_leg") if r.get("rt_leg") else -1.0,
+            "rtok": f(r, "rt_ok") if r.get("rt_ok") else 0.0,
             "lat": lat,
             "lon": lon,
         })
@@ -220,7 +222,9 @@ def main():
     handover = first(lambda s: s["phase"] == "TAEM")
     if handover:
         mark("передача (зона)" if handover["zin"] > 0.5 else "передача (запобіжник)", handover)
-    mark("вхід у конус", first(lambda s: s["leg"] == "HAC TURN"))
+    # The cone legs are gone; the route's own milestones replace them.
+    mark("маршрут веде", first(lambda s: s["rtok"] > 0.5))
+    mark("фінальна пряма", first(lambda s: s["rtok"] > 0.5 and s["rtleg"] >= 2.5))
     mark("PREFINAL", first(lambda s: s["leg"] == "PREFINAL"))
     mark("вирівнювання", first(lambda s: s["leg"] == "FLARE"))
     mark("торкання", first(lambda s: s["leg"] == "ROLLOUT"))
