@@ -805,20 +805,19 @@ void ReentryMFD::drawRoute(oapi::Sketchpad *skp, const MapFrame &map) {
   const deorb::plan::Route &route = ctx.autopilot.route();
   if (!route.valid || route.legs.empty()) return;
 
-  // AND ONLY WHILE THERE IS STILL A ROUTE TO FLY.
+  // ONCE ON THE GROUND, AND NOT BEFORE.
   //
-  // On the glide slope the route has nothing left to say: the path there IS the
-  // runway axis, the vehicle is on it, and a line drawn over it plus a band
-  // number underneath are clutter over a display that is already telling the
-  // pilot everything that matters - height against the reference, speed, and
-  // the centreline. The owner's question settles it: why show the route at all
-  // when the autopilot is taking us down the slope.
+  // This used to stop drawing from Phase::Approach onwards, on the reasoning
+  // that the glide slope IS the runway axis and a line over it is clutter.
+  // That reasoning was mine, read into a question the owner asked while
+  // arguing about something else, and he has now said plainly that he never
+  // asked for it. It is also wrong on its own terms since 2026-09-02: the
+  // final straight is a real leg of the route, so on the glide slope the route
+  // is precisely what is flying the vehicle - and the rule took it off the
+  // screen exactly there. The map draws what commands the vehicle, for as long
+  // as it commands it.
   const deorb::Phase phase = ctx.autopilot.phase();
-  if (phase == deorb::Phase::Approach || phase == deorb::Phase::Rollout ||
-      phase == deorb::Phase::Complete || phase == deorb::Phase::Aborted) {
-    return;
-  }
-
+  if (phase == deorb::Phase::Complete || phase == deorb::Phase::Aborted) return;
 
   const deorb::plan::RouteBuilder &builder = ctx.autopilot.routeBuilder();
   double vx = 0.0, vy = 0.0;
