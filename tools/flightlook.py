@@ -181,13 +181,15 @@ def main():
         lat, lon = f(r, "lat_deg"), f(r, "lon_deg")
         if lat == 0.0 and lon == 0.0:
             continue
-        if usePlanFrame:
-            fx, fy = f(r, "veh_x"), f(r, "veh_y")
-        else:
-            rng = great_circle(thr[0], thr[1], lat, lon)
-            brg = bearing(thr[0], thr[1], lat, lon)
-            rel = brg - landing
-            fx, fy = rng * math.cos(rel), rng * math.sin(rel)
+        # THE TRACK IS THE COORDINATES, ALWAYS - the whole flight has them,
+        # while veh_x/veh_y exist only once the route does. Those columns are
+        # used for one thing, above: to identify WHICH runway the approach was
+        # flown to. Getting that from the plan and the path from the recorded
+        # position is the combination that is right everywhere.
+        rng = great_circle(thr[0], thr[1], lat, lon)
+        brg = bearing(thr[0], thr[1], lat, lon)
+        rel = brg - landing
+        fx, fy = rng * math.cos(rel), rng * math.sin(rel)
         track.append({
             "t": f(r, "t"),
             "x": fx,
