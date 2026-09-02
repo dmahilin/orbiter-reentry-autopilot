@@ -33,32 +33,49 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
 
-def read_runway(base_path):
-    """The first RUNWAY block of an Orbiter base file, in latitude and longitude."""
+def read_runways(base_path):
+    """EVERY RUNWAY block of an Orbiter base file, in latitude and longitude.
+
+    All of them, because a base can have more than one - Canaveral has two -
+    and taking the first drew the wrong strip.
+    """
     text = io.open(base_path, encoding="utf-8", errors="replace").read()
     loc = re.search(r"^Location\s*=\s*([-+\d.]+)\s+([-+\d.]+)", text, re.M)
     if not loc:
         raise SystemExit("no Location line in %s" % base_path)
     lon0, lat0 = float(loc.group(1)), float(loc.group(2))
-    block = re.search(r"^RUNWAY\b(.*?)^END\b", text, re.M | re.S)
-    if not block:
-        raise SystemExit("no RUNWAY block in %s" % base_path)
-    ends = re.findall(r"END([12])\s+([-+\d.]+)\s+([-+\d.]+)\s+([-+\d.]+)", block.group(1))
-    if len(ends) < 2:
-        raise SystemExit("runway block has no two ends")
-    width = 50.0
-    w = re.search(r"WIDTH\s+([\d.]+)", block.group(1))
-    if w:
-        width = float(w.group(1))
 
     R = 6371010.0
-    out = []
-    for _, x, _y, z in ends[:2]:
-        north = -float(x)
-        east = float(z)
-        out.append((lat0 + math.degrees(north / R),
-                    lon0 + math.degrees(east / (R * math.cos(math.radians(lat0))))))
-    return {"ends": out, "width": width, "lat0": lat0, "lon0": lon0}
+    runways = []
+    for block in re.finditer(r"^RUNWAY\b(.*?)^END\b", text, re.M | re.S):
+        body = block.group(1)
+        ends = re.findall(r"END([12])\s+([-+\d.]+)\s+([-+\d.]+)\s+([-+\d.]+)", body)
+        if len(ends) < 2:
+            continue
+        width = 50.0
+        w = re.search(r"WIDTH\s+([\d.]+)", body)
+        if w:
+            width = float(w.group(1))
+        out = []
+        for _, x, _y, z in ends[:2]:
+            north = -float(x)
+            east = float(z)
+            out.append((lat0 + math.degrees(north / R),
+                        lon0 + math.degrees(east / (R * math.cos(math.radians(lat0))))))
+        runways.append({"ends": out, "width": width, "lat0": lat0, "lon0": lon0})
+    if not runways:
+        raise SystemExit("no RUNWAY block in %s" % base_path)
+    return runways
+
+
+def destination(lat, lon, brg, dist, R=6371010.0):
+    """Degrees in, degrees out."""
+    p1, l1 = math.radians(lat), math.radians(lon)
+    d = dist / R
+    p2 = math.asin(math.sin(p1) * math.cos(d) + math.cos(p1) * math.sin(d) * math.cos(brg))
+    l2 = l1 + math.atan2(math.sin(brg) * math.sin(d) * math.cos(p1),
+                         math.cos(d) - math.sin(p1) * math.sin(p2))
+    return math.degrees(p2), math.degrees(l2)
 
 
 def bearing(lat1, lon1, lat2, lon2):
@@ -84,11 +101,14 @@ def main():
     p.add_argument("--end", type=int, default=None,
                    help="which threshold to measure against; default is whichever "
                         "the flight actually used, read from rwy_end")
+    p.add_argument("--runway", type=int, default=None,
+                   help="index of the RUNWAY block, when the plan cannot be matched")
     p.add_argument("--out", default=os.path.join(ROOT, "flightlook.html"))
     p.add_argument("--open", action="store_true")
     args = p.parse_args()
 
-    rw = read_runway(args.base)
+    runways = read_runways(args.base)
+    rw = runways[0]
     rows = [r for r in csv.DictReader(io.open(args.csv, encoding="utf-8", errors="replace"))
             if r.get("phase")]
     if not rows:
@@ -110,20 +130,68 @@ def main():
     other = rw["ends"][1 - end]
     landing = bearing(thr[0], thr[1], other[0], other[1])
 
-    # Everything in the runway's frame: x along the landing direction with the
-    # threshold at zero, y to its right. An arriving vehicle has negative x.
+    # THE FRAME COMES FROM THE PLAN, NOT FROM THIS FILE'S ARITHMETIC.
+    #
+    # veh_x and veh_y are written by the module in the frame of the runway it
+    # is actually planning to: x along the landing direction from the
+    # threshold, y to its right. Recomputing that here from a base file meant
+    # guessing which runway, and a base with two of them - Canaveral has two -
+    # made the guess wrong: on 2026-09-02 the flown track ended fifteen
+    # kilometres from the drawn strip while the recording had the vehicle on
+    # the centreline. Take the plan's own numbers, and the two can never
+    # disagree again. The base file is then used for one thing only: the shape
+    # of the strip, and the runway chosen from it is the one whose threshold
+    # sits where the plan's origin sits.
+    usePlanFrame = any(r.get("veh_x") not in (None, "") for r in rows)
+    if usePlanFrame:
+        anchor = next((r for r in reversed(rows)
+                       if (f(r, "lat_deg") != 0.0 or f(r, "lon_deg") != 0.0)
+                       and (f(r, "veh_x") != 0.0 or f(r, "veh_y") != 0.0)), None)
+        if anchor is not None:
+            # Walk back from a sample to where the plan puts the threshold.
+            ax, ay = f(anchor, "veh_x"), f(anchor, "veh_y")
+            alat, alon = f(anchor, "lat_deg"), f(anchor, "lon_deg")
+            best, bestD = rw, None
+            for cand in runways:
+                for e in (0, 1):
+                    t = cand["ends"][e]
+                    o = cand["ends"][1 - e]
+                    land = bearing(t[0], t[1], o[0], o[1])
+                    plat, plon = destination(t[0], t[1], land, ax)
+                    plat, plon = destination(plat, plon, land + math.pi / 2, ay)
+                    d = great_circle(plat, plon, alat, alon)
+                    if bestD is None or d < bestD:
+                        best, bestD, bestEnd = cand, d, e
+            if bestD is not None and bestD < 3000.0:
+                rw, end = best, bestEnd
+                thr = rw["ends"][end]
+                other = rw["ends"][1 - end]
+                landing = bearing(thr[0], thr[1], other[0], other[1])
+                print("runway taken from the plan: end %d, threshold matched to %.0f m"
+                      % (end, bestD))
+            else:
+                usePlanFrame = False
+                print("no base runway matches the plan's frame; falling back to "
+                      "this tool's own geometry")
+        else:
+            usePlanFrame = False
+
     track = []
     for r in rows:
         lat, lon = f(r, "lat_deg"), f(r, "lon_deg")
         if lat == 0.0 and lon == 0.0:
             continue
-        rng = great_circle(thr[0], thr[1], lat, lon)
-        brg = bearing(thr[0], thr[1], lat, lon)
-        rel = brg - landing
+        if usePlanFrame:
+            fx, fy = f(r, "veh_x"), f(r, "veh_y")
+        else:
+            rng = great_circle(thr[0], thr[1], lat, lon)
+            brg = bearing(thr[0], thr[1], lat, lon)
+            rel = brg - landing
+            fx, fy = rng * math.cos(rel), rng * math.sin(rel)
         track.append({
             "t": f(r, "t"),
-            "x": rng * math.cos(rel),
-            "y": rng * math.sin(rel),
+            "x": fx,
+            "y": fy,
             "h": f(r, "h_agl"),
             "v": f(r, "speed"),
             "m": f(r, "mach"),
