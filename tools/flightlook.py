@@ -143,6 +143,11 @@ def main():
             "dcross": f(r, "plan_dcross"),
             "rtleg": f(r, "rt_leg") if r.get("rt_leg") else -1.0,
             "rtok": f(r, "rt_ok") if r.get("rt_ok") else 0.0,
+            "rtjoin": f(r, "rt_join") if r.get("rt_join") else 0.0,
+            "ceil": f(r, "aoa_ceil"),
+            "rcs": max(abs(f(r, "rcs_roll")), abs(f(r, "rcs_pitch")),
+                       abs(f(r, "rcs_yaw"))),
+            "q": f(r, "dynp"),
             "lat": lat,
             "lon": lon,
         })

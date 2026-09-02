@@ -35,13 +35,14 @@
 
 <h2>1. Термінальна ділянка в системі полоси</h2>
 <p class="note">Відкрито на останніх ~70 км; повний шлях видно, відʼїхавши
-колесом. Смуга червона в масштабі, конус вирівнювання синій пунктиром,
-продовжена вісь — червоний пунктир.</p>
+колесом. Смуга червона, в масштабі за шириною, з позначеними торцями. Посадкова
+пряма — синій пунктир від входу в глісаду до торця. Продовжена вісь —
+червоний пунктир.</p>
 <figure><canvas id="map" width="1120" height="600"></canvas>
 <div class="bar">
   <span class="key"><i style="background:#7d8590"></i>до передачі</span>
   <span class="key"><i style="background:#f2efe9"></i>після передачі</span>
-  <span class="key"><i style="background:#6fb6e8"></i>конус</span>
+  <span class="key"><i style="background:#6fb6e8"></i>посадкова пряма</span>
   <span class="key"><i style="background:#ff5f6d"></i>полоса та її вісь</span>
   <span id="map-info"></span>
 </div></figure>
@@ -78,9 +79,9 @@
 </div></figure>
 
 <h2>5. Канал крену</h2>
-<p class="note">Командний проти фактичного, за часом. Розбіжність кривих —
-провина контуру орієнтації; командний нуль — вертикальний канал на упорі або
-без потреби.</p>
+<p class="note">Командний проти фактичного, за дальністю до торця — та сама
+вісь, що на панелях 2 і 3. Червонуватий фон — де працювали струменні двигуни
+орієнтації. Розбіжність кривих — провина контуру орієнтації.</p>
 <figure><canvas id="bank" width="1120" height="300"></canvas>
 <div class="bar">
   <span class="key"><i style="background:#ff8b52"></i>командний, °</span>
@@ -88,10 +89,14 @@
 </div></figure>
 
 <h2>6. Кут атаки</h2>
+<p class="note">Та сама вісь дальності. Зелена лінія — стеля, яку тангажний
+контур здатен утримати при поточному напорі (виміряна таблиця авторитетності);
+команда, що йде над нею, — це прохання, яке апарат не виконає.</p>
 <figure><canvas id="aoa" width="1120" height="300"></canvas>
 <div class="bar">
   <span class="key"><i style="background:#ff8b52"></i>командний, °</span>
   <span class="key"><i style="background:#f2efe9"></i>фактичний, °</span>
+  <span class="key"><i style="background:#9fd67a"></i>стеля утримання, °</span>
 </div></figure>
 
 <h2>Події, числами</h2>
@@ -175,17 +180,38 @@ plot("map", { x0:-62e3, x1:12e3, y0:-20e3, y1:20e3, equal:true }, (ctx, V) => {
   ctx.strokeStyle = "#6e3038"; ctx.lineWidth = 1.2*V.dpr; ctx.setLineDash([9,7]);
   ctx.beginPath(); ctx.moveTo(V.X(-3000e3), V.Y(0)); ctx.lineTo(V.X(60e3), V.Y(0)); ctx.stroke();
   ctx.setLineDash([]);
-  // the cone at handover
-  if (D.hac_first && D.hac_first.hacr > 0) {
-    ctx.strokeStyle = C.cone; ctx.lineWidth = 1.8*V.dpr; ctx.setLineDash([7,6]);
+  // THE LANDING STRAIGHT: the final leg of the route, from the join point to
+  // the threshold. This is the path the vehicle is actually flown down, and it
+  // is what the old cone drawing has been replaced by - nobody flies a cone
+  // any more, so drawing one was drawing a machine that is not there.
+  const joinS = T.find(s => s.rtok > 0.5 && s.rtjoin > 0);
+  if (joinS) {
+    ctx.strokeStyle = C.cone; ctx.lineWidth = 2.0*V.dpr; ctx.setLineDash([8,6]);
     ctx.beginPath();
-    ctx.arc(V.X(D.hac_first.hacx), V.Y(D.hac_first.hacy), D.hac_first.hacr*V.kx(), 0, 6.2832);
-    ctx.stroke(); ctx.setLineDash([]);
+    ctx.moveTo(V.X(-joinS.rtjoin), V.Y(0)); ctx.lineTo(V.X(0), V.Y(0)); ctx.stroke();
+    ctx.setLineDash([]);
+    // the join itself
+    ctx.fillStyle = C.cone;
+    ctx.beginPath(); ctx.arc(V.X(-joinS.rtjoin), V.Y(0), 4*V.dpr, 0, 6.2832); ctx.fill();
+    ctx.font = (11*V.dpr)+"px system-ui";
+    ctx.fillText("вхід у глісаду, " + fmt(joinS.rtjoin/1000,1) + " км",
+                 V.X(-joinS.rtjoin)+7*V.dpr, V.Y(0)-8*V.dpr);
   }
-  // the runway, to scale but never thinner than 3 px
-  const w = Math.max(D.runway.width * V.kx(), 3*V.dpr);
-  ctx.strokeStyle = C.rwy; ctx.lineWidth = w; ctx.beginPath();
-  ctx.moveTo(V.X(0), V.Y(0)); ctx.lineTo(V.X(D.runway.far[0]), V.Y(0)); ctx.stroke();
+  // THE RUNWAY, as a strip with its ends closed, to scale across but never
+  // thinner than four pixels, and named. It was a bare line the width of the
+  // centreline it sits on, so it could not be found on the picture.
+  {
+    const half = Math.max(D.runway.width/2 * V.kx(), 2.5*V.dpr);
+    const x0 = V.X(0), x1 = V.X(D.runway.far[0]), yc = V.Y(0);
+    ctx.fillStyle = C.rwy;
+    ctx.fillRect(Math.min(x0,x1), yc-half, Math.abs(x1-x0), 2*half);
+    ctx.strokeStyle = C.rwy; ctx.lineWidth = 1.5*V.dpr;
+    [x0,x1].forEach(x => { ctx.beginPath();
+      ctx.moveTo(x, yc-half-3*V.dpr); ctx.lineTo(x, yc+half+3*V.dpr); ctx.stroke(); });
+    ctx.fillStyle = C.rwy; ctx.font = (12*V.dpr)+"px system-ui";
+    ctx.fillText("ТОРЕЦЬ " + D.runway.heading.toFixed(0) + "°",
+                 x0 + 8*V.dpr, yc + half + 16*V.dpr);
+  }
   // the flown track
   polyline(ctx, V, T.filter(s=>s.t<=tHandover).map(s=>[s.x,s.y]), C.before, 1.8);
   polyline(ctx, V, T.filter(s=>s.t>=tHandover).map(s=>[s.x,s.y]), C.flown, 2.4);
@@ -363,35 +389,52 @@ plot("lat", { x0:slopeEntry, x1:2e3, y0:-yAbs*1.15, y1:yAbs*1.15 }, (ctx, V) => 
     + (worst/A).toFixed(2) + " від межі)";
 })();
 
-/* ---- 5..6: control channels over time -------------------------------------- */
-const t0 = Math.max(0, tHandover - 700);
-const span = T.filter(s => s.t >= t0);
-function timePanel(id, key, cmdKey, y0, y1, yticks) {
-  plot(id, { x0:t0, x1:T[T.length-1].t + 20, y0, y1 }, (ctx, V) => {
+/* ---- 5..6: the control channels, on the same range axis as 2 and 3 ---------
+   Time was the axis here and it made the panels unreadable: nothing on them
+   could be lined up with the map or the profile, the whole entry was squeezed
+   in beside the approach, and a +/-90 degree scale left the +/-30 the terminal
+   actually flies as a flat smear. They now share the range axis with the two
+   panels above, so a feature at 12 km is at 12 km on all four; the shaded band
+   marks where the ATTITUDE JETS were firing, which is the question the flight
+   raised; and the angle-of-attack panel carries the pitch authority ceiling,
+   because that is the thing that actually binds the command. */
+const ctlFrom = -60e3;
+const ctlSpan = T.filter(s => s.x < 2.5e3 && s.x > ctlFrom && s.t <= tStop);
+function rangePanel(id, key, cmdKey, y0, y1, yticks, extra) {
+  plot(id, { x0:ctlFrom, x1:2.5e3, y0, y1 }, (ctx, V) => {
+    // where the jets were doing the work
+    ctx.fillStyle = "rgba(255,95,109,0.16)";
+    let run = null;
+    ctlSpan.forEach(s => {
+      if (s.rcs > 0.02 && run === null) run = s.x;
+      if (s.rcs <= 0.02 && run !== null) {
+        ctx.fillRect(V.X(run), 0, Math.max(V.X(s.x)-V.X(run), 1), V.h());
+        run = null;
+      }
+    });
+    if (run !== null) ctx.fillRect(V.X(run), 0, Math.max(V.X(2.5e3)-V.X(run),1), V.h());
+
     ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.font = (11*V.dpr)+"px system-ui";
     ctx.fillStyle = C.soft;
-    for (let x = Math.ceil(t0/200)*200; x <= T[T.length-1].t; x += 200) {
-      ctx.beginPath(); ctx.moveTo(V.X(x),0); ctx.lineTo(V.X(x),V.h()); ctx.stroke();
-      ctx.fillText(x+" с", V.X(x)+3, V.h()-6);
+    for (let k = 0; k >= ctlFrom/1000; k -= 5) {
+      ctx.beginPath(); ctx.moveTo(V.X(k*1000),0); ctx.lineTo(V.X(k*1000),V.h()); ctx.stroke();
+      ctx.fillText(Math.abs(k)+"", V.X(k*1000)+3, V.h()-6);
     }
+    ctx.fillText("дальність до торця, км", V.w()-160*V.dpr, V.h()-6);
     yticks.forEach(y => {
       ctx.beginPath(); ctx.moveTo(0,V.Y(y)); ctx.lineTo(V.w(),V.Y(y)); ctx.stroke();
       ctx.fillText(y+"°", 4, V.Y(y)-3);
     });
-    polyline(ctx, V, span.map(s=>[s.t, s[cmdKey]]), C.plan, 1.6);
-    polyline(ctx, V, span.map(s=>[s.t, s[key]]), C.flown, 2.0);
-    E.forEach((e,i) => {
-      if (e.t < t0) return;
-      ctx.strokeStyle = C.axis; ctx.lineWidth = 1; ctx.setLineDash([3,4]);
-      ctx.beginPath(); ctx.moveTo(V.X(e.t),0); ctx.lineTo(V.X(e.t),V.h()); ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = C.ink; ctx.font = (10*V.dpr)+"px system-ui";
-      ctx.fillText(e.label, V.X(e.t)+3, (14+(i%4)*12)*V.dpr);
-    });
+    if (extra) extra(ctx, V);
+    polyline(ctx, V, ctlSpan.map(s=>[s.x, s[cmdKey]]), C.plan, 1.6);
+    polyline(ctx, V, ctlSpan.map(s=>[s.x, s[key]]), C.flown, 2.0);
+    rangeEvents(ctx, V);
   });
 }
-timePanel("bank", "bank", "bcmd", -95, 95, [-90,-45,0,45,90]);
-timePanel("aoa", "aoa", "acmd", -8, 48, [0,10,20,30,40]);
+rangePanel("bank", "bank", "bcmd", -50, 50, [-45,-30,0,30,45]);
+rangePanel("aoa", "aoa", "acmd", -8, 48, [0,10,20,30,40], (ctx, V) => {
+  polyline(ctx, V, ctlSpan.filter(s=>s.ceil>0).map(s=>[s.x, s.ceil]), C.zone, 1.4);
+});
 
 /* ---- the numbers ------------------------------------------------------------ */
 (function () {
