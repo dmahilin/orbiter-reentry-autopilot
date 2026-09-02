@@ -62,13 +62,13 @@ constexpr double kSelectionTarget = 0.30;
 // refuse the noise floor along with the mistakes.
 constexpr double kJoinAcceptMargin = 0.05;
 
-// Below this height above the runway the PLAN IS THE PLAN. The owner's rule of
+// Below this ALTITUDE the PLAN IS THE PLAN. The owner's rule of
 // 2026-09-02, stated after a rebuild replaced a 24.7 km route with a 15.7 km
 // one at 4.7 km of height with the vehicle established on the final turn:
 // past five kilometres it is too late to go flying someone else's plan. The
 // join may still slide - that is the same plan absorbing an energy error - but
 // the discrete choices stay what they are to the wheels.
-constexpr double kPlanLockHeight = 5000.0;  // [m] above the runway
+constexpr double kPlanLockHeight = 5000.0;  // [m] of altitude, owner's number
 
 // The acceleration at which the module is willing to do expensive work.
 //
@@ -825,8 +825,8 @@ void Autopilot::updateRoute(const VehicleState &state, double dt) {
   const bool insideTheJoin = routeTracking_.valid && routeTracking_.remaining > 0.0 &&
                              routeTracking_.remaining <= route_.joinDistance;
 
-  const bool tooLowToSwitch =
-      route_.valid && (state.altitude - runway_.elevation) < kPlanLockHeight;
+  // ALTITUDE, not height above the runway - the owner's own unit.
+  const bool tooLowToSwitch = route_.valid && state.altitude < kPlanLockHeight;
 
   sinceRechoose_ += dt;
   if (routeChosen_ && !route_.admissible && !onFinal && !insideTheJoin && !tooLowToSwitch &&
