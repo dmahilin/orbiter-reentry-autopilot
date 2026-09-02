@@ -1396,3 +1396,63 @@ threshold - the point the autopilot actually flies to.
 Still open from the same flight, awaiting the owner's decision: what a
 re-engage in flight should do with an established plan, and pricing the live
 band by the remaining track instead of the whole route.
+
+## 2026-09-02 - Edwards had no runway to see
+
+The owner flew to Edwards and saw no strip on the ground. It was not a
+rendering fault. In Orbiter's own `Config/Earth/Base/Edwards.cfg` the single
+active RUNWAY block had END1, END2 and ILS1 live and everything else commented
+out: WIDTH, NRWSEG, all nine RWSEG rows and RWTEX.
+
+That is fatal in Orbiter, not merely cosmetic. `Runway::Activate()` in
+Src/Orbiter/Baseobj.cpp accumulates vertices and indices in a single loop over
+`nrwseg`, which the constructor initialises to zero. No NRWSEG line means zero
+segments, which means zero vertices and zero triangles - the runway surface
+does not exist as geometry. The RUNWAYLIGHTS block in the same file was intact
+at WIDTH 91, and that is a separate class with its own parser, so the strip
+lights burn at night over ground that is bare by day. ILS 110.1 was live too:
+the instruments saw a runway the eyes could not.
+
+Fixed by uncommenting WIDTH 91, NRWSEG 9, the nine RWSEG rows and RWTEX
+Runway2 in that block, with the original kept as Edwards.cfg.backup-20260902.
+ILS2 116.5 was left commented - it was not part of the fault.
+
+Two things this measured that we did not know:
+
+ObjectSize is a dead parameter. Base.cpp reads it into `objscale` at load and
+never reads that variable again, so it does not limit how far away base objects
+draw. It is not a suspect in any future "why can I not see it" question.
+
+Our own parser reported `width 0 m` for Edwards in the log of 2026-09-01,
+because [Runway.cpp](../core/src/nav/Runway.cpp) starts width at zero and
+Orbiter's file had no WIDTH to find. Orbiter's own default is different - the
+Runway constructor sets 10.0, and WIDTH is halved on read, so an absent WIDTH
+means a 20 m strip there and a 0 m strip here. With Edwards fixed the two agree
+at 91 m, but the divergence is real and will bite on any other base that omits
+the line.
+
+White Sands is the same disease by another route: all three of its RUNWAY
+blocks carry an explicit `WIDTH 0` while their RUNWAYLIGHTS carry 91, 91 and
+46. The geometry is built there and then collapsed to a line of no width. Left
+alone for now - it is the owner's install and the owner's call.
+
+## 2026-09-02 - The two decisions from the Cape Canaveral flight
+
+Both made by the owner after the full diagnosis.
+
+**A re-engagement keeps a route that is still good.** engage() wiped the route
+unconditionally, so cycling the autopilot on the final turn threw away an
+established approach and built a fresh one under the vehicle - which is what
+actually happened, provoked by the map. The wipe now happens where its reason
+happens: setRunway() clears the route when the RUNWAY changes, and engage()
+keeps a valid, chosen route when the vehicle is below the interface and the
+preferred end still matches.
+
+**The live band is priced for the track that is left.** The build-time band is
+for the whole route, so a vehicle that had flown part of it accrued a false
+deficit of (1 - spendFraction) * tan(slope) = 0.255 m per metre flown, and both
+amber flips of the flight were artefacts. RouteBuilder::glideBand() prices any
+length with the same arithmetic as the build; the energy loop, the write-back,
+the recorder and the MFD all see the remaining-track band now. Comparisons with
+challengers stay consistent, because a challenger is built from the vehicle's
+own position and its total IS its remainder.

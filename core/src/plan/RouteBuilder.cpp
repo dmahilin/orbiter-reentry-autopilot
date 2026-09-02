@@ -152,6 +152,13 @@ double RouteBuilder::bandHalfWidth(double trackLength) const {
   return terminal::corridorHalfWidth(vehicle_, planet_, hac_, trackLength);
 }
 
+void RouteBuilder::glideBand(double trackLength, double &least, double &most) const {
+  const double need = requiredEnergy(trackLength);
+  const double half = bandHalfWidth(trackLength);
+  least = need - half;
+  most = need + half;
+}
+
 void RouteBuilder::entryRangeBand(double fromSpeed, double altitude, double &shortest,
                                   double &longest) const {
   shortest = 0.0;

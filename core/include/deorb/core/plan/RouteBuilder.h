@@ -104,6 +104,11 @@ class RouteBuilder {
   double requiredEnergy(double trackLength) const;
   double bandHalfWidth(double trackLength) const;
 
+  // The glide-slope energy band for a stated track length, as the pair every
+  // consumer wants. Public so the live verdict can price the REMAINING track
+  // each cycle with the same arithmetic the build used for the whole one.
+  void glideBand(double trackLength, double &least, double &most) const;
+
   // How much GROUND TRACK the entry can cover getting from this speed down to
   // the terminal interface, at the two ends of the profile scale.
   //

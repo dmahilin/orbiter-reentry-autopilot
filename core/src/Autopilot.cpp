@@ -100,6 +100,25 @@ void Autopilot::setPlanet(const PlanetModel &planet) { planet_ = planet; }
 void Autopilot::setTarget(const Target &target) { target_ = target; }
 
 void Autopilot::setRunway(const nav::Runway &runway, int preferredEnd) {
+  // A DIFFERENT RUNWAY INVALIDATES ANY STANDING ROUTE, at the moment it is
+  // nominated rather than at the next engagement: the route's plane, its
+  // thresholds and its bands all belong to the runway it was built for. This
+  // is what lets a re-engagement keep a still-good route - the wipe happens
+  // here exactly when the reason for it happens, so engage() no longer has to
+  // assume the worst.
+  const bool changed =
+      runway.valid != runway_.valid ||
+      std::fabs(runway.end[0].lat - runway_.end[0].lat) > 1e-9 ||
+      std::fabs(runway.end[0].lon - runway_.end[0].lon) > 1e-9 ||
+      std::fabs(runway.end[1].lat - runway_.end[1].lat) > 1e-9 ||
+      std::fabs(runway.end[1].lon - runway_.end[1].lon) > 1e-9 ||
+      preferredEnd != preferredEnd_;
+  if (changed) {
+    route_ = plan::Route{};
+    routeTracking_ = terminal::RouteTrackerState{};
+    routeEnergy_ = terminal::RouteEnergyState{};
+    routeChosen_ = false;
+  }
   runway_ = runway;
   preferredEnd_ = preferredEnd;
   haveRunway_ = runway.valid;
@@ -314,10 +333,25 @@ bool Autopilot::engage(const VehicleState &state) {
   zone_ = plan::CaptureZone{};
   zoneWindow_ = plan::CaptureWindow{};
   zoneMember_ = false;
-  route_ = plan::Route{};
-  routeTracking_ = terminal::RouteTrackerState{};
-  routeEnergy_ = terminal::RouteEnergyState{};
-  routeChosen_ = false;
+
+  // A RE-ENGAGEMENT KEEPS A ROUTE THAT IS STILL GOOD. The owner's decision of
+  // 2026-09-02, made after the Cape Canaveral flight: the map fooled him into
+  // cycling the autopilot on the final turn, and the unconditional wipe here
+  // threw away an established, actively-tracked approach and built a fresh one
+  // under the vehicle. If the standing route is valid, the vehicle is below
+  // the terminal interface, and the target has not changed, the plan survives
+  // the toggle; everything else about the engagement still resets. A stale or
+  // irrelevant route - different target, vehicle back above the interface -
+  // is wiped as before.
+  const bool keepRoute = route_.valid && routeChosen_ &&
+                         state.groundSpeed < interfaceSpeed() &&
+                         (preferredEnd_ < 0 || route_.runwayEnd == preferredEnd_);
+  if (!keepRoute) {
+    route_ = plan::Route{};
+    routeTracking_ = terminal::RouteTrackerState{};
+    routeEnergy_ = terminal::RouteEnergyState{};
+    routeChosen_ = false;
+  }
   planRebuildPending_ = false;
   burnPlanPending_ = false;
   quietFramesHeld_ = 0;
@@ -906,7 +940,23 @@ void Autopilot::updateRoute(const VehicleState &state, double dt) {
   const guidance::DragProfile *reference = guidance_->dragProfile();
   const double scheduled =
       reference ? reference->aoaAt(state.groundSpeed) : profile_.taemAoa;
-  routeEnergy_ = routeEnergyLoop_.update(route_, energyHeight, state.mach, scheduled);
+  // PRICED FOR THE TRACK THAT IS LEFT, not the track that was. The band
+  // stamped at build time is for the whole route; a vehicle that has flown
+  // part of it has honestly spent that part's energy, and holding it against
+  // the full bill accrued a false deficit of exactly (1 - spendFraction) *
+  // tan(slope) per metre flown - 0.255 m/m measured on the Cape Canaveral
+  // flight, both amber flips artefacts. The owner: pricing the remainder is
+  // the expected behaviour. The re-solve and rechoose comparisons stay
+  // consistent, because a challenger is built from the vehicle's own position
+  // and its total IS its remainder.
+  plan::Route priced = route_;
+  if (routeTracking_.valid && routeTracking_.remaining > 0.0 && !route_.pricedAsEntry) {
+    routeBuilder_.glideBand(routeTracking_.remaining, priced.dissipationLeast,
+                            priced.dissipationMost);
+    route_.dissipationLeast = priced.dissipationLeast;
+    route_.dissipationMost = priced.dissipationMost;
+  }
+  routeEnergy_ = routeEnergyLoop_.update(priced, energyHeight, state.mach, scheduled);
 
   // THE VERDICT IS LIVE, NOT A SOUVENIR. route_.admissible and bandPosition
   // used to be stamped at the moment the plan was accepted and never touched
