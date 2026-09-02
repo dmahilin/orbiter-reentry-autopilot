@@ -190,8 +190,17 @@ def main():
         brg = bearing(thr[0], thr[1], lat, lon)
         rel = brg - landing
         fx, fy = rng * math.cos(rel), rng * math.sin(rel)
+        # Path flown along the track, zero at the threshold and negative
+        # before it: the distance the vehicle has actually travelled, which is
+        # what a vertical profile is read against.
+        if track:
+            prev = track[-1]
+            step = math.hypot(fx - prev["x"], fy - prev["y"])
+        else:
+            step = 0.0
         track.append({
             "t": f(r, "t"),
+            "s": (track[-1]["s"] + step) if track else 0.0,
             "x": fx,
             "y": fy,
             "h": f(r, "h_agl"),
@@ -264,6 +273,13 @@ def main():
 
     # Thin the track for the canvas: keep half-second spacing plus every sample
     # where the phase or the leg changes, so no transition is lost.
+    # Referenced to the threshold: the path is zero where the vehicle crosses
+    # it, negative before, positive on the rollout.
+    if track:
+        cross = min(track, key=lambda p: abs(p["x"]))
+        for p in track:
+            p["s"] -= cross["s"]
+
     thinned = []
     last_t = -1e9
     for i, s in enumerate(track):
@@ -305,8 +321,32 @@ def main():
     mark("торкання", first(lambda s: s["leg"] == "ROLLOUT"))
     mark("зупинка", first(lambda s: s["leg"] == "STOPPED"))
 
+    # The glide slope the vehicle was flown down, from the vehicle profile:
+    # a steep outer segment aimed short of the threshold and a shallow inner
+    # one aimed past it, which is the two-segment path the terminal phase
+    # holds. Drawn at its true angle, so the panel must keep equal scales.
+    slope = None
+    try:
+        prof = io.open(os.path.join(ROOT, "config", "vehicles",
+                                    "DeltaGlider.cfg"), encoding="utf-8").read()
+
+        def num(key, default):
+            m = re.search(r"^%s\s*=\s*([-+\d.]+)" % key, prof, re.M)
+            return float(m.group(1)) if m else default
+
+        slope = {
+            "outer": num("outer_glide_slope_deg", 20.0),
+            "inner": num("inner_glide_slope_deg", 1.5),
+            "steepAim": num("steep_aim_point", 2000.0),
+            "flatAim": num("touchdown_aim_point", 554.0),
+            "flare": num("flare_entry_height", 800.0),
+        }
+    except OSError:
+        pass
+
     data = {
         "corridor": 50000.0,
+        "slope": slope,
         "runway": {
             "thr": [0.0, 0.0],
             "far": [great_circle(thr[0], thr[1], other[0], other[1]), 0.0],
