@@ -1377,3 +1377,22 @@ tuned and proven long before the route existed, and it must fly that stage.
 ITerminal::inTouchdownStage() now says when the strategy has the vehicle for
 touchdown - Flare and beyond - and the route's lateral channel ends there. The
 fallback also carries the line's real geometry now, for whatever still reads it.
+
+## 2026-09-02 - The runway is drawn as a runway
+
+The map's only runway mark was a cross labelled RWY at the plan's last
+boundary - the wheel-stop point, 2.3 km past the threshold - and no strip at
+all. The route line honestly ends at the threshold, so on the glass it always
+stopped visibly short of the "runway". On the Cape Canaveral flight of this
+date the owner read exactly that as a broken plan and cycled the autopilot on
+final to force a replan - which threw away an established route, because
+engage() wipes the plan unconditionally. The chain was: display fault, pilot
+correction, real fault.
+
+The strip is now drawn to scale as its two edges, collapsing to one firm line
+where the scale swallows the width, and the RWY label sits on the landing
+threshold - the point the autopilot actually flies to.
+
+Still open from the same flight, awaiting the owner's decision: what a
+re-engage in flight should do with an established plan, and pricing the live
+band by the remaining track instead of the whole route.

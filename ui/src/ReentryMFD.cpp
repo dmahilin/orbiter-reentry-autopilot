@@ -1084,14 +1084,46 @@ void ReentryMFD::drawMapPage(oapi::Sketchpad *skp) {
   // gets close rather than switching to a different picture.
   drawRoute(skp, map);
 
-  // The runway: the plan's last boundary sits on it.
-  {
-    const deorb::plan::BoundaryState &end = plan.boundaries.back();
-    const int x = px(end.lat, end.lon);
-    const int y = py(end.lat, end.lon);
-    skp->Line(x - 5, y, x + 5, y);
-    skp->Line(x, y - 5, x, y + 5);
-    skp->Text(x + 6, y - lineHeight_ / 2, "RWY", 3);
+  // THE RUNWAY, AS A RUNWAY. The only mark this page used to carry was a
+  // cross labelled RWY at the plan's LAST boundary - the wheel-stop point,
+  // 2.3 km PAST the threshold - and no strip at all. So the route line, which
+  // honestly ends at the threshold, always looked as if it stopped short of
+  // the runway, and on 2026-09-02 the owner, reading exactly that, cycled the
+  // autopilot on final to make it replan - which threw away an established
+  // plan. The pilot needs the THRESHOLD, and the strip drawn as a strip.
+  if (!ctx.runways.empty()) {
+    const deorb::nav::Runway &rw =
+        ctx.runways[std::max(0, std::min(ctx.runwayIndex,
+                                         static_cast<int>(ctx.runways.size()) - 1))];
+    const int x0 = px(rw.end[0].lat, rw.end[0].lon);
+    const int y0 = py(rw.end[0].lat, rw.end[0].lon);
+    const int x1 = px(rw.end[1].lat, rw.end[1].lon);
+    const int y1 = py(rw.end[1].lat, rw.end[1].lon);
+    // To scale across, never thinner than the line that makes it visible: the
+    // strip is drawn as its two edges offset by half the width, and at scales
+    // where the width collapses the two edges merge into one firm line.
+    const double ddx = x1 - x0, ddy = y1 - y0;
+    const double n = std::sqrt(ddx * ddx + ddy * ddy);
+    if (n > 1.0) {
+      const double halfW =
+          std::max(1.0, 0.5 * rw.width * (n / std::max(rw.length, 1.0)));
+      const int ox = static_cast<int>(-ddy / n * halfW);
+      const int oy = static_cast<int>(ddx / n * halfW);
+      skp->Line(x0 + ox, y0 + oy, x1 + ox, y1 + oy);
+      skp->Line(x0 - ox, y0 - oy, x1 - ox, y1 - oy);
+      skp->Line(x0 + ox, y0 + oy, x0 - ox, y0 - oy);
+      skp->Line(x1 + ox, y1 + oy, x1 - ox, y1 - oy);
+    } else {
+      // The whole strip inside one pixel: still a mark, not nothing.
+      skp->Line(x0 - 2, y0, x0 + 3, y0);
+    }
+    // The landing THRESHOLD is the one the autopilot flies to; name it.
+    const deorb::Target &tgt = ctx.autopilot.target();
+    if (tgt.valid) {
+      const int tx2 = px(tgt.lat, tgt.lon);
+      const int ty2 = py(tgt.lat, tgt.lon);
+      skp->Text(tx2 + 6, ty2 - lineHeight_ / 2, "RWY", 3);
+    }
   }
 
   // The vehicle, with its heading.
