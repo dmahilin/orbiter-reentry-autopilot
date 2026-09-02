@@ -257,19 +257,33 @@ near.forEach(s => hMax = Math.max(hMax, s.h));
   // its TRUE angle - which is only true if both axes carry the same metres per
   // pixel, so this panel is drawn equal-scaled. It opens on the last stretch,
   // where an angle can be seen at all; the whole descent is a wheel away.
-  const sMin = -30e3, sMax = Math.max(...T.map(s=>s.s), 3e3);
-  plot("vert", { x0:sMin, x1:sMax, y0:-600, y1:12e3, equal:true }, (ctx, V) => {
+  // Equal scales mean the height range follows from the width, not the other
+  // way round: 22 km of path across the panel puts the ground near the bottom
+  // and a few kilometres of altitude in view, which is where an angle can be
+  // read. The rest of the descent is a wheel away.
+  const sMin = -20e3, sMax = 2e3;
+  plot("vert", { x0:sMin, x1:sMax, y0:-400, y1:5e3, equal:true }, (ctx, V) => {
     ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.font = (11*V.dpr)+"px system-ui";
     ctx.fillStyle = C.soft;
-    const stepKm = Math.max(50, Math.round(Math.abs(sMin)/1000/8/50)*50);
-    for (let k = Math.ceil(sMin/1000/stepKm)*stepKm; k <= 5; k += stepKm) {
-      ctx.beginPath(); ctx.moveTo(V.X(k*1000),0); ctx.lineTo(V.X(k*1000),V.h()); ctx.stroke();
-      ctx.fillText(k+"", V.X(k*1000)+3, V.h()-6);
+    // Ticks sized to what is on screen, whatever the zoom - the panel pans and
+    // scales, so a step fixed at build time is a panel with one gridline on it.
+    const xLo = (0 - V.X(0)) / V.kx(), xHi = (V.w() - V.X(0)) / V.kx();
+    const raw = (xHi - xLo) / 8;
+    const pow = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 1))));
+    const step = [1,2,5,10].map(m=>m*pow).find(v=>v>=raw) || pow*10;
+    const lbl = v => Math.abs(v) >= 1000 ? (v/1000)+" км" : v+" м";
+    for (let x = Math.ceil(xLo/step)*step; x <= xHi; x += step) {
+      ctx.beginPath(); ctx.moveTo(V.X(x),0); ctx.lineTo(V.X(x),V.h()); ctx.stroke();
+      ctx.fillText(lbl(x), V.X(x)+3, V.h()-6);
     }
-    [0,10000,20000,30000,40000].filter(y=>y<hMax*1.1).forEach(y => {
+    const yLo = (V.h() - V.Y(0)) / -V.ky(), yHi = (0 - V.Y(0)) / -V.ky();
+    const yRaw = (yHi - yLo) / 6;
+    const yPow = Math.pow(10, Math.floor(Math.log10(Math.max(yRaw, 1))));
+    const yStep = [1,2,5,10].map(m=>m*yPow).find(v=>v>=yRaw) || yPow*10;
+    for (let y = Math.ceil(yLo/yStep)*yStep; y <= yHi; y += yStep) {
       ctx.beginPath(); ctx.moveTo(0,V.Y(y)); ctx.lineTo(V.w(),V.Y(y)); ctx.stroke();
-      ctx.fillText(y+" м", 4, V.Y(y)-3);
-    });
+      ctx.fillText(lbl(y), 4, V.Y(y)-3);
+    }
     ctx.fillText("шлях уздовж траєкторії, км (0 — торець)", V.w()-230*V.dpr, V.h()-6);
 
     // The two-segment glide slope, at its own angles.
