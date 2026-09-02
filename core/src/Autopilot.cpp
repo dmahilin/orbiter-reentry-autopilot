@@ -1407,6 +1407,8 @@ Command Autopilot::update(const VehicleState &state, double dt) {
   // what would make the boundary a handover again.
   updateRoute(state, dt);
 
+  terminal_->setRouteDistance(
+      route_.valid && routeTracking_.valid ? routeTracking_.remaining : -1.0);
   command = terminal_->update(state, nav_, target_, dt);
 
   // THE ROUTE KEEPS THE BANK ALL THE WAY DOWN.

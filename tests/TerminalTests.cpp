@@ -367,3 +367,73 @@ TEST(TheGlideSlopeIsNotCapturedFromBelow) {
   const double published = terminal.diagnostics().referenceAltitude;
   CHECK(published > 0.5 * onTheSlope);
 }
+
+// The vehicle from the flight of 2026-09-02, placed where the flare fired.
+//
+// It was ON its route, on the tangent leg out to the join circle, at 9.8 km of
+// altitude - and 4.1 km abeam of the threshold, because the route passes the
+// runway on its way to the join. The flare test read that straight-line range
+// against its 4.2 km boundary, latched, took the bank from the route, and the
+// vehicle landed in a field twelve kilometres out. The distance that sequences
+// the approach is the one the vehicle still has to FLY.
+TEST(TheFlareReadsTheDistanceAlongTheRouteNotTheCrowsFlight) {
+  VehicleProfile profile;
+  CHECK(shippedProfile(profile));
+  PlanetModel planet = earth();
+  const Target target = northRunway();
+
+  TaemTerminal terminal;
+  std::string error;
+  CHECK(terminal.configure(profile, planet, error));
+
+  // The recording's own numbers, rotated onto the test runway: frame position
+  // (-3172, -2743) m, 9794 m of altitude, 242.8 m/s, heading 58.3 degrees off
+  // the landing direction - at which the predictor's direct branch returns the
+  // straight-line 4193 m, under the 4.2 km flare boundary.
+  VehicleState state =
+      placeAt(target, -3172.0, -2743.0, 9794.0, 242.8, 58.3 * kDeg);
+  const nav::NavSolution nav = nav::solve(state, target, planet);
+  terminal.reset(state, nav, target);
+  CHECK(terminal.leg() == TaemTerminal::Leg::Prefinal);
+
+  // With 35 km of route still to fly, the straight line to the threshold is
+  // irrelevant: no flare, and the touchdown stage does not take the bank.
+  terminal.setRouteDistance(35000.0);
+  terminal.update(state, nav, target, 0.1);
+  CHECK(terminal.leg() == TaemTerminal::Leg::Prefinal);
+  CHECK(!terminal.inTouchdownStage());
+
+  // Still short of the boundary along the path: still no flare.
+  terminal.setRouteDistance(8000.0);
+  terminal.update(state, nav, target, 0.1);
+  CHECK(terminal.leg() == TaemTerminal::Leg::Prefinal);
+
+  // On the final straight the two distances agree, and the flare fires where
+  // the geometry says the arc begins - by the ROUTE's distance.
+  VehicleState onFinal = placeAt(target, -3000.0, 0.0, 900.0, 160.0, 0.0);
+  const nav::NavSolution navFinal = nav::solve(onFinal, target, planet);
+  terminal.setRouteDistance(3000.0);
+  terminal.update(onFinal, navFinal, target, 0.1);
+  CHECK(terminal.leg() == TaemTerminal::Leg::Flare);
+  CHECK(terminal.inTouchdownStage());
+}
+
+// And with NO route - the fallback flight - the old behaviour stands: the
+// straight-line predictor sequences the legs, because it is all there is.
+TEST(WithoutARouteTheFlareStillFiresOnThePredictedRange) {
+  VehicleProfile profile;
+  CHECK(shippedProfile(profile));
+  PlanetModel planet = earth();
+  const Target target = northRunway();
+
+  TaemTerminal terminal;
+  std::string error;
+  CHECK(terminal.configure(profile, planet, error));
+
+  VehicleState onFinal = placeAt(target, -3000.0, 0.0, 900.0, 160.0, 0.0);
+  const nav::NavSolution nav = nav::solve(onFinal, target, planet);
+  terminal.reset(onFinal, nav, target);
+  terminal.setRouteDistance(-1.0);
+  terminal.update(onFinal, nav, target, 0.1);
+  CHECK(terminal.leg() == TaemTerminal::Leg::Flare);
+}

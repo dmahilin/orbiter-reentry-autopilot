@@ -956,6 +956,7 @@ void TaemTerminal::reset(const VehicleState &state, const nav::NavSolution &navS
                    " along " + (alongAxis ? "1" : "0") +
                    " leg " + legName(leg_);
   }
+  routeRemaining_ = -1.0;
   stopped_ = false;
   speedbrakeIntegral_ = 0.0;
   verticalIntegral_ = 0.0;
@@ -1771,7 +1772,18 @@ Command TaemTerminal::update(const VehicleState &state, const nav::NavSolution &
 
   double turnAngle = 0.0;
   double turnRadius = geometry_.hacRadius;
-  const double predicted = predictedRange(frame, state, turnAngle, turnRadius);
+  double predicted = predictedRange(frame, state, turnAngle, turnRadius);
+
+  // ALONG THE ROUTE, NOT AS THE CROW FLIES. The owner's rule of 2026-09-02,
+  // set after the flight it cost: the route passed 4.1 km abeam of the
+  // threshold at 9.8 km of altitude on its way out to the join, the flare
+  // test read that straight-line range against its 4.2 km boundary, latched,
+  // took the bank from the route - and flew the vehicle into a field twelve
+  // kilometres away. The distance that sequences the approach is the one the
+  // vehicle still has to FLY, which the route tracker already measures leg by
+  // leg down to the threshold. On the final straight the two agree to the
+  // metre, so nothing changes where the old number was right.
+  if (routeRemaining_ >= 0.0) predicted = routeRemaining_;
 
   const double centreX = -geometry_.finalDistance;
   const double centreY = hacSide_ * rolloutRadius();

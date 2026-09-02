@@ -114,6 +114,15 @@ class ITerminal {
   // nothing left to say metres above the runway.
   virtual bool inTouchdownStage() const = 0;
 
+  // The distance to the threshold ALONG THE PLANNED ROUTE, in metres, or a
+  // negative number when no route is being flown. The owner's rule of
+  // 2026-09-02: distances that sequence the approach are measured along the
+  // path, never as the crow flies. A route that passes four kilometres abeam
+  // of the threshold on its way to the join is NOT four kilometres from
+  // landing - it is thirty-three - and the flare that believed the straight
+  // line put the vehicle in a field twelve kilometres out.
+  virtual void setRouteDistance(double metres) = 0;
+
   // What the strategy decided when it was handed the vehicle, in words.
   //
   // A strategy that starts in the wrong leg produces a reference for a

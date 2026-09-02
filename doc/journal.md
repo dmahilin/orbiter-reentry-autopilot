@@ -1456,3 +1456,27 @@ length with the same arithmetic as the build; the energy loop, the write-back,
 the recorder and the MFD all see the remaining-track band now. Comparisons with
 challengers stay consistent, because a challenger is built from the vehicle's
 own position and its total IS its remainder.
+
+## 2026-09-02 - The flare reads the distance along the route
+
+From the flight of this date: the vehicle was flying its route perfectly - on
+the tangent leg, zero cross-track - when the terminal's flare test read the
+straight-line 4194 m to the threshold against its 4.2 km boundary and latched,
+at 9794 m of altitude, because the route passes abeam the runway on its way to
+the join. The touchdown-stage gate then handed the bank to the flare's
+centreline law, which banked 31 degrees off the route toward the axis, and the
+vehicle landed in a field twelve kilometres out.
+
+The owner's rule: distances that sequence the approach are measured ALONG THE
+ROUTE, not as the crow flies. The route tracker already measures the remaining
+track leg by leg down to the threshold; the autopilot now hands that number to
+the terminal every cycle, and the leg sequencing uses it whenever a route is
+being flown. On the final straight the two distances agree to the metre, so
+nothing changes where the old number was right; with no route the straight-line
+predictor stands, because it is all there is.
+
+Reproduced in the suite before fixing, at the owner's instruction: the
+recording's own state - frame (-3172, -2743) m, 9794 m, 242.8 m/s, 58.3 deg
+off the landing direction - latches the flare with the fix disabled and stays
+Prefinal with it enabled. Both directions verified by running the suite both
+ways.

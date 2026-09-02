@@ -216,6 +216,7 @@ class TaemTerminal : public ITerminal {
   enum class Leg { Prefinal = 3, Flare, Rollout, Stopped };
   Leg leg() const { return leg_; }
   bool inTouchdownStage() const override { return leg_ >= Leg::Flare; }
+  void setRouteDistance(double metres) override { routeRemaining_ = metres; }
   static const char *legName(Leg leg);
 
  private:
@@ -382,6 +383,7 @@ class TaemTerminal : public ITerminal {
 
   Phase phase_ = Phase::Taem;
   Leg leg_ = Leg::Prefinal;
+  double routeRemaining_ = -1.0;
   int hacSide_ = 1;
   bool sideChosen_ = false;  // set by setApproachSide, so reset stops guessing
 
