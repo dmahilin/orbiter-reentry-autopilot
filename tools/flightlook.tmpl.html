@@ -306,6 +306,19 @@ near.forEach(s => hMax = Math.max(hMax, s.h));
       ctx.fillText(S.inner.toFixed(1)+"°", V.X(xJoin)+8*V.dpr, V.Y(hJoin)+2*V.dpr);
     }
 
+    // THE THRESHOLD, and the strip beyond it.
+    ctx.strokeStyle = C.rwy; ctx.lineWidth = 2.5*V.dpr;
+    ctx.beginPath();
+    ctx.moveTo(V.X(0), V.Y(0));
+    ctx.lineTo(V.X(D.runway.far[0]), V.Y(0));
+    ctx.stroke();
+    ctx.lineWidth = 1.4*V.dpr;
+    ctx.beginPath();
+    ctx.moveTo(V.X(0), V.Y(0) - 18*V.dpr); ctx.lineTo(V.X(0), V.Y(0) + 6*V.dpr);
+    ctx.stroke();
+    ctx.fillStyle = C.rwy; ctx.font = (11*V.dpr)+"px system-ui";
+    ctx.fillText("торець", V.X(0) + 5*V.dpr, V.Y(0) - 22*V.dpr);
+
     polyline(ctx, V, T.map(s=>[s.s,s.h]), C.flown, 2.2);
   });
 }
