@@ -1364,7 +1364,16 @@ Command Autopilot::update(const VehicleState &state, double dt) {
   //
   // On the ground the route has nothing to say - the rollout is steered by
   // wheels and brakes, not by bank - so the terminal keeps it there.
-  if (route_.valid && routeTracking_.valid && !state.onGround) {
+  // AND NOT PAST THE START OF THE FLARE. The touchdown stage - flare, rollout,
+  // braking to a stop - is the machinery this project spent weeks proving, and
+  // it kept working; the route override was simply louder. On the Edwards
+  // flight of 2026-09-02 the vehicle crossed the threshold at 13 m with zero
+  // cross-track and the tracker, one step past the end of its last leg, fell
+  // into a fallback that commanded a saturated 40 degrees of bank at 12 m. The
+  // owner's instruction: give the stage that worked its authority back. The
+  // route's lateral channel ends where the flare begins.
+  if (route_.valid && routeTracking_.valid && !state.onGround &&
+      terminal_ && !terminal_->inTouchdownStage()) {
     command.bank = routeTracking_.commandedBank;
   }
 

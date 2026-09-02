@@ -215,6 +215,7 @@ class TaemTerminal : public ITerminal {
   // it cannot land, which is why the new one was written.
   enum class Leg { Prefinal = 3, Flare, Rollout, Stopped };
   Leg leg() const { return leg_; }
+  bool inTouchdownStage() const override { return leg_ >= Leg::Flare; }
   static const char *legName(Leg leg);
 
  private:

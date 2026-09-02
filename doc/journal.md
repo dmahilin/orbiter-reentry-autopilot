@@ -1358,3 +1358,22 @@ m/s early. Moved to 340.
 
 And the comment claiming the route is flown from Mach 9 now says what the code
 does.
+
+## 2026-09-02 - The touchdown stage gets its authority back
+
+From the Edwards flight: the vehicle crossed the threshold at 13 m, 142 m/s,
+zero cross-track, bank 0.1 deg - and 0.3 s later, the moment the route's
+remaining length hit zero, the tracker commanded a saturated 40 degrees of bank
+at 12 m. It rolled, staggered, and stopped 760 m off the centreline.
+
+Two faults stacked. The tracker's past-the-end fallback computed a tangent only
+for Arc legs; for the new final straight it kept the (1, 0) initialiser - due
+east - so the cross rate was a fiction of the runway's compass heading, and at
+Edwards 24 that fiction saturated the bank. And the terminal branch flew that
+bank, because the route override knew only "not on the ground".
+
+The owner's instruction: the flare-touchdown-rollout machinery was flown,
+tuned and proven long before the route existed, and it must fly that stage.
+ITerminal::inTouchdownStage() now says when the strategy has the vehicle for
+touchdown - Flare and beyond - and the route's lateral channel ends there. The
+fallback also carries the line's real geometry now, for whatever still reads it.

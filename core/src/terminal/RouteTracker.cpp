@@ -127,9 +127,18 @@ RouteTrackerState RouteTracker::update(const plan::Route &route, double x, doubl
   }
 
   if (!haveBest) {
-    // Past the end of everything: hold the last leg, which is the final turn
-    // onto the slope, so the vehicle is still given a heading rather than
-    // nothing at all.
+    // Past the end of everything: hold the LAST LEG'S OWN DIRECTION, with real
+    // cross-track to its extension, so the vehicle is still given a heading
+    // rather than nothing at all.
+    //
+    // The Line branch below existed only for arcs until 2026-09-02, and for
+    // the final straight the tangent stayed at its (1, 0) initialiser - due
+    // east in the plane - so the cross rate was a fiction of the runway's
+    // compass direction. On the Edwards flight the vehicle crossed the
+    // threshold on the centreline at 13 m and was commanded a saturated forty
+    // degrees of bank from exactly this code. The touchdown stage no longer
+    // listens to the route at all, but whatever still reads this fallback gets
+    // the geometry of the leg, not an initialiser.
     bestLeg = route.legs.size() - 1;
     const plan::RouteLeg &leg = route.legs[bestLeg];
     bestAlong = leg.length;
@@ -138,6 +147,18 @@ RouteTrackerState RouteTracker::update(const plan::Route &route, double x, doubl
       const plan::OrientedCircle circle{leg.centreX, leg.centreY, leg.radius, leg.direction};
       plan::circleHeadingAt(circle, leg.endX, leg.endY, bestTangentX, bestTangentY);
       bestCurvature = leg.direction > 0 ? 1.0 / leg.radius : -1.0 / leg.radius;
+    } else {
+      const double dx = leg.endX - leg.startX;
+      const double dy = leg.endY - leg.startY;
+      const double n = std::sqrt(dx * dx + dy * dy);
+      if (n > 0.0) {
+        bestTangentX = dx / n;
+        bestTangentY = dy / n;
+        const double rx = x - leg.startX;
+        const double ry = y - leg.startY;
+        bestCross = -rx * bestTangentY + ry * bestTangentX;
+      }
+      bestCurvature = 0.0;
     }
   }
 

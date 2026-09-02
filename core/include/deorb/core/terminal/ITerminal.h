@@ -107,6 +107,13 @@ class ITerminal {
 
   virtual const char *name() const = 0;
 
+  // True from the moment the strategy is flying the touchdown itself - the
+  // flare, the rollout, the stop. From there its own lateral machinery has the
+  // vehicle and nothing outside may command the bank: this stage was flown,
+  // tuned and proven long before the planned route existed, and the route has
+  // nothing left to say metres above the runway.
+  virtual bool inTouchdownStage() const = 0;
+
   // What the strategy decided when it was handed the vehicle, in words.
   //
   // A strategy that starts in the wrong leg produces a reference for a
