@@ -193,11 +193,24 @@ def main():
         # Path flown along the track, zero at the threshold and negative
         # before it: the distance the vehicle has actually travelled, which is
         # what a vertical profile is read against.
-        if track:
+        #
+        # Accumulated only BELOW THE ENTRY INTERFACE. Above it the vehicle is
+        # in orbit and covers tens of thousands of kilometres that have nothing
+        # to do with a descent profile; counting them put the landing eighty
+        # thousand kilometres along its own path.
+        # Measured on the sphere between consecutive positions, and REFUSED
+        # when it is not physically possible. A recording carries the odd
+        # corrupt position - one sample on this flight put the vehicle a
+        # quarter of the way round the planet between two frames 66 m apart -
+        # and a cumulative sum has no way to recover from one. Anything beyond
+        # three times what the speed allows in the elapsed time is not a step,
+        # it is a defect, and it contributes nothing.
+        step = 0.0
+        if track and f(r, "altitude") < 120000.0:
             prev = track[-1]
-            step = math.hypot(fx - prev["x"], fy - prev["y"])
-        else:
-            step = 0.0
+            raw = great_circle(prev["lat"], prev["lon"], lat, lon)
+            allowed = 3.0 * max(f(r, "speed"), 1.0) * max(f(r, "t") - prev["t"], 0.02) + 200.0
+            step = raw if raw <= allowed else 0.0
         track.append({
             "t": f(r, "t"),
             "s": (track[-1]["s"] + step) if track else 0.0,
@@ -273,13 +286,6 @@ def main():
 
     # Thin the track for the canvas: keep half-second spacing plus every sample
     # where the phase or the leg changes, so no transition is lost.
-    # Referenced to the threshold: the path is zero where the vehicle crosses
-    # it, negative before, positive on the rollout.
-    if track:
-        cross = min(track, key=lambda p: abs(p["x"]))
-        for p in track:
-            p["s"] -= cross["s"]
-
     thinned = []
     last_t = -1e9
     for i, s in enumerate(track):
@@ -343,6 +349,24 @@ def main():
         }
     except OSError:
         pass
+
+    # PATH REFERENCED TO THE THRESHOLD, on the list that is written out.
+    #
+    # It was done before thinning, and the thinned list carried a mixture of
+    # referenced and unreferenced values - the landing read as eleven thousand
+    # kilometres past the runway on the profile. Done here it cannot: this is
+    # the last thing that touches the track.
+    #
+    # The crossing is looked for among the ROLLOUT and STOPPED samples, because
+    # in orbit the along-axis coordinate passes through zero several times and
+    # any of those would do as a "threshold".
+    if track:
+        tail = [p for p in track if p["leg"] in ("ROLLOUT", "STOPPED")]
+        if not tail:
+            tail = track[int(len(track) * 0.8):]
+        ref = min(tail, key=lambda p: abs(p["x"]))["s"]
+        for p in track:
+            p["s"] -= ref
 
     data = {
         "corridor": 50000.0,
