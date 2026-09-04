@@ -222,13 +222,26 @@ RouteTrackerState RouteTracker::update(const plan::Route &route, double x, doubl
   // Turned into a bank the same way the feed forward is, so the two are in the
   // same units and simply add. Left of the path means turn right, which is a
   // positive bank in this project's convention, hence the sign.
-  const double margin = std::max(vehicle_.approachBankLimit - std::fabs(s.feedForwardBank), 0.0);
+  // THE CLAMP BELONGS TO THE LEG, not to the whole route.
+  //
+  // approach_bank_limit_deg is an operational ceiling for the alignment turn at
+  // two or three kilometres, taken from transport practice, and it was applied
+  // flat from the terminal interface to touchdown - so a turn planned at the
+  // load ceiling could never be flown. The last arc and the final straight keep
+  // it; everything before them is limited by what the vehicle has.
+  const bool nearTheGround = s.onFinalTurn;
+  const double bankLimit =
+      nearTheGround ? vehicle_.approachBankLimit
+                    : std::max(vehicle_.approachBankLimit,
+                               vehicle_.maxLoadFactor > 1.0
+                                   ? std::acos(1.0 / vehicle_.maxLoadFactor)
+                                   : vehicle_.approachBankLimit);
+  const double margin = std::max(bankLimit - std::fabs(s.feedForwardBank), 0.0);
   const double fraction =
       std::clamp(predicted / kSaturationOffset, -1.0, 1.0);
   const double correction = fraction * margin;
 
-  s.commandedBank = std::clamp(s.feedForwardBank + correction, -vehicle_.approachBankLimit,
-                               vehicle_.approachBankLimit);
+  s.commandedBank = std::clamp(s.feedForwardBank + correction, -bankLimit, bankLimit);
 
   // The heading error is not used to command anything - the offset already
   // contains it through crossRate - but a vehicle pointing backwards is a state

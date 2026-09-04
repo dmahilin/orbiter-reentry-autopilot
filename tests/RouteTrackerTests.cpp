@@ -201,16 +201,24 @@ TEST(TheCorrectionTurnsTowardsThePathAndNeverPastTheLimit) {
       t.update(r, -10000.0, -1500.0, 90.0 * kDeg, 200.0);
   CHECK(right.commandedBank < 0.0);
 
-  // Far off, and the demand saturates rather than running away.
+  // Far off, and the demand saturates rather than running away. Away from the
+  // last turn the ceiling is the load one, since 2026-09-04: the operational
+  // forty degrees is for the alignment turn near the ground, and applying it
+  // to the whole route meant a turn planned at the load ceiling could never be
+  // flown.
+  const double loadBank = std::acos(1.0 / profile.maxLoadFactor);
+  const double away = std::max(profile.approachBankLimit, loadBank);
   const terminal::RouteTrackerState far =
       t.update(r, -10000.0, 40000.0, 90.0 * kDeg, 300.0);
-  CHECK(std::fabs(far.commandedBank) <= profile.approachBankLimit + 1e-9);
+  CHECK(std::fabs(far.commandedBank) <= away + 1e-9);
+  CHECK(std::fabs(far.commandedBank) > profile.approachBankLimit);
 
   // Even on an arc, where the feed forward has already spent some of the
-  // margin, the total stays inside the limit.
+  // margin, the total stays inside the ceiling that applies there.
   const terminal::RouteTrackerState onArc =
       t.update(r, 6010.0, 1990.0, 45.0 * kDeg, 300.0);
-  CHECK(std::fabs(onArc.commandedBank) <= profile.approachBankLimit + 1e-9);
+  CHECK(std::fabs(onArc.commandedBank) <=
+        (onArc.onFinalTurn ? profile.approachBankLimit : away) + 1e-9);
 }
 
 TEST(ClosingTheOffsetIsRewardedRatherThanTheOffsetItself) {

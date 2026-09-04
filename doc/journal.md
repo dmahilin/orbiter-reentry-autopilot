@@ -1480,3 +1480,24 @@ recording's own state - frame (-3172, -2743) m, 9794 m, 242.8 m/s, 58.3 deg
 off the landing direction - latches the flare with the fix disabled and stays
 Prefinal with it enabled. Both directions verified by running the suite both
 ways.
+
+## 2026-09-04 - The turning arcs are banked at the load ceiling
+
+From the Atlantis flight: the vehicle was 25 km from the runway at Mach 1, on a
+heading that could plainly have flown straight in, and the planner sent it round
+a 53 km loop it had no energy for.
+
+The cause was one number. Every arc was planned at kNominalBank, thirty degrees,
+and at Mach 1 that is a turn circle of 18 km radius - with the runway 25 km away
+no candidate could turn tightly enough to line up, so the tangent geometry
+swung wide. At the load ceiling, 3 g and therefore 70.5 degrees, the same circle
+is 3.7 km. Measured at the flight's own state after the change: the first arc
+falls from 18.0 km of radius to 3.68 km and the route from 53 to 29.9 km.
+
+The owner agreed this on 2026-09-01 - deep bank on the arcs that lose energy,
+thirty degrees only on the last one, the one that rolls out on the landing
+straight - and it was rolled back with the rejected integration prototype and
+never re-applied. It is applied now, on both sides: the builder plans the
+turning arc at the load ceiling, and RouteTracker's clamp follows the leg
+instead of holding the operational forty degrees over the whole route, which
+would have made a turn planned at the load ceiling unflyable.

@@ -259,15 +259,27 @@ TEST(NoPlannedTurnAsksForMoreBankThanTheVehicleHas) {
       b.candidates(lat, lon, heading + 90.0 * kDeg, 400.0, altitudeFor(24000.0, 400.0));
   CHECK(!all.empty());
 
+  // Two ceilings, because there are two kinds of arc since 2026-09-04. The
+  // turning arcs are planned at the load ceiling - that is what buys a circle
+  // small enough to line up with, and at thirty degrees the Atlantis flight got
+  // an 18 km circle with the runway 25 km away. The LAST arc, the one that
+  // rolls out on the landing straight, keeps the operational limit, because
+  // there precision outranks turn rate.
+  const double loadBank = std::acos(1.0 / profile.maxLoadFactor);
   for (const plan::Route &route : all) {
-    for (const plan::RouteLeg &leg : route.legs) {
+    std::size_t lastArc = route.legs.size();
+    for (std::size_t i = route.legs.size(); i-- > 0;) {
+      if (route.legs[i].kind == plan::RouteLeg::Kind::Arc) {
+        lastArc = i;
+        break;
+      }
+    }
+    for (std::size_t i = 0; i < route.legs.size(); ++i) {
+      const plan::RouteLeg &leg = route.legs[i];
       if (leg.kind != plan::RouteLeg::Kind::Arc) continue;
-      // The bank this radius needs at the speed the plan says the leg is
-      // entered with, against the limit. Planned at thirty degrees, so there is
-      // room; a route that needed the limit would leave the tracking loop
-      // nothing to hold with.
       const double bank = std::atan2(leg.entrySpeed * leg.entrySpeed, g * leg.radius);
-      CHECK(bank <= profile.approachBankLimit + 1e-9);
+      const double ceiling = (i == lastArc) ? profile.approachBankLimit : loadBank;
+      CHECK(bank <= ceiling + 1e-9);
     }
   }
 }

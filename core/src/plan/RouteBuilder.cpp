@@ -218,7 +218,24 @@ void RouteBuilder::addCandidates(const Approach &a, double joinDistance, double 
   // is still at that speed. It decelerates along the arc, so the radius drawn
   // is the largest the vehicle will need - it can always turn tighter than the
   // plan, never wider.
-  const double t = std::tan(kNominalBank);
+  // THE TURNING ARC IS BANKED AS HARD AS THE LOAD LIMIT ALLOWS.
+  //
+  // The owner's decision of 2026-09-01: thirty degrees belongs to the LAST arc,
+  // the one that rolls out on the landing straight, where precision matters
+  // more than dissipation. Every arc before it exists to lose energy and to
+  // turn, and both are bought with bank.
+  //
+  // Planned at the load ceiling - 3 g, so acos(1/3) = 70.5 degrees. What thirty
+  // degrees cost, measured on the Atlantis flight of 2026-09-04: at Mach 1 the
+  // vehicle's own turn circle came out at 18 km radius with the runway 25 km
+  // away, so no candidate could turn tightly enough to line up and the planner
+  // sent a vehicle that could plainly have flown straight in around a 53 km
+  // loop it had no energy for. At the load ceiling that circle is 3.7 km.
+  const double loadBank =
+      vehicle_.maxLoadFactor > 1.0
+          ? std::min(std::acos(1.0 / vehicle_.maxLoadFactor), vehicle_.maxBankAngle)
+          : kNominalBank;
+  const double t = std::tan(loadBank);
   const double r1 = (t > 0.0 && gravity_ > 0.0) ? speed * speed / (gravity_ * t) : 0.0;
   if (!(r1 > 0.0)) return;
 
