@@ -27,3 +27,6 @@ deorb_aerocheck_*.csv
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Assistant configuration, local only
+.claude/
